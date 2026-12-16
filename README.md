@@ -2,15 +2,17 @@
 
 # Folio for Mac
 
-Turn book pages, a lecture or a stack of notes into a podcast that fits the time you have.
+**Anything you want to learn. In the time you have.**
 
 ![Folio Studio in dark mode with the sample episode.](Design/Studio.png)
 
-Drop in your material, choose a duration and press Return. Folio reads the sources, drafts a conversation or solo lesson, and records it with Mac voices or your ElevenLabs account. Start with **Play sample** to hear a 92-second lesson about six lunch bills and one very expensive order of oysters.
+Drop in book pages, a lecture or your notes, choose a duration and press Return. Folio reads the sources, drafts a conversation or solo lesson, and records it with Mac voices or your ElevenLabs account. Start with **Play sample** to hear a 92-second lesson about six lunch bills and one very expensive order of oysters.
 
 - **Make the hosts your own.** Give Host Studio up to ten podcast transcripts. Choose what you like about each one and audition two original hosts. Your episode gets its facts from separate material.
 - **Listen actively.** Jump between chapters, check the source of a claim, or choose **Explain that differently** to hear another example and come back to your place.
 - **Keep the result.** Save an MP3, a transcript or a listening guide with recall questions. Reopen drafts and make another cut from the same sources.
+
+Have an idea for Folio? Join the conversation in [Backlog ideas](https://github.com/JCambras/Folio/issues/1).
 
 ## Inside Folio 1.3
 
