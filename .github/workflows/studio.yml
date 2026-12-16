@@ -23,7 +23,7 @@ jobs:
       - name: Offline tests
         run: bash Tests/check.sh
       - name: Light and dark interface checks
-        run: bash Tests/Scenes/render.sh build/scenes studio loaded hosts host-start player reader library options cover guide sources script working welcome
+        run: bash Tests/Scenes/render.sh build/scenes studio loaded hosts host-start player reader library options cover guide sources script working welcome docked browsing
       - name: Build, smoke test and verify disk image
         run: |
           bash build.sh

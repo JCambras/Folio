@@ -33,7 +33,7 @@ enum SceneChecks {
 
         let out = URL(fileURLWithPath:CommandLine.arguments[1], isDirectory:true)
         let selected = CommandLine.arguments.count > 2 ? Array(CommandLine.arguments.dropFirst(2)) : scenes
-        let allowed = scenes + ["host-start", "cover", "guide", "chapters", "sources", "script", "working", "welcome"]
+        let allowed = scenes + ["docked", "browsing", "host-start", "cover", "guide", "chapters", "sources", "script", "working", "welcome"]
         guard selected.allSatisfy(allowed.contains) else { throw FolioError("Choose from \(allowed.joined(separator:", ")).") }
         let preferences = UserDefaults.standard
         let domain = "FolioScenes"
@@ -86,19 +86,44 @@ enum SceneChecks {
         vm.library = shelf.reversed() + [demo]
 
         print("Rendering scenes…"); fflush(stdout)
+        let trees = try samplePDF()
+        let preview = await SourcePreview.load(trees)
+        precondition(preview.detail == "2 pages" && preview.image?.width == 120)
+        let notes = await SourcePreview.load(InputItem(label: "Notes", body: "A three-word idea."))
+        precondition(notes.detail == "3 words")
+        let recording = await SourcePreview.load(InputItem(label: "Recording", url: audio))
+        precondition(recording.detail == stamp(demo.duration))
+        print("PASS local two-page PDF thumbnail, pasted word count and audio duration")
         let references = selected.contains("hosts") ? try hostTranscripts() : []
         for scene in selected {
             preferences.set(tabs[scene] != nil,forKey:"readerOpen")
             preferences.set(tabs[scene] ?? "Transcript",forKey:"readerTab")
+            if vm.docked { vm.expandPlayer() }
             vm.items = []
             vm.loading = ""
             vm.library = scene == "welcome" ? [] : shelf.reversed() + [demo]
             switch scene {
-            case "loaded", "cover":
+            case "loaded", "cover", "docked", "browsing":
                 vm.jacket.printID = UUID(uuidString:"2EFD90E4-AE21-4062-972C-0BEC2513D0B1")!
                 vm.jacket.palette = 1
                 vm.page = .create
-                vm.items = [InputItem(label:"The Hidden Life of Trees.pdf", url:FolioPaths.root.appendingPathComponent("The Hidden Life of Trees.pdf"))]
+                vm.items = [trees]
+                if scene == "docked" || scene == "browsing" {
+                    vm.pick(demo)
+                    guard vm.deck.player != nil else { throw FolioError(vm.problem ?? "The local player was not ready.") }
+                    vm.deck.seek(37)
+                    let player = vm.deck.player
+                    vm.openEpisodes()
+                    precondition(vm.docked && vm.page == .library && vm.deck.player === player)
+                    vm.home()
+                    precondition(vm.docked && vm.page == .create && vm.deck.elapsed == 37)
+                    vm.pick(demo)
+                    precondition(!vm.docked && vm.page == .play && vm.deck.player === player)
+                    vm.home()
+                    precondition(vm.items.first?.id == trees.id && vm.docked)
+                    if scene == "browsing" { vm.openEpisodes() }
+                    vm.deck.peaks = peaks
+                }
             case "player", "reader", "guide", "sources", "chapters": vm.page = .play
             case "script": vm.page = .script
             case "library", "welcome": vm.page = .library
@@ -107,9 +132,8 @@ enum SceneChecks {
             }
             let seeds: [String]
             switch scene {
-            case "library": seeds = vm.library.map(\.key)
-            case "loaded": seeds = [vm.jacket.key]
-            case "cover": seeds = (0..<5).map { "color/\($0)/\(vm.jacket.printID.uuidString)" }
+            case "browsing", "library": seeds = vm.library.map(\.key)
+            case "loaded", "cover", "docked": seeds = Jacket.labels.indices.map { vm.jacket.key(for: $0) }
             case "script", "options", "hosts", "host-start": seeds = []
             default: seeds = [demo.key]
             }
@@ -142,6 +166,27 @@ enum SceneChecks {
     }
 
     /// Exercise the live file import and speaker analysis in the isolated test directory.
+    static func samplePDF() throws -> InputItem {
+        let file = FolioPaths.root.appendingPathComponent("The Hidden Life of Trees.pdf")
+        var frame = CGRect(x: 0, y: 0, width: 240, height: 312)
+        guard let pdf = CGContext(file as CFURL, mediaBox: &frame, nil) else {
+            throw FolioError("Could not generate a PDF fixture.")
+        }
+        for _ in 0..<2 {
+            pdf.beginPDFPage(nil)
+            pdf.setFillColor(CGColor(red: 0.10, green: 0.48, blue: 0.41, alpha: 1))
+            pdf.fill(CGRect(x: 25, y: 235, width: 134, height: 37))
+            pdf.setFillColor(CGColor(gray: 0.18, alpha: 1))
+            for line in 0..<11 {
+                let w = line % 4 == 3 ? 107 : 190
+                pdf.fill(CGRect(x: 25, y: 207 - line * 15, width: w, height: 5))
+            }
+            pdf.endPDFPage()
+        }
+        pdf.closePDF()
+        return InputItem(label: file.lastPathComponent, url: file)
+    }
+
     static func hostTranscripts() throws -> [URL] {
         let subjects = [
             "a train timetable", "a shelf of library books", "a school garden", "a crowded bus",

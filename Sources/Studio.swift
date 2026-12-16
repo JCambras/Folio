@@ -8,7 +8,7 @@ import CryptoKit
 typealias FSState<T> = SwiftUI.State<T>
 enum Page {case create, library, sources, script, play}
 enum Panel:String,Identifiable {case voices, shows, options, paste, time, transcript, explanation, prompt, files, source;var id:String{rawValue}}
-struct InputItem:Identifiable {
+struct InputItem: Identifiable, Sendable {
     var id=UUID()
     var label:String
     var url:URL?
@@ -121,6 +121,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
     @Published var originalSource=""
     @Published var seconds:Int=600 {didSet{defaults.set(seconds,forKey:"seconds")}}
     @Published var isExcerpt=false
+    @Published private(set) var docked = false
     @Published var progress:Double?
     @Published var importing=false
     var task:Task<Void,Never>?
@@ -227,13 +228,28 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         }
         return true
     }
-    func openEpisodes(){
-        guard !active,keepDraft() else{return}
-        deck.stop();page = .library
+    // Only finished episodes can travel between screens. Script auditions
+    // must stop when the editor closes or the source of the audio changes.
+    private func navigate(to destination: Page) {
+        guard !active, keepDraft() else { return }
+        let canDock = (page == .play || docked) && !isExcerpt && deck.showNow &&
+            deck.player != nil && current?.finished == true
+        if canDock { docked = true } else { closePlayer() }
+        narration.stopSpeaking(at: .immediate)
+        page = destination
+        note = ""
     }
-    func home(){
-        guard !active,keepDraft() else{return}
-        deck.stop();narration.stopSpeaking(at:.immediate);page = .create;isExcerpt=false;note=""
+    func openEpisodes() { navigate(to: .library) }
+    func home() { navigate(to: .create) }
+    func expandPlayer() {
+        guard docked, current != nil, !active else { return }
+        docked = false
+        page = .play
+    }
+    func closePlayer() {
+        deck.stop()
+        docked = false
+        isExcerpt = false
     }
     func retain(_ ep:Episode)throws{
         try ep.save()
@@ -241,7 +257,12 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         current=ep
     }
     func pick(_ ep:Episode,auto:Bool=false){
-        deck.stop();isExcerpt=false;prior=ep.previous();current=ep;script=ep.draft;section=0;note=""
+        if docked, ep.id == current?.id, !auto {
+            expandPlayer()
+            return
+        }
+        closePlayer()
+        prior=ep.previous();current=ep;script=ep.draft;section=0;note=""
         guard ep.finished,let file=ep.file else{page = .script;return}
         do {
             try deck.load(file,title:ep.draft.title,position:auto && ep.sample ? 0:ep.position,now:true)
@@ -274,6 +295,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
     }
     func create(){
         if items.isEmpty{browse();return}
+        closePlayer()
         let batch=items
         start("Reading your material…"){[self] in
             pieces=[];priorPieces=nil;var seen=Set<String>()
@@ -331,7 +353,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
     func sample(){
         guard keepDraft() else{return}
         if let e=library.first(where:{$0.sample && $0.finished}){pick(e,auto:true);return}
-        deck.stop()
+        closePlayer()
         let ep=library.first(where:{$0.sample}) ?? Episode.demo
         current=ep;script=ep.draft;page = .script;prior=nil;section=0
         start("Preparing the free sample…"){[self] in

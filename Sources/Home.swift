@@ -31,6 +31,7 @@ struct Cover:View{
     let subtitle:String
     var action:(()->Void)?=nil
     var printArt: CGImage? = nil
+    var returning = false
     var body:some View{
         Color.clear.aspectRatio(1,contentMode:.fit)
             .overlay{
@@ -52,8 +53,8 @@ struct Cover:View{
                             if let action {
                                 Button(action:action){
                                     HStack(spacing:11) {
-                                        Image(systemName:"play.fill").font(.system(size:15)).foregroundStyle(Color.navy).frame(width:42,height:42).background(Color.sun,in:Circle())
-                                        Text("Play sample").font(.system(size:15,weight:.semibold))
+                                        Image(systemName: returning ? "arrow.up.left.and.arrow.down.right" : "play.fill").font(.system(size:15)).foregroundStyle(Color.navy).frame(width:42,height:42).background(Color.sun,in:Circle())
+                                        Text(returning ? "Open player" : "Play sample").font(.system(size:15,weight:.semibold))
                                         Text(subtitle).foregroundStyle(.white.opacity(0.74)).font(.system(size:13))
                                     }
                                 }.buttonStyle(.plain).foregroundStyle(.white)
@@ -84,6 +85,9 @@ struct RootView:View{
                     }
                 }
             }.frame(maxWidth:.infinity,maxHeight:.infinity)
+            if vm.docked, let episode = vm.current, !vm.active {
+                NowPlayingBar(deck: vm.deck, episode: episode, open: vm.expandPlayer, close: vm.closePlayer)
+            }
         }.frame(minWidth:800,minHeight:628)
         .background(Color.paper.ignoresSafeArea()).foregroundStyle(Color.ink)
         .tint(Color.lapis)
@@ -130,7 +134,7 @@ struct RootView:View{
 struct FileStack: View {
     var expanded: Bool
     @Environment(\.accessibilityReduceMotion) private var reduced
-    private var fan: CGFloat { expanded ? 7 : 0 }
+    private var fan: CGFloat { expanded && !reduced ? 7 : 0 }
 
     var body: some View {
         let tile = RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -166,16 +170,36 @@ struct FileStack: View {
             .shadow(color: Color.navy.opacity(0.15), radius: 3, y: 1).offset(y: -3 - fan * 0.45)
         }
         .frame(width: 118, height: 56)
+        .background {
+            HStack(spacing: 132) {
+                echo
+                echo.scaleEffect(x: -1, y: 1)
+            }.fixedSize().offset(y: 2)
+        }
         .shadow(color: Color.navy.opacity(0.16), radius: 4, y: 3)
         .accessibilityHidden(true)
         .animation(reduced ? nil : .easeInOut(duration: 0.19), value: expanded)
     }
 }
+private extension FileStack {
+    var echo: some View {
+        HStack(spacing: 4) {
+            ForEach(0..<7, id: \.self) { i in
+                let heights: [CGFloat] = [4, 10, 19, 9, 26, 16, 6]
+                Capsule().fill(Color.lapis.opacity(0.24 + 0.06 * Double(i)))
+                    .frame(width: 3, height: heights[i] * (expanded && !reduced ? 1.36 : 1))
+            }
+        }
+    }
+}
+
 struct CreatePage: View {
     @ObservedObject var vm: Studio
     var dropping: Bool
     @FSState private var hovered = false
     @FSState private var editingCover = false
+    @FocusState private var focusing: Bool
+    @Namespace private var durations
     @Environment(\.accessibilityReduceMotion) private var reduced
     @AppStorage("useEleven") private var online = false
     @AppStorage("style") private var mode = "Conversation"
@@ -186,7 +210,6 @@ struct CreatePage: View {
     private var hostA: String { vm.profile?.hostA ?? "Ellis" }
     private var hostB: String { vm.profile?.hostB ?? "June" }
     private var hosts: String { solo ? hostA : hostA + " & " + hostB }
-    private var dropAccent: Color { hasMaterial ? .lagoon : .lapis }
     private var time: String { vm.seconds % 60 == 0 ? "\(vm.seconds / 60) min" : stamp(Double(vm.seconds)) }
 
     var body: some View {
@@ -194,45 +217,22 @@ struct CreatePage: View {
             let compact = g.size.height < 611 || g.size.width < 945
             let gap: CGFloat = compact ? 35 : 67
             let available = g.size.width - gap - (compact ? 62 : 98)
-            let w = min(518, available * 0.508, g.size.height - 64)
+            let w = min(518, available * 0.508, g.size.height - (hasMaterial ? 88 : 50))
             HStack(spacing: gap) {
-                ZStack {
-                    if hasMaterial {
-                        Button { editingCover = true } label: {
-                            Cover(seed: vm.jacket.key, name: vm.jacketTitle, subtitle: hosts + "   ·   " + time)
-                                .overlay(alignment: .topTrailing) {
-                                    Label("Edit cover", systemImage: "pencil")
-                                        .font(.system(size: 12, weight: .semibold))
-                                        .foregroundStyle(Color.navy)
-                                        .padding(.horizontal, 12).padding(.vertical, 8)
-                                        .background(Color.cream.opacity(0.84), in: Capsule())
-                                        .padding(w * 0.053)
-                                }
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Edit cover and episode title, " + vm.jacketTitle)
-                        .popover(isPresented: $editingCover, arrowEdge: .trailing) {
-                            JacketEditor(jacket: $vm.jacket, suggestion: Jacket.suggestion(vm.items))
-                        }
-                        .transition(.opacity.combined(with: .scale(scale: 0.96)))
-                    } else {
-                        Cover(seed: "sample", name: "The trouble with averages", subtitle: "·  1:32", action: vm.sample)
-                            .transition(.opacity)
-                    }
-                }
-                .frame(width: w, height: w)
-                .animation(reduced ? nil : .smooth(duration: 0.43), value: hasMaterial)
-                VStack(alignment: .leading, spacing: compact ? 13 : 19) {
+                jacket(size: w, compact: compact)
+                    .frame(width: w)
+                    .animation(reduced ? nil : .smooth(duration: 0.32), value: hasMaterial)
+                VStack(alignment: .leading, spacing: compact ? 12 : 19) {
                     Text("Make a podcast").folioHeading(compact ? 38 : 48)
                         .lineLimit(1).minimumScaleFactor(0.76)
-                    dropZone(compact)
+                    material(compact)
                     duration
                     settings(compact)
                     VStack(spacing: 9) {
                         Button(action: vm.create) {
                             Label(review ? "Write \(vm.titleTime) script" : "Create \(vm.titleTime) podcast", systemImage: review ? "text.alignleft" : "waveform")
                                 .lineLimit(1).minimumScaleFactor(0.73)
-                        }.buttonStyle(InkButton()).keyboardShortcut(.defaultAction)
+                        }.buttonStyle(InkButton()).keyboardShortcut(focusing ? nil : .defaultAction)
                         if !vm.note.isEmpty {
                             Text(vm.note).font(.callout).foregroundStyle(Color.captionInk).lineLimit(2)
                         } else {
@@ -245,16 +245,52 @@ struct CreatePage: View {
         }
     }
 
+    @ViewBuilder
+    private func jacket(size: CGFloat, compact: Bool) -> some View {
+        if hasMaterial {
+            VStack(spacing: compact ? 16 : 21) {
+                Button { editingCover = true } label: {
+                    Cover(seed: vm.jacket.key, name: vm.jacketTitle, subtitle: hosts + "   ·   " + time)
+                        .frame(width: size, height: size)
+                        .overlay(alignment: .topTrailing) {
+                            Label("Edit cover", systemImage: "pencil")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(Color.navy)
+                                .padding(.horizontal, 12).padding(.vertical, 8)
+                                .background(Color.cream.opacity(0.91), in: Capsule())
+                                .padding(size * 0.053)
+                        }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Edit cover and episode title, " + vm.jacketTitle)
+                .popover(isPresented: $editingCover, arrowEdge: .trailing) {
+                    JacketEditor(jacket: $vm.jacket, suggestion: Jacket.suggestion(vm.items))
+                }
+                CoverStrip(jacket: $vm.jacket, compact: compact)
+            }.transition(.opacity)
+        } else if vm.docked, let episode = vm.current {
+            Cover(seed: episode.key, name: episode.draft.title, subtitle: "·  " + stamp(episode.duration),
+                  action: vm.expandPlayer, returning: true).frame(width: size, height: size)
+        } else {
+            Cover(seed: "sample", name: "The trouble with averages", subtitle: "·  1:32", action: vm.sample)
+                .frame(width: size, height: size).transition(.opacity)
+        }
+    }
+
     private var duration: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("How much time do you have?").font(.system(size: 15, weight: .semibold))
-            HStack(spacing: 6) {
+            Text("Listening time").font(.system(size: 15, weight: .semibold))
+            HStack(spacing: 2) {
                 ForEach([5, 10, 20, 40], id: \.self) { m in
                     lengthButton("\(m) min", vm.seconds == m * 60) { vm.seconds = m * 60 }
                 }
                 let other = ![300, 600, 1200, 2400].contains(vm.seconds)
                 lengthButton(other ? stamp(Double(vm.seconds)) : "Custom", other) { vm.panel = .time }
             }
+            .padding(4)
+            .background(Color.panelInk, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.border))
+            .animation(reduced ? nil : .snappy(duration: 0.23), value: vm.seconds)
         }
     }
 
@@ -290,41 +326,67 @@ struct CreatePage: View {
     private func lengthButton(_ label: String, _ on: Bool, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(label).font(.system(size: 13.5, weight: on ? .bold : .medium)).lineLimit(1).minimumScaleFactor(0.83)
-                .frame(maxWidth: .infinity, minHeight: 39)
+                .frame(maxWidth: .infinity, minHeight: 35)
                 .foregroundStyle(on ? Color.white : Color.ink)
-                .background(on ? Color.cobalt : Color.panelInk, in: RoundedRectangle(cornerRadius: 11))
-                .overlay(RoundedRectangle(cornerRadius: 11).stroke(on ? Color.cobalt : Color.border))
+                .background {
+                    if on {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.cobalt)
+                            .matchedGeometryEffect(id: "time", in: durations)
+                    }
+                }
+                .contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
     }
 
-    private func dropZone(_ compact: Bool) -> some View {
-        Button {
-            if hasMaterial { vm.panel = .files } else { vm.browse() }
-        } label: {
-            VStack(spacing: 6) {
-                if hasMaterial {
-                    Image(systemName: "checkmark.circle.fill").font(.system(size: 26, weight: .medium))
-                        .foregroundStyle(Color.lagoon).padding(.bottom, 4)
-                    Text(vm.items.count == 1 ? vm.items[0].label : "\(vm.items.count) sources added")
-                        .font(.system(size: 16, weight: .semibold)).lineLimit(1).truncationMode(.middle)
-                    Text("Review, reorder or add more").foregroundStyle(Color.lagoon)
-                } else {
-                    FileStack(expanded: hovered || dropping).scaleEffect(compact ? 0.84 : 0.96).padding(.bottom, compact ? 0 : 7)
-                    Text("Drop a video or book pages").font(.system(size: compact ? 16 : 17, weight: .semibold))
-                    Text("Choose files  ·  Paste with ⌘V").foregroundStyle(Color.lapis).fontWeight(.medium)
+    private func material(_ compact: Bool) -> some View {
+        Group {
+            if let first = vm.items.first {
+                SourceWell(vm: vm, first: first, compact: compact, focusing: $focusing)
+            } else {
+                VStack(spacing: 6) {
+                    Button(action: vm.browse) {
+                        VStack(spacing: compact ? 7 : 13) {
+                            FileStack(expanded: hovered || dropping)
+                                .scaleEffect(compact ? 0.79 : 0.96)
+                            Text(dropping ? "Release to add your material" : "Drop a video or book pages")
+                                .font(.system(size: compact ? 16 : 17, weight: .semibold))
+                        }.frame(maxWidth: .infinity).contentShape(Rectangle())
+                    }.help("Add photos, PDFs, recordings, Word documents or text")
+                    HStack(spacing: 9) {
+                        Button("Choose files", action: vm.browse)
+                        Text("·").foregroundStyle(Color.captionInk)
+                        Button("Paste ⌘V", action: vm.paste)
+                    }
+                    .foregroundStyle(Color.lapis)
+                    .font(.system(size: 13, weight: .semibold))
                 }
+                .buttonStyle(.plain)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background {
+                    RoundedRectangle(cornerRadius: 18).fill(Color.blueWash)
+                        .onTapGesture(perform: vm.browse)
+                }
+                .overlay {
+                    RoundedRectangle(cornerRadius: 18)
+                        .strokeBorder(Color.lapis.opacity(hovered || dropping ? 0.95 : 0.55),
+                                      style: StrokeStyle(lineWidth: hovered || dropping ? 1.7 : 1.15, dash: [6, 4]))
+                        .allowsHitTesting(false)
+                }
+                .onHover { hovered = $0 }
             }
-            .font(.system(size: 13)).padding(.horizontal, 15).frame(maxWidth: .infinity, minHeight: compact ? 127 : 156)
-            .background(hasMaterial ? Color.mintWash : Color.blueWash, in: RoundedRectangle(cornerRadius: 18))
-            .overlay(dropAccent.opacity(dropping ? 0.12 : 0), in: RoundedRectangle(cornerRadius: 18))
-            .overlay(RoundedRectangle(cornerRadius: 18).stroke(dropAccent.opacity(hovered || dropping ? 1 : hasMaterial ? 0.25 : 0.55),
-                style: StrokeStyle(lineWidth: hovered || dropping ? 1.7 : 1.15, dash: hasMaterial ? [] : [6, 4])))
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain).onHover { hovered = $0 }
-        .help("Photos, PDFs, recordings, Word documents or text")
-        .background(Button("") { vm.paste() }.keyboardShortcut("v", modifiers: .command)
-            .opacity(0).accessibilityHidden(true).disabled(vm.panel != nil || editingCover))
+        .frame(height: compact ? 122 : 154)
+        .overlay {
+            if dropping {
+                RoundedRectangle(cornerRadius: 18).fill(Color.lapis.opacity(0.12)).allowsHitTesting(false)
+            }
+        }
+        .background {
+            if !focusing && !editingCover && vm.panel == nil {
+                Button("") { vm.paste() }.keyboardShortcut("v", modifiers: .command)
+                    .opacity(0).accessibilityHidden(true)
+            }
+        }
     }
 }
 

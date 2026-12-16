@@ -8,7 +8,9 @@ struct Jacket {
     var title = ""
     var palette = Int.random(in: 1...4)
 
-    var key: String { "color/\(palette)/\(printID.uuidString)" }
+    static let labels = ["Canyon", "Fir", "Plum", "Harbor", "Ochre"]
+    func key(for index: Int) -> String { "color/\(index)/\(printID.uuidString)" }
+    var key: String { key(for: palette) }
     var customTitle: String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     static func suggestion(_ items: [InputItem]) -> String {
@@ -56,7 +58,7 @@ struct JacketEditor: View {
     let suggestion: String
     @Environment(\.dismiss) private var dismiss
     @FocusState private var editing: Bool
-    private let labels = ["Canyon", "Fir", "Plum", "Harbor", "Ochre"]
+    private let labels = Jacket.labels
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Your cover").folioHeading(26)
@@ -74,7 +76,7 @@ struct JacketEditor: View {
                         jacket.palette = i
                     } label: {
                         VStack(spacing: 6) {
-                            Landscape(seed: "color/\(i)/\(jacket.printID.uuidString)")
+                            Landscape(seed: jacket.key(for: i))
                                 .frame(width: 54, height: 53)
                                 .clipShape(RoundedRectangle(cornerRadius: 9))
                                 .overlay {
@@ -122,5 +124,44 @@ enum CoverExport {
             try Task.checkCancellation()
             try png.write(to: destination, options: .atomic)
         }
+    }
+}
+
+/// Try a print directly on the full cover. The same seed is used on export.
+struct CoverStrip: View {
+    @Binding var jacket: Jacket
+    let compact: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduced
+
+    var body: some View {
+        HStack(spacing: compact ? 9 : 12) {
+            Text("Artwork").font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Color.captionInk)
+            Spacer(minLength: 0)
+            ForEach(Jacket.labels.indices, id: \.self) { index in
+                let selected = index == jacket.palette
+                let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+                Button {
+                    withAnimation(reduced ? nil : .easeOut(duration: 0.16)) { jacket.palette = index }
+                } label: {
+                    Landscape(seed: jacket.key(for: index)).aspectRatio(1, contentMode: .fill)
+                        .frame(width: compact ? 40 : 53, height: compact ? 29 : 38)
+                        .clipShape(shape)
+                        .overlay {
+                            if selected {
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .stroke(Color.lapis, lineWidth: 2).padding(-3)
+                                Image(systemName: "checkmark").font(.system(size: 10, weight: .bold))
+                                    .foregroundStyle(.white).frame(width: 18, height: 18)
+                                    .background(Color.navy.opacity(0.84), in: Circle())
+                            }
+                        }
+                }
+                .buttonStyle(.plain)
+                .help(Jacket.labels[index])
+                .accessibilityLabel(Jacket.labels[index] + " cover")
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }.padding(.horizontal, 4)
     }
 }

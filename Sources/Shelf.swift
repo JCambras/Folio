@@ -18,6 +18,7 @@ struct LibraryPage: View {
 
     private var feature: Episode? {
         guard query.isEmpty else { return nil }
+        if vm.docked, let episode = vm.current { return episode }
         let pending = vm.library.filter { $0.position > 1 && $0.duration - $0.position > 1 && $0.finished }
         return pending.first { $0.id.uuidString == lastPlayed } ?? pending.first ?? vm.library.first
     }
@@ -100,8 +101,9 @@ struct LibraryPage: View {
     private func featured(_ ep: Episode, compact: Bool) -> some View {
         let side: CGFloat = compact ? 133 : 166
         let inProgress = ep.finished && ep.position > 1 && ep.duration - ep.position > 1
-        let label = inProgress ? "Continue listening" : (ep.finished ? "Latest episode" : "Latest draft")
-        let verb = inProgress ? "Resume" : (ep.finished ? "Play" : "Edit draft")
+        let inBar = vm.docked && vm.current?.id == ep.id
+        let label = inBar ? "In the player" : inProgress ? "Continue listening" : (ep.finished ? "Latest episode" : "Latest draft")
+        let verb = inBar ? "Open player" : inProgress ? "Resume" : (ep.finished ? "Play" : "Edit draft")
         return HStack(spacing: compact ? 20 : 28) {
             Button { vm.pick(ep) } label: {
                 Landscape(seed: ep.key).frame(width: side, height: side)
@@ -120,7 +122,7 @@ struct LibraryPage: View {
                     Text("·").foregroundStyle(Color.captionInk)
                     Text(ep.finished ? stamp(ep.duration) : "\(ep.words) words").foregroundStyle(Color.captionInk)
                 }.font(.system(size: 13.5, weight: .medium))
-                if inProgress {
+                if inProgress && !inBar {
                     HStack(spacing: 11) {
                         GeometryReader { proxy in
                             Capsule().fill(Color.ink.opacity(0.14)).overlay(alignment: .leading) {
@@ -137,9 +139,9 @@ struct LibraryPage: View {
                 Spacer(minLength: 0)
                 Button {
                     vm.pick(ep)
-                    if vm.page == .play { vm.deck.play() }
+                    if vm.page == .play && !inBar { vm.deck.play() }
                 } label: {
-                    Label(verb, systemImage: ep.finished ? "play.fill" : "pencil")
+                    Label(verb, systemImage: inBar ? "arrow.up.left.and.arrow.down.right" : ep.finished ? "play.fill" : "pencil")
                 }.buttonStyle(InkButton(small: true))
             }.frame(height: side - 8)
         }
@@ -190,6 +192,10 @@ struct LibraryPage: View {
                 if vm.check("Move this episode to the Trash?", ep.draft.title, "Move to Trash") {
                     do {
                         try FileManager.default.trashItem(at: ep.dir, resultingItemURL: nil)
+                        if vm.current?.id == ep.id {
+                            vm.closePlayer()
+                            vm.current = nil
+                        }
                         vm.library.removeAll { $0.id == ep.id }
                         vm.defaults.removeObject(forKey: "pos." + ep.id.uuidString)
                         if lastPlayed == ep.id.uuidString { lastPlayed = "" }
