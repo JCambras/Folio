@@ -225,14 +225,100 @@ enum FolioArtwork {
         c.restoreGState()
     }
 
+    /// A line of lit windows above a stone viaduct. Paint this before
+    /// the nearest shores so the ends vanish behind the hills.
+    private static func nightTrain(_ c: CGContext, tone: Int, center: Double) {
+        c.saveGState()
+        defer { c.restoreGState() }
+        c.translateBy(x: 0, y: 494)
+        c.setFillColor(color(tone))
+        c.fill(CGRect(x: 0, y: 0, width: 1200, height: 12))
+        for index in 0..<10 {
+            let x = Double(index * 120)
+            c.move(to: CGPoint(x: x, y: 9))
+            c.addLine(to: CGPoint(x: x + 120, y: 9))
+            c.addLine(to: CGPoint(x: x + 120, y: 161))
+            c.addLine(to: CGPoint(x: x + 111, y: 161))
+            c.addLine(to: CGPoint(x: x + 111, y: 86))
+            c.addCurve(to: CGPoint(x: x + 9, y: 86),
+                       control1: CGPoint(x: x + 111, y: 2), control2: CGPoint(x: x + 9, y: 2))
+            c.addLine(to: CGPoint(x: x + 9, y: 161))
+            c.addLine(to: CGPoint(x: x, y: 161))
+            c.closePath()
+            c.fillPath()
+        }
+        c.setFillColor(color(0xffc980, 0.8))
+        c.fill(CGRect(x: 0, y: 2, width: 1200, height: 2))
+        c.translateBy(x: center - 292, y: -34)
+        for i in 0..<4 {
+            c.setFillColor(color(tone))
+            c.addPath(CGPath(roundedRect: CGRect(x: 0, y: 0, width: 98, height: 30),
+                             cornerWidth: 6, cornerHeight: 6, transform: nil))
+            c.fillPath()
+            c.fill(CGRect(x: 3, y: 26, width: 92, height: 9))
+            c.setFillColor(color(0xff785d))
+            c.fill(CGRect(x: 2, y: 19, width: 94, height: 4))
+            for j in 0..<7 {
+                c.setFillColor(color(0xffeb9b, (i + j) % 5 == 0 ? 0.45 : 1))
+                c.fill(CGRect(x: 7 + 13 * j, y: 7, width: 8, height: 8))
+            }
+            c.translateBy(x: 101, y: 0)
+        }
+        c.move(to: CGPoint(x: -6, y: 19))
+        c.addLine(to: CGPoint(x: 128, y: 0))
+        c.addLine(to: CGPoint(x: 128, y: 32))
+        c.setFillColor(color(0xffee93, 0.27))
+        c.fillPath()
+    }
+
+    private static func beacon(_ c: CGContext, floor: Double, tone: Int) {
+        c.saveGState()
+        defer { c.restoreGState() }
+        c.translateBy(x: 254, y: floor + 12)
+        c.saveGState()
+        c.move(to: CGPoint(x: -38, y: 0))
+        c.addLine(to: CGPoint(x: -20, y: -186))
+        c.addLine(to: CGPoint(x: 20, y: -186))
+        c.addLine(to: CGPoint(x: 38, y: 0))
+        c.closePath()
+        c.clip()
+        c.setFillColor(color(0xfff7d9))
+        c.fill(CGRect(x: -40, y: -186, width: 80, height: 190))
+        for i in 0..<2 {
+            c.setFillColor(color(0xff4c28))
+            c.fill(CGRect(x: -40, y: -161 + 75 * i, width: 80, height: 35))
+            c.setFillColor(color(tone))
+            c.fill(CGRect(x: -1, y: -119 + 75 * i, width: 9, height: 15))
+        }
+        c.setFillColor(color(tone, 0.22))
+        c.fill(CGRect(x: -38, y: -186, width: 27, height: 190))
+        c.restoreGState()
+        c.setFillColor(color(tone))
+        c.fill(CGRect(x: -34, y: -195, width: 68, height: 11))
+        c.fill(CGRect(x: -19, y: -228, width: 38, height: 35))
+        c.move(to: CGPoint(x: -30, y: -224))
+        c.addLine(to: CGPoint(x: 0, y: -248))
+        c.addLine(to: CGPoint(x: 30, y: -224))
+        c.fillPath()
+        c.fill(CGRect(x: -2, y: -265, width: 4, height: 29))
+        c.setFillColor(color(0xffdf54))
+        c.fill(CGRect(x: -13, y: -220, width: 26, height: 21))
+        c.setFillColor(color(0xfffcdb, 0.4))
+        c.move(to: CGPoint(x: 5, y: -211))
+        c.addLine(to: CGPoint(x: 470, y: -296))
+        c.addLine(to: CGPoint(x: 470, y: -192))
+        c.fillPath()
+    }
+
     static func printCover(seed:String, icon:Bool = false) -> CGImage? {
         let width = 1200
         guard let c = bitmap(size:width) else { return nil }
         let isSample = seed == "sample" || seed == "" || icon
         var rng = Random(n:isSample ? 28477 : seed.utf8.reduce(UInt32(2166136261)){ ($0 ^ UInt32($1)) &* 16777619 })
-        let colorful = !icon && (seed == "sample" || seed.hasPrefix("color/"))
+        let illustrated = seed.hasPrefix("press/")
+        let colorful = !icon && (seed == "sample" || illustrated || seed.hasPrefix("color/"))
         let series = colorful ? colorInks : inks
-        let choice = (seed.hasPrefix("print/") || seed.hasPrefix("color/")) ? Int(seed.split(separator: "/").dropFirst().first ?? "") : nil
+        let choice = (illustrated || seed.hasPrefix("print/") || seed.hasPrefix("color/")) ? Int(seed.split(separator: "/").dropFirst().first ?? "") : nil
         var detail = rng
         let base = isSample ? 0 : Int(rng.next() * Double(series.count))
         let ink = series[choice.flatMap { series.indices.contains($0) ? $0 : nil } ?? base]
@@ -351,8 +437,12 @@ enum FolioArtwork {
             }
         }
         c.restoreGState()
+        if illustrated && choice == 2 { nightTrain(c, tone: ink.terrain[6], center: sunX) }
         if choice == 3 { sailboat(c, x: sunX - 62, tone: ink.terrain[6]) }
         ridge(5,[405,475,515,549,577,602,613,655,678,638,549,510,488,420],17)
+        if illustrated && choice == 3 {
+            beacon(c, floor: ridges[5][254], tone: ink.terrain[7])
+        }
         if choice == 1 { evergreens(c, heights: ridges[5], tone: ink.terrain[5], near: false, rng: &detail) }
         ridge(6,[465,511,555,579,599,636,659,673,661,637,601,591,521,463],18)
         if choice == 1 { evergreens(c, heights: ridges[6], tone: ink.terrain[6], near: true, rng: &detail) }
@@ -368,7 +458,7 @@ enum FolioArtwork {
             c.strokePath()
         }
         let flock:[(Double,Double,Double)] = [(258,212,1.13),(329,251,0.91),(381,212,0.68),(456,245,0.47),(313,177,0.52)]
-        for (x,y,s) in flock.prefix(icon || choice == 2 || choice == 4 ? 0 : 3+Int(3*rng.next())) {
+        for (x,y,s) in flock.prefix(icon || (illustrated && choice == 3) || choice == 2 || choice == 4 ? 0 : 3+Int(3*rng.next())) {
             c.saveGState()
             c.translateBy(x:x+rng.jitter(19),y:y+rng.jitter(16))
             c.scaleBy(x:s,y:s)

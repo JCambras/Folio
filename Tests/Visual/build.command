@@ -30,7 +30,7 @@ XML
 cp "$FIX"/{normal.png,rotated.png,slide.mp4} "$C/Resources/"
 cp -c Assets/ffmpeg "$C/MacOS/ffmpeg" || cp Assets/ffmpeg "$C/MacOS/ffmpeg"
 codesign --force -s - "$C/MacOS/ffmpeg"
-xcrun swiftc -swift-version 5 -target arm64-apple-macos26.0 -module-cache-path "${SWIFT_MODULE_CACHE:-$D/cache}" Sources/{Models,Importer}.swift "$FIX/Window.swift" -o "$C/MacOS/FolioVisionCheck"
+bash Tools/compile.sh -swift-version 5 -target arm64-apple-macos26.0 -module-cache-path "${SWIFT_MODULE_CACHE:-$D/cache}" Sources/{Models,Importer}.swift "$FIX/Window.swift" -o "$C/MacOS/FolioVisionCheck"
 plutil -lint "$C/Info.plist"
 xattr -cr "$D/FolioVisionCheck.app"
 codesign --force -s - "$D/FolioVisionCheck.app"

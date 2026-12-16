@@ -8,8 +8,8 @@ struct Jacket {
     var title = ""
     var palette = Int.random(in: 1...4)
 
-    static let labels = ["Canyon", "Fir", "Plum", "Harbor", "Ochre"]
-    func key(for index: Int) -> String { "color/\(index)/\(printID.uuidString)" }
+    static let labels = ["Canyon", "Fir", "Night train", "Harbor", "Ochre"]
+    func key(for index: Int) -> String { "press/\(index)/\(printID.uuidString)" }
     var key: String { key(for: palette) }
     var customTitle: String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
 

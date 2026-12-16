@@ -3,11 +3,14 @@ on:
   push:
     branches: ['studio/folio-1.3']
   workflow_dispatch:
+concurrency:
+  group: folio-studio-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
   mac:
-    runs-on: macos-26
+    runs-on: macos-latest
     timeout-minutes: 25
     env:
       FOLIO_CACHE: ${{ github.workspace }}/build/modules

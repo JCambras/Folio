@@ -111,13 +111,13 @@ struct RootView:View{
                 HStack(spacing:7){BookMark();Text("Folio").folioTitle(33)}
             }.buttonStyle(.plain).help("Back to the studio")
             Spacer()
-            nav("Studio","plus",vm.page == .create){vm.home()}
+            nav("Studio","plus",vm.page == .create || vm.page == .sources){vm.home()}
             nav("Host Studio","person.2",vm.panel == .shows){vm.shows()}
             nav("Episodes","books.vertical",vm.page == .library || vm.page == .play || vm.page == .script){vm.openEpisodes()}
             Divider().frame(height:22)
             Button(action:{vm.openVoices()}){Label("Voices",systemImage:"waveform").padding(.horizontal,14).frame(height:35).background(Color.panelInk,in:RoundedRectangle(cornerRadius:10)).overlay(RoundedRectangle(cornerRadius:10).strokeBorder(Color.border))}
                 .buttonStyle(.plain).help("Local voices or ElevenLabs")
-        }.font(.system(size:14,weight:.medium)).padding(.horizontal,34).frame(height:73).disabled(vm.active)
+        }.font(.system(size:14,weight:.medium)).padding(.horizontal,34).frame(height:68).disabled(vm.active)
     }
     func nav(_ label:String,_ image:String,_ selected:Bool,_ action:@escaping ()->Void)->some View{
         Button(action:action){
@@ -376,6 +376,10 @@ struct CreatePage: View {
             }
         }
         .frame(height: compact ? 122 : 154)
+        .onChange(of: hasMaterial) { _, added in
+            hovered = false
+            if !added { focusing = false }
+        }
         .overlay {
             if dropping {
                 RoundedRectangle(cornerRadius: 18).fill(Color.lapis.opacity(0.12)).allowsHitTesting(false)

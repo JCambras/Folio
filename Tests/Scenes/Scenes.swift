@@ -74,7 +74,7 @@ enum SceneChecks {
             book.created = demo.created.addingTimeInterval(86400 * Double(index+1))
             book.draft.title = title
             book.sample = false
-            book.jacketID = "color/\(index+1)/\(book.id.uuidString)"
+            book.jacketID = "press/\(index+1)/\(book.id.uuidString)"
             book.filename = nil
             book.voiceNote = "Mac voices"
             book.options.seconds = 600
@@ -165,7 +165,7 @@ enum SceneChecks {
         }
     }
 
-    /// Exercise the live file import and speaker analysis in the isolated test directory.
+    /// Synthetic first-page art for the local preview test.
     static func samplePDF() throws -> InputItem {
         let file = FolioPaths.root.appendingPathComponent("The Hidden Life of Trees.pdf")
         var frame = CGRect(x: 0, y: 0, width: 240, height: 312)
@@ -218,12 +218,16 @@ enum SceneChecks {
         local.jacket.title = "  Measuring the middle  "
         local.jacket.palette = 2
         let originalKey = local.jacket.key
-        precondition(originalKey.hasPrefix("color/2/"))
+        precondition(originalKey.hasPrefix("press/2/"))
         var classic = sample
         classic.sample = false
         classic.jacketID = "print/2/\(local.jacket.printID.uuidString)"
         let decoded = try JSONDecoder().decode(Episode.self, from: JSONEncoder().encode(classic))
         precondition(decoded.key == classic.jacketID)
+        classic.jacketID = "color/3/\(local.jacket.printID.uuidString)"
+        let previous = try JSONDecoder().decode(Episode.self, from: JSONEncoder().encode(classic))
+        precondition(previous.key == classic.jacketID)
+        precondition(Set(Jacket.labels.indices.map { local.jacket.key(for: $0) }).count == 5)
         local.priorItems = local.items
         local.items = []
         local.undoMove()

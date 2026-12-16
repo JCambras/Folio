@@ -80,7 +80,7 @@ struct SourceWell: View {
             HStack(spacing: 11) {
                 Button { vm.panel = .files } label: {
                     HStack(spacing: 14) {
-                        print
+                        thumbnail
                         VStack(alignment: .leading, spacing: 5) {
                             Text(title).font(.system(size: 16, weight: .semibold)).truncationMode(.middle)
                             HStack(spacing: 6) {
@@ -127,7 +127,7 @@ struct SourceWell: View {
         }
     }
 
-    private var print: some View {
+    private var thumbnail: some View {
         let w: CGFloat = compact ? 37 : 45
         let shape = RoundedRectangle(cornerRadius: 4, style: .continuous)
         return ZStack {
