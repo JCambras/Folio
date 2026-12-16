@@ -22,7 +22,7 @@ inputs=()
 for f in Sources/*.swift; do
     [[ "$f" == Sources/FolioApp.swift ]] || inputs+=("$f")
 done
-swiftc -parse-as-library -swift-version 5 -target arm64-apple-macos26.0 \
+bash Tools/compile.sh -parse-as-library -swift-version 5 -target arm64-apple-macos26.0 \
   -module-cache-path "$cache" -j 4 -module-name FolioScenes \
   "${inputs[@]}" Tests/Scenes/Scenes.swift -o "$scratch/FolioScenes"
 "$scratch/FolioScenes" "$out" "$@"

@@ -29,7 +29,7 @@ cat Tests/ElevenChecks.swift >> "$scratch/Eleven.swift"
 cat Sources/Personas.swift Tests/PersonaChecks.swift > "$scratch/Personas.swift"
 
 echo 'Compiling isolated Folio checks…'
-swiftc -swift-version 5 -parse-as-library -target arm64-apple-macos26.0 \
+bash Tools/compile.sh -swift-version 5 -parse-as-library -target arm64-apple-macos26.0 \
     -module-cache-path "$cache" -module-name FolioOffline -j 4 \
     Sources/{Palette,Models,AudioEngine,Importer,Writer}.swift \
     "$scratch/Eleven.swift" "$scratch/Personas.swift" \
@@ -40,6 +40,6 @@ cd "$scratch"
 ./ffmpeg -nostdin -hide_banner -loglevel error -f lavfi -i "sine=f=309:sample_rate=44100:duration=13" -ac 1 -c:a libmp3lame -b:a 128k fixtures/voice-2.mp3
 ./folio-check
 
-swiftc -swift-version 5 -target arm64-apple-macos26.0 -module-cache-path "$cache" \
+bash "$repo/Tools/compile.sh" -swift-version 5 -target arm64-apple-macos26.0 -module-cache-path "$cache" \
     "$repo"/Sources/{Models,ReaderIndex}.swift "$repo"/Tests/ReaderChecks.swift -o "$scratch/reader-check"
 ./reader-check
