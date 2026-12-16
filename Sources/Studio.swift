@@ -1,0 +1,507 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+import AVFoundation
+import MediaPlayer
+import CryptoKit
+
+typealias FSState<T> = SwiftUI.State<T>
+enum Page {case create, library, sources, script, play}
+enum Panel:String,Identifiable {case voices, shows, options, paste, time, transcript, explanation, prompt, files, source;var id:String{rawValue}}
+struct InputItem:Identifiable {
+    var id=UUID()
+    var label:String
+    var url:URL?
+    var body:String?
+}
+@MainActor
+final class Deck:NSObject,ObservableObject,AVAudioPlayerDelegate {
+    @Published var playing=false
+    @Published var elapsed=0.0
+    @Published var duration=0.0
+    @Published var speed:Float=1
+    @Published var title=""
+    @Published var peaks=[CGFloat]()
+    var readPeaks:Task<Void,Never>?
+    nonisolated static func waveform(_ url:URL)->[CGFloat]{
+        guard let f=try? AVAudioFile(forReading:url), f.length>0,let buf=AVAudioPCMBuffer(pcmFormat:f.processingFormat,frameCapacity:3072) else{return []}
+        var values=[CGFloat]()
+        for n in 0..<168{
+            if Task.isCancelled{return []}
+            f.framePosition=AVAudioFramePosition(Double(f.length)*Double(n)/168.0)
+            do{try f.read(into:buf,frameCount:3072)}catch{return []}
+            guard let samples=buf.floatChannelData?[0] else{return []}
+            var top:Float=0
+            for k in 0..<Int(buf.frameLength){top=max(top,abs(samples[k]))}
+            values.append(max(0.07,min(1,sqrt(CGFloat(top)))))
+        }
+        return values
+    }
+    var player:AVAudioPlayer?
+    var clock:Timer?
+    var onSave:((Double)->Void)?
+    var lastSave=0
+    var finished:(()->Void)?
+    var showNow=false
+    override init(){
+        super.init()
+        let keys=MPRemoteCommandCenter.shared()
+        keys.playCommand.addTarget{[weak self] _ in Task{@MainActor in self?.play()};return .success}
+        keys.pauseCommand.addTarget{[weak self] _ in Task{@MainActor in self?.pause()};return .success}
+        keys.togglePlayPauseCommand.addTarget{[weak self] _ in Task{@MainActor in self?.toggle()};return .success}
+        keys.skipForwardCommand.preferredIntervals=[15];keys.skipBackwardCommand.preferredIntervals=[15]
+        keys.skipForwardCommand.addTarget{[weak self] _ in Task{@MainActor in self?.skip(15)};return .success}
+        keys.skipBackwardCommand.addTarget{[weak self] _ in Task{@MainActor in self?.skip(-15)};return .success}
+        keys.changePlaybackPositionCommand.addTarget{[weak self] event in
+            guard let e=event as? MPChangePlaybackPositionCommandEvent else{return .commandFailed}
+            let t=e.positionTime
+            Task{@MainActor in self?.seek(t)};return .success
+        }
+    }
+    func load(_ url:URL,title:String,position:Double=0,now:Bool=false)throws{
+        stop()
+        let p=try AVAudioPlayer(contentsOf:url)
+        p.delegate=self;p.enableRate=true;p.rate=speed
+        guard p.prepareToPlay() else{throw FolioError("Audio could not load. Try exporting the audio or mixing it again.")}
+        player=p;self.title=title;duration=p.duration
+        if now{
+            readPeaks=Task{
+                let values=await Task.detached(priority:.utility){Self.waveform(url)}.value
+                if !Task.isCancelled{self.peaks=values}
+            }
+        }
+        showNow=now;seek(position>=p.duration-0.3 ? 0:position)
+    }
+    func startClock(){
+        clock?.invalidate()
+        clock=Timer.scheduledTimer(withTimeInterval:0.24,repeats:true){ [weak self] _ in
+            Task{@MainActor in
+                guard let self,let player=self.player,self.playing else{return}
+                self.elapsed=player.currentTime
+                if abs(self.lastSave-Int(self.elapsed))>=6{self.lastSave=Int(self.elapsed);self.onSave?(self.elapsed)}
+            }
+        }
+    }
+    func signal(){
+        guard showNow else{return}
+        MPNowPlayingInfoCenter.default().nowPlayingInfo=[MPMediaItemPropertyTitle:title,MPMediaItemPropertyArtist:"Folio",MPMediaItemPropertyPlaybackDuration:duration, MPNowPlayingInfoPropertyElapsedPlaybackTime:elapsed,MPNowPlayingInfoPropertyPlaybackRate:playing ? speed:0]
+        MPNowPlayingInfoCenter.default().playbackState=playing ? .playing : .paused
+    }
+    func seek(_ t:Double){elapsed=min(duration,max(0,t));player?.currentTime=elapsed;signal()}
+    func skip(_ t:Double){seek(elapsed+t)}
+    func setSpeed(_ value:Float){speed=value;player?.rate=speed;signal()}
+    func play(){guard let player else{return};if elapsed>=duration-0.15{seek(0)};playing=player.play();if playing{startClock()};signal()}
+    func toggle(){if playing{pause()}else{play()}}
+    func pause(){player?.pause();clock?.invalidate();if let player,playing{elapsed=player.currentTime};playing=false;onSave?(elapsed);signal()}
+    func stop(){pause();readPeaks?.cancel();peaks=[];player?.stop();player=nil;onSave=nil;finished=nil;elapsed=0;duration=0;if showNow{MPNowPlayingInfoCenter.default().nowPlayingInfo=nil};showNow=false}
+    nonisolated func audioPlayerDidFinishPlaying(_ player:AVAudioPlayer,successfully flag:Bool){
+        Task{@MainActor in guard player===self.player else{return};self.clock?.invalidate();self.elapsed=self.duration;self.playing=false;self.onSave?(0);self.signal();self.finished?()}
+    }
+}
+final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
+    var complete:(()->Void)?
+    func speechSynthesizer(_ synthesizer:AVSpeechSynthesizer,didFinish utterance:AVSpeechUtterance){
+        DispatchQueue.main.async{self.complete?()}
+    }
+}
+@MainActor final class Studio:ObservableObject {
+    @Published var page:Page = .create
+    @Published var panel:Panel?
+    @Published var problem:String?
+    @Published var items=[InputItem]()
+    @Published var pieces=[SourcePiece]()
+    @Published var profile:ShowProfile? {didSet{if let p=profile,let d=try? JSONEncoder().encode(p){defaults.set(d,forKey:"pair")}else{defaults.removeObject(forKey:"pair")}}}
+    @Published var selections:[URL]=[]
+    @Published var library:[Episode]=[]
+    @Published var current:Episode?
+    @Published var script:Draft=Episode.demo.draft
+    @Published var prior:Episode?
+    @Published var section=0
+    @Published var loading=""
+    @Published var note=""
+    @Published var explanation=""
+    @Published var originalSource=""
+    @Published var seconds:Int=600 {didSet{defaults.set(seconds,forKey:"seconds")}}
+    @Published var isExcerpt=false
+    @Published var progress:Double?
+    @Published var importing=false
+    var task:Task<Void,Never>?
+    var runner:UUID?
+    var priorItems:[InputItem]?
+    var priorPieces:[SourcePiece]?
+    var resumeAfterExplanation=false
+    var asideTask:Task<Void,Never>?
+    var selectedInfo=0
+    var fromStudio=true
+    var wasPlaying=false
+    var tempClipboard=[URL]()
+    let defaults=UserDefaults.standard
+    let deck=Deck()
+    let narration=AVSpeechSynthesizer()
+    let asideReader=AsideReader()
+    var active:Bool{!loading.isEmpty}
+    var titleTime:String{seconds%60==0 ? "\(seconds/60)-minute" : stamp(Double(seconds))}
+    var target:WriteOptions{
+        let solo=defaults.bool(forKey:"solo")
+        return WriteOptions(seconds:seconds,focus:defaults.string(forKey:"focus") ?? "",style:defaults.string(forKey:"style") ?? "Conversation",level:defaults.string(forKey:"level") ?? "Everyday",solo:solo,hostA:profile?.hostA ?? "Ellis",hostB:profile?.hostB ?? "June",persona:profile?.instructions ?? "")
+    }
+    init(){
+        if let d=defaults.data(forKey:"pair"){profile=try? JSONDecoder().decode(ShowProfile.self,from:d)}
+        if defaults.integer(forKey:"seconds")>0{seconds=defaults.integer(forKey:"seconds")}
+        library=Episode.library()
+        narration.delegate=asideReader
+        asideReader.complete={ [weak self] in
+            guard let self,self.panel == .explanation,self.resumeAfterExplanation else{return}
+            self.panel=nil
+        }
+    }
+    func check(_ title:String,_ detail:String,_ positive:String="Continue",negative:String="Cancel")->Bool{
+        let alert=NSAlert();alert.messageText=title;alert.informativeText=detail
+        let go=alert.addButton(withTitle:positive);let stop=alert.addButton(withTitle:negative)
+        go.keyEquivalent="";stop.keyEquivalent="\r"
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+    func openVoices(){deck.pause();panel = .voices}
+    func shows(_ batch:[URL]=[]){selections=batch;deck.pause();panel = .shows}
+    func browse(){
+        let op=NSOpenPanel();op.canChooseDirectories=false;op.allowsMultipleSelection=true;op.prompt="Add to episode"
+        if op.runModal() == .OK{accept(op.urls,explicit:true)}
+    }
+    func accept(_ files:[URL],explicit:Bool=false){
+        guard !active else{return}
+        let sorted=files.sorted{$0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending}
+        let transcripts=sorted.filter{["txt","vtt","srt","md","docx","rtf"].contains($0.pathExtension.lowercased())}
+        var ordinary=sorted
+        if !explicit && !transcripts.isEmpty {
+            let alert=NSAlert();alert.messageText="How should Folio use the text?";alert.informativeText="Use it as material for the episode or as a reference for how your hosts talk. Style references stay out of the lesson."
+            alert.addButton(withTitle:"Teach this material");alert.addButton(withTitle:"Create personas");alert.addButton(withTitle:"Cancel")
+            let decision=alert.runModal()
+            if decision == .alertThirdButtonReturn{return}
+            if decision == .alertSecondButtonReturn {ordinary=sorted.filter{!transcripts.contains($0)};shows(transcripts)}
+        }
+        guard !ordinary.isEmpty else{return}
+        priorItems=items
+        var repeats=0
+        for url in ordinary where url.isFileURL{
+            if items.contains(where:{$0.url==url}){repeats+=1;continue}
+            items.append(InputItem(label:url.lastPathComponent,url:url))
+        }
+        if repeats>0{note="Skipped \(repeats) repeated file(s)."}else{note=""}
+        if page != .create{home()}
+    }
+    func paste(){
+        guard !active,panel==nil else{return}
+        let pb=NSPasteboard.general
+        if let urls=pb.readObjects(forClasses:[NSURL.self],options:[.urlReadingFileURLsOnly:true]) as? [URL],!urls.isEmpty{accept(urls);return}
+        if let image=NSImage(pasteboard:pb),let bytes=image.tiffRepresentation{
+            do{let u=FileManager.default.temporaryDirectory.appendingPathComponent("Folio-"+UUID().uuidString+".tiff")
+                try bytes.write(to:u);tempClipboard.append(u);priorItems=items;items.append(InputItem(label:"Pasted photo \(items.count+1)",url:u))
+            }catch{problem=error.localizedDescription}
+            return
+        }
+        if let text=pb.string(forType:.string),!text.isEmpty{addText(text)}else{panel = .paste}
+    }
+    func addText(_ text:String){
+        guard !text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else{return}
+        priorItems=items;items.append(InputItem(label:"Pasted notes \(items.count+1)",body:text));panel=nil
+    }
+    func undoMove(){
+        if page == .sources,let old=priorPieces{priorPieces=pieces;pieces=old}
+        else if let old=priorItems{priorItems=items;items=old}
+        objectWillChange.send()
+    }
+    func shutdown(){if page == .script && current?.draft != script{_ = try? applyEdits()};deck.pause();asideTask?.cancel();task?.cancel();for u in tempClipboard{try? FileManager.default.removeItem(at:u)}}
+    func keepDraft()->Bool{
+        if page == .script && current?.draft != script{
+            do{_ = try applyEdits()}catch{problem=error.localizedDescription;return false}
+        }
+        return true
+    }
+    func openEpisodes(){
+        guard !active,keepDraft() else{return}
+        deck.stop();page = .library
+    }
+    func home(){
+        guard !active,keepDraft() else{return}
+        deck.stop();narration.stopSpeaking(at:.immediate);page = .create;isExcerpt=false;note=""
+    }
+    func retain(_ ep:Episode)throws{
+        try ep.save()
+        if let i=library.firstIndex(where:{$0.id==ep.id}){library[i]=ep}else{library.insert(ep,at:0)}
+        current=ep
+    }
+    func pick(_ ep:Episode,auto:Bool=false){
+        deck.stop();isExcerpt=false;prior=ep.previous();current=ep;script=ep.draft;section=0;note=""
+        guard ep.finished,let file=ep.file else{page = .script;return}
+        do {
+            try deck.load(file,title:ep.draft.title,position:auto && ep.sample ? 0:ep.position,now:true)
+            deck.onSave={ [weak self] t in
+                guard let self,var active=self.current,active.id==ep.id,!self.isExcerpt else{return}
+                active.position=t
+                self.defaults.set(t,forKey:"pos."+active.id.uuidString)
+                self.current=active
+                if let idx=self.library.firstIndex(where:{$0.id==ep.id}){self.library[idx].position=t}
+            }
+            if defaults.object(forKey:"pos."+ep.id.uuidString) != nil && !auto {let t=defaults.double(forKey:"pos."+ep.id.uuidString);deck.seek(t>=deck.duration-0.3 ? 0:t)}
+            page = .play
+            if auto {deck.play()}
+        }catch{page = .script;problem="The master couldn’t open. Your script and audio export are still available. "+error.localizedDescription}
+    }
+    func start(_ label:String,operation:@escaping @MainActor ()async throws->Void){
+        guard !active else{return}
+        let token=UUID();runner=token;loading=label;progress=nil;note=""
+        task=Task{
+            defer{if runner==token{loading="";progress=nil;task=nil;runner=nil}}
+            do{try await operation()}catch is CancellationError{note="Stopped. Completed sections are saved."}
+            catch{if !Task.isCancelled{problem=error.localizedDescription}}
+        }
+    }
+    func stop(){task?.cancel();loading="Stopping after the current step…"}
+    func reports()->@Sendable(String)->Void{
+        let token=runner
+        return { [weak self] text in Task{@MainActor in if let self,self.runner==token,self.task?.isCancelled != true{self.loading=text}}}
+    }
+    func create(){
+        if items.isEmpty{browse();return}
+        let batch=items
+        start("Reading your material…"){[self] in
+            pieces=[];priorPieces=nil;var seen=Set<String>()
+            for (idx,item) in batch.enumerated(){
+                try Task.checkCancellation();progress=Double(idx)/Double(batch.count)
+                let found:[SourcePiece]
+                if let url=item.url{
+                    do{found=try await Importer.read(url,progress:reports())}
+                    catch is CancellationError{throw CancellationError()}
+                    catch{found=[SourcePiece(label:item.label,text:"",warning:error.localizedDescription)]}
+                }else{found=[SourcePiece(label:item.label,text:item.body ?? "")]}
+                for var part in found{
+                    if !part.text.isEmpty && !seen.insert(part.text).inserted{part.warning="This text matches another passage. Review or remove the duplicate."}
+                    pieces.append(part)
+                }
+            }
+            try Task.checkCancellation()
+            if pieces.count>1 {
+                var previousScan:Int?
+                for i in pieces.indices {
+                    guard let page=pieces[i].scanNumber else {continue}
+                    if let last=previousScan, page<=last {
+                        pieces[i].warning += " Page "+String(page)+" follows page "+String(last)+". Check the order before writing."
+                    }
+                    previousScan=page
+                }
+            }
+            progress=nil;page = .sources
+            if !pieces.isEmpty && !pieces.contains(where:{!$0.warning.isEmpty || $0.text.isEmpty}){try await makeScript()}
+        }
+    }
+    func replaceSource(_ index:Int){
+        let open=NSOpenPanel()
+        guard open.runModal() == .OK,let url=open.url else{return}
+        start("Reading replacement…"){[self] in
+            let new=try await Importer.read(url,progress:reports());priorPieces=pieces
+            pieces.replaceSubrange(index...index,with:new)
+        }
+    }
+    func write(){start("Planning the lesson…"){[self] in try await makeScript()}}
+    func makeScript()async throws {
+        let valid=pieces.filter{!$0.text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty}
+        guard !valid.isEmpty else{throw FolioError("No readable source yet. Replace a page or paste text.")}
+        if pieces.count>valid.count && !check("Omit \(pieces.count-valid.count) unreadable item(s)?","Only the readable material will be used.","Write with readable material",negative:"Review"){return}
+        let options=target
+        loading="Planning the lesson…"
+        let draft=try await Writer.write(sources:valid,options:options,progress:reports())
+        try Task.checkCancellation()
+        let ep=Episode(pieces:valid,options:options,draft:draft)
+        try retain(ep);items=[];priorItems=nil;priorPieces=nil;prior=nil;script=draft;section=0;page = .script
+        if !defaults.bool(forKey:"review") && draft.notice.isEmpty{try await produce(ep,preview:false)}
+    }
+    func sample(){
+        guard keepDraft() else{return}
+        if let e=library.first(where:{$0.sample && $0.finished}){pick(e,auto:true);return}
+        deck.stop()
+        let ep=library.first(where:{$0.sample}) ?? Episode.demo
+        current=ep;script=ep.draft;page = .script;prior=nil;section=0
+        start("Preparing the free sample…"){[self] in
+            try retain(ep)
+            let urls=(0..<3).compactMap{Bundle.main.url(forResource:"demo-\($0)",withExtension:"mp3")}
+            if urls.count==3{
+                let blocks=urls.enumerated().map{Block(section:$0.offset,lines:[],file:$0.element,estimate:0)}
+                var sample=try await Producer.master(ep,blocks:blocks,config:RenderSettings(sample:true));sample.voiceNote="Folio Originals"
+                try retain(sample);pick(sample,auto:true)
+            }else{try await produce(ep,preview:false)}
+        }
+    }
+    func applyEdits()throws->Episode{
+        guard var ep=current else{throw FolioError("Open a script first.")}
+        guard !script.sections.isEmpty,script.sections.allSatisfy({$0.lines.contains{!$0.text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty}})else{throw FolioError("Add text to each chapter first.")}
+        if ep.draft != script {
+            try ep.preserve();prior=ep
+            if ep.draft.sections != script.sections{ep.filename=nil;ep.position=0;ep.marks=[];ep.duration=0;ep.answers=[:]}
+            ep.draft=script
+        }
+        try retain(ep)
+        return ep
+    }
+    func render(preview:Bool=false){
+        deck.stop();isExcerpt=false
+        start("Preparing your script…"){[self] in
+            let ep=try applyEdits()
+            try await produce(ep,preview:preview)
+        }
+    }
+    func produce(_ ep:Episode,preview:Bool)async throws{
+        let cfg=RenderSettings(sample:ep.sample,solo:ep.options.solo)
+        var blocks=Producer.plan(ep,cfg)
+        guard !blocks.isEmpty else{throw FolioError("Your script has no spoken lines.")}
+        if preview{blocks=Array(blocks.prefix(1))}
+        var approved=Set<URL>()
+        let pending=blocks.filter{!$0.cached && approved.insert($0.file).inserted}
+        let total=pending.reduce(0){$0+$1.estimate}
+        let uncertain=pending.contains{$0.uncertain}
+        if cfg.paid && total>0 {
+            guard Eleven.hasKey,!cfg.a.isEmpty,ep.options.solo || (!cfg.b.isEmpty && cfg.b != cfg.a) else{throw FolioError("Open Voices, connect your key and choose a different voice for each host.")}
+            if uncertain || cfg.cap==0 || ep.spent+total>cfg.cap || !ep.draft.notice.isEmpty {
+                let context=uncertain ? "A previous request may have been billed. Check your ElevenLabs history before retrying. A retry could charge you twice.\n\n" : ""
+                let text=context+"Send the uncached script to ElevenLabs for \(cfg.name)? This step is estimated at \(total) credits. This project has already requested about \(ep.spent) credits. Your account determines the final cost. A key quota at ElevenLabs sets a firm limit."
+                guard check(uncertain ? "Review a previous request" : "About \(total) credits",text,uncertain ? "I checked · Retry":"Generate audio",negative:"Keep script")else{return}
+            }
+        }
+        var updated=ep
+        let room=(try? ep.dir.resourceValues(forKeys:[.volumeAvailableCapacityKey]).volumeAvailableCapacity) ?? Int.max
+        let desired=min(8_000_000_000,max(35_000_000,(preview ? 60 : max(ep.options.seconds,ep.words/2))*210_000))
+        if room<desired{throw FolioError("Folio needs about \(desired/1_000_000) MB free to mix this cut safely. Your script is saved.")}
+        for (idx,block) in blocks.enumerated(){
+            try Task.checkCancellation()
+            loading="Recording part \(idx+1) of \(blocks.count)";progress=Double(idx)/Double(blocks.count+1)
+            if !block.cached{
+                if cfg.paid{
+                    guard approved.remove(block.file) != nil else{throw FolioError("A previously cached part changed. Review the refreshed estimate before resuming.")}
+                    updated.spent+=block.estimate;try retain(updated)
+                }
+                try await Producer.render(block,cfg,solo:ep.options.solo)
+            }
+        }
+        try Task.checkCancellation()
+        if preview{
+            try deck.load(blocks[0].file,title:"Opening preview");isExcerpt=true;deck.play();note="Opening cached for the final episode.";return
+        }
+        loading="Balancing voices and checking the mix…";progress=nil
+        if ep.finished {try ep.preserve();prior=ep}
+        var finalBlocks=blocks
+        if !cfg.paid && !ep.sample {
+            let seconds=Double(ep.options.seconds)
+            let natural=blocks.reduce(0.0){$0+((try? FolioAudio.duration($1.file)) ?? 0)}
+            let ratio=natural/max(1,seconds)
+            let plausible=Double(ep.words)*60/max(1,seconds)
+            if (0.75...1.32).contains(ratio) && (105...175).contains(plausible) && (ratio<0.915 || ratio>1.085) {
+                let rate=min(1.16,max(0.84,ratio))
+                var retimed=[Block]()
+                for (index,b) in blocks.enumerated(){
+                    try Task.checkCancellation()
+                    loading="Adjusting narration · "+String(index+1)+" of "+String(blocks.count)
+                    var fresh=b
+                    fresh.file=b.file.deletingPathExtension().appendingPathExtension("r"+String(Int((rate*145).rounded()))+".wav")
+                    if !fresh.cached {
+                        do {try await FolioAudio.speak(b.lines,to:fresh.file,rate:rate)}
+                        catch {try Task.checkCancellation();retimed=[];break}
+                    }
+                    retimed.append(fresh)
+                }
+                let next=retimed.reduce(0.0){$0+((try? FolioAudio.duration($1.file)) ?? 0)}
+                if retimed.count==blocks.count && abs(next-seconds)<abs(natural-seconds){finalBlocks=retimed}
+            }
+        }
+        loading="Checking the final mix…"
+        updated=try await Producer.master(updated,blocks:finalBlocks,config:cfg)
+        try retain(updated)
+        defaults.removeObject(forKey:"pos."+ep.id.uuidString)
+        let before=prior;pick(updated,auto:true);prior=before
+    }
+    func undoScript(){
+        guard let old=prior else{if let ep=current{script=ep.draft};return}
+        var prev=old;prev.spent=max(old.spent,current?.spent ?? 0);let other=current
+        do{try other?.preserve();try retain(prev);script=prev.draft;section=0;prior=other}catch{problem=error.localizedDescription}
+    }
+    func regenerate(){
+        guard let e=current,script.sections.indices.contains(section)else{return}
+        let s=script.sections[section]
+        start("Writing a new take…"){[self] in
+            var opt=e.options
+            let chosen=e.pieces.filter{s.source.components(separatedBy:" | ").contains($0.label)}
+            opt.seconds=max(15,Int(Double(s.lines.reduce(0){$0+$1.text.split(separator:" ").count})/2.42))
+            opt.focus=opt.focus+" Revisit this idea with a fresh example: "+s.title
+            let d=try await Writer.write(sources:chosen.isEmpty ? e.pieces:chosen,options:opt,progress:reports())
+            guard let first=d.sections.first else{return}
+            var old=e;old.draft=script;if old.draft.sections != e.draft.sections{old.filename=nil;old.marks=[];old.duration=0};prior=old
+            script.sections[section]=SectionDraft(title:first.title,lines:d.sections.flatMap(\.lines),source:s.source)
+            note="New take ready. Use Undo to compare with the previous version."
+        }
+    }
+    func recut(_ seconds:Int){
+        guard let e=current else{return};deck.pause()
+        start("Creating another cut…"){[self] in
+            var o=e.options;o.seconds=seconds
+            let data=try await Writer.write(sources:e.pieces,options:o,progress:reports())
+            let copy=Episode(pieces:e.pieces,options:o,draft:data)
+            try retain(copy);pick(copy)
+        }
+    }
+    func aboutSource(_ s:SectionDraft){
+        guard let e=current else{return}
+        let hits=e.pieces.filter{s.source.components(separatedBy:" | ").contains($0.label)}
+        originalSource=(hits.isEmpty ? e.pieces:hits).map{$0.label+"\n\n"+$0.text}.joined(separator:"\n\n————\n\n")
+        panel = .source
+    }
+    func explain(){
+        guard let ep=current else{return}
+        let i=ep.marks.lastIndex(where:{$0<=deck.elapsed}) ?? 0
+        guard ep.draft.sections.indices.contains(i) else{return}
+        var chapter=ep.draft.sections[i]
+        if !ep.sample, ep.marks.indices.contains(i), chapter.lines.count>3 {
+            // Estimate the last exchange from the measured chapter and spoken word counts.
+            let start=ep.marks[i]
+            let end=i+1<ep.marks.count ? ep.marks[i+1]:deck.duration
+            let fraction=max(0,min(1,(deck.elapsed-start)/max(1,end-start)))
+            let lengths=chapter.lines.map{max(1,$0.text.split(whereSeparator:{$0.isWhitespace}).count)}
+            let heard=Int(fraction*Double(lengths.reduce(0,+)))
+            var cursor=0,turn=0
+            for (n,size) in lengths.enumerated() {turn=n;cursor+=size;if cursor>heard{break}}
+            let range=max(0,turn-2)...min(lengths.count-1,max(1,turn))
+            chapter.lines=Array(chapter.lines[range])
+        }
+        let idea=chapter
+        let hash=SHA256.hash(data:Data(chapter.lines.map(\.text).joined(separator:"\n").utf8)).map{String(format:"%02x",$0)}.joined()
+        resumeAfterExplanation=deck.playing;deck.pause();panel = .explanation;explanation=""
+        asideTask=Task{[weak self] in
+            guard let self else{return}
+            var answer=ep.answers[hash] ?? ""
+            if answer.isEmpty{
+                if ep.sample && ep.draft==Episode.demo.draft {answer=["Imagine five backpacks. Four weigh one pound each and one weighs twenty-one pounds. Redistribute the twenty-five pounds equally and each person carries five. That’s the mean. But it hardly describes what most people carried.","Imagine five runners finishing in ten, eleven, twelve, thirteen and sixty minutes. The middle runner finishes in twelve. Let the last runner take an extra hour. The runner in third place still finished in twelve. That is why a single extreme time need not move the median.","A delivery van carries four one-pound packages and a twenty-one-pound parcel. The median package weighs a pound. But you would underestimate the load by twenty pounds if you used that to plan the trip. The mean is five, which gives you the full twenty-five pounds when multiplied by five."][min(2,i)]}
+                else {do{answer=try await Writer.alternative(section:idea,sources:ep.pieces,options:ep.options)}catch{if !Task.isCancelled{self.explanation="This explanation couldn’t be prepared. "+error.localizedDescription};return}}
+            }
+            guard !Task.isCancelled,var e=self.current,e.id==ep.id else{return}
+            self.explanation=answer;e.answers[hash]=answer;try? self.retain(e)
+            self.speakExplanation()
+        }
+    }
+    func speakExplanation(){narration.stopSpeaking(at:.immediate);let u=AVSpeechUtterance(string:explanation);u.voice=AVSpeechSynthesisVoice(language:"en-US");u.rate=0.49;narration.speak(u)}
+    func closeAside(){
+        asideTask?.cancel();asideTask=nil;narration.stopSpeaking(at:.immediate)
+        if resumeAfterExplanation{deck.play()};resumeAfterExplanation=false
+    }
+    func export(_ type:String){
+        guard let ep=current else{return}
+        let panel=NSSavePanel();let ext=type=="Audio" ? ep.file?.pathExtension ?? "mp3":"md"
+        let safe=String(ep.draft.title.replacingOccurrences(of:"/",with:"-").replacingOccurrences(of:":",with:"-").prefix(100))
+        panel.nameFieldStringValue=safe+(type=="Audio" ? "":" - "+type)+"."+ext
+        panel.allowedContentTypes=[UTType(filenameExtension:ext) ?? .data]
+        guard panel.runModal() == .OK,let dest=panel.url else{return}
+        do{
+            if type=="Audio",let file=ep.file{try Data(contentsOf:file,options:.mappedIfSafe).write(to:dest,options:.atomic)}
+            else{try ep.transcript(type=="Listening guide").write(to:dest,atomically:true,encoding:.utf8)}
+        }catch{problem=error.localizedDescription}
+    }
+    func airDrop(){guard let url=current?.file else{return}
+        if let service=NSSharingService(named:.sendViaAirDrop),service.canPerform(withItems:[url]){service.perform(withItems:[url])}else{NSWorkspace.shared.activateFileViewerSelecting([url])}
+    }
+}

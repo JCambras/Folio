@@ -1,0 +1,40 @@
+import Foundation
+
+struct AudioFixtures {
+    // Deterministic tones test elapsed time and clip boundaries, not speech quality.
+    static func main() async throws {
+        let root = FolioPaths.root
+        let a = root.appendingPathComponent("voice-1.aiff")
+        let b = root.appendingPathComponent("voice-2.mp3")
+        let musical=root.appendingPathComponent("ending.mp3")
+        _=try await FolioAudio.mix([a,b],to:musical,speed:1,music:true)
+        let length=try FolioAudio.duration(musical)
+        precondition(abs(length-30)<0.15)
+        print("PASS optional musical ending without runtime drift")
+        let master = root.appendingPathComponent("master.mp3")
+        precondition(FolioAudio.preferredExtension == "mp3")
+        for (seconds, speed) in [(300,1.0),(1200,1.0),(300,1.04)] {
+            let files = Array(repeating: [a,b], count: seconds/30).flatMap { $0 }
+            let parts = try await FolioAudio.mix(files, to:master, speed:speed)
+            let duration = try FolioAudio.duration(master)
+            let expected = Double(seconds)/speed
+            precondition(parts.count == files.count && parts.allSatisfy { $0 > 0 })
+            precondition(abs(duration - expected) < 0.5)
+            precondition(abs(duration - parts.reduce(0,+)) < 0.001)
+            print(String(format:"MP3 test tones · %d seconds at %.2fx · %.3f seconds measured",seconds,speed,duration))
+        }
+        let before = try Data(contentsOf:master)
+        let invalid = root.appendingPathComponent("invalid.mp3")
+        try Data([0,1,2,3,4]).write(to:invalid)
+        do { _ = try await FolioAudio.mix([invalid],to:master,speed:1); fatalError("Invalid audio accepted") }
+        catch is FolioError {}
+        let job = Task { try await FolioAudio.mix(Array(repeating:[a,b],count:30).flatMap{$0},to:master,speed:1) }
+        try await Task.sleep(nanoseconds:100_000_000)
+        job.cancel()
+        do { _ = try await job.value; fatalError("Cancellation ignored") }
+        catch is CancellationError {}
+        let after = try Data(contentsOf:master)
+        precondition(before == after)
+        print("PASS master timing, malformed input and cancellation without damaging the previous mix")
+    }
+}

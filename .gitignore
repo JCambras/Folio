@@ -16,7 +16,6 @@ build/
 
 # The media helper is installed locally, never committed.
 /Assets/ffmpeg
-/Assets/ffmpeg-*
 /.local/
 
 # Credentials, private projects and generated media
@@ -53,3 +52,11 @@ Previous.json
 !Assets/demo-2.mp3
 !Tests/Visual/slide.mp4
 !Tests/Visual/Lecture.mp4
+
+# Optional test and sample-generation environments
+__pycache__/
+.venv/
+*.py[cod]
+*.safetensors
+*.pt
+*.onnx

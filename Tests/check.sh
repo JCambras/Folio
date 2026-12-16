@@ -1,0 +1,40 @@
+#!/bin/bash
+# Run on an Apple silicon Mac with Swift and the macOS 27 SDK or later.
+# Uses the source package's local ffmpeg, no API key, no internet or user projects.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+scratch="$(mktemp -d "${TMPDIR:-/tmp}/folio-check.XXXXXXXX")"
+trap 'rm -rf "$scratch"' EXIT
+export FOLIO_TEST_ROOT="$scratch/fixtures"
+export FOLIO_READING_MODE=1
+mkdir -p "$FOLIO_TEST_ROOT"
+touch "$FOLIO_TEST_ROOT/.isolated"
+cache="${FOLIO_CACHE:-$scratch/modules}"
+mkdir -p "$cache"
+test -f Assets/ffmpeg || { echo 'Run bash Tools/setup-ffmpeg.sh before testing.' >&2; exit 1; }
+cp -X Assets/ffmpeg "$scratch/ffmpeg"
+chmod +x "$scratch/ffmpeg"
+
+# Compile the real API code in an isolated fixture with credentials stubbed and
+# every HTTP exchange handled in memory by the URL protocol test double.
+# Refuse to continue if either injection no longer matches the app sources.
+sed -e 's/let config = URLSessionConfiguration.ephemeral/let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [VoiceFixtureURLProtocol.self]/' \
+    -e 's/ElevenKeychain.read()/"dummy-test"/g' \
+    -e 's/try replacement.isEmpty ? "dummy-test"/replacement.isEmpty ? "dummy-test"/' \
+    Sources/Eleven.swift > "$scratch/Eleven.swift"
+grep -Fq 'config.protocolClasses = [VoiceFixtureURLProtocol.self]' "$scratch/Eleven.swift"
+grep -Fq 'key:"dummy-test")' "$scratch/Eleven.swift"
+if grep -Fq 'ElevenKeychain.read()' "$scratch/Eleven.swift"; then exit 1; fi
+cat Tests/ElevenChecks.swift >> "$scratch/Eleven.swift"
+cat Sources/Personas.swift Tests/PersonaChecks.swift > "$scratch/Personas.swift"
+
+echo 'Compiling isolated Folio checks…'
+swiftc -swift-version 5 -parse-as-library -target arm64-apple-macos26.0 \
+    -module-cache-path "$cache" -module-name FolioOffline -j 4 \
+    Sources/{Models,AudioEngine,Importer,Writer}.swift \
+    "$scratch/Eleven.swift" "$scratch/Personas.swift" \
+    Tests/{WriterChecks,AudioChecks,Offline}.swift -o "$scratch/folio-check"
+cd "$scratch"
+./ffmpeg -nostdin -hide_banner -loglevel error -f lavfi -i "sine=f=190:sample_rate=22050:duration=17" -ac 1 fixtures/voice-1.aiff
+./ffmpeg -nostdin -hide_banner -loglevel error -f lavfi -i "sine=f=309:sample_rate=44100:duration=13" -ac 1 -c:a libmp3lame -b:a 128k fixtures/voice-2.mp3
+./folio-check

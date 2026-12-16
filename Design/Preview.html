@@ -1,0 +1,623 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Folio · Podcast studio</title>
+<style>
+:root{--bg:#f8f6f0;--paper:#fffefb;--ink:#192736;--faint:#615f59;--line:#d9d6cd;--hot:#cb4929;--serif:"Iowan Old Style","Palatino Linotype","Book Antiqua",Palatino,Georgia,serif;--sans:-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.42 var(--sans);-webkit-font-smoothing:antialiased}button,input,select,textarea{font:inherit;color:inherit}button,select{cursor:pointer}button{border:0;background:none;padding:0;display:inline-flex;align-items:center;justify-content:center;gap:9px;transition:background .19s,transform .19s,color .19s,box-shadow .19s}button:active{transform:scale(.985)}:focus-visible{outline:3px solid #bb4525;outline-offset:4px}svg{height:20px;width:20px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round;flex:none}[hidden]{display:none!important}h1,h2,h3,p{margin:0}h1,h2,h3{font:400 46px/1.1 var(--serif);letter-spacing:-.045em}header,footer,.row{display:flex;align-items:center;justify-content:space-between;gap:14px}
+header,footer{width:min(1180px,90%);margin:auto}header{height:92px;border-bottom:1px solid var(--line)}.logo{font:600 34px/1 var(--serif);letter-spacing:-1.8px;display:flex;align-items:center;gap:9px}.logo svg{height:37px;width:42px;color:var(--hot)}.label{font-size:10.5px;font-weight:650;line-height:1.2;text-transform:uppercase;letter-spacing:1.8px}.logo span{font:500 13px/1.2 var(--sans);border-left:1px solid #ccc7bc;letter-spacing:0;color:var(--faint);margin:4px 0 0 10px;padding:2px 0 2px 17px}
+.pill,.soft{font-weight:530;font-size:14px;border:1px solid var(--line);background:#fff9;border-radius:45px;padding:10px 17px;min-height:42px}.pill svg{height:17px;width:17px}.pill:hover,.soft:hover,.choices button:hover{background:#ece8de}.pill:hover{box-shadow:0 2px 5px #39281b0b}
+main{width:min(1050px,89%);margin:auto;display:grid;grid-template-columns:1.06fr 1fr;align-items:center;gap:clamp(42px,6.1vw,94px);min-height:calc(100svh - 166px);padding:50px 0}
+.sleeve{width:100%;position:relative;aspect-ratio:1;isolation:isolate;color:#fff9e9;box-shadow:0 25px 38px -26px #191a27a6,0 7px 16px -7px #27344838,0 0 0 1px #242a3917;border-radius:19px;overflow:hidden;background:#122336}.sleeve canvas{width:100%;height:100%;position:absolute;inset:0;z-index:-1}.sleeve:after{content:"";inset:0;position:absolute;pointer-events:none;border-radius:inherit;box-shadow:inset 0 1px 0 #fff9,inset 0 0 12px #27121212}.jacket{position:absolute;inset:7.4% 7.4% 6.8%;display:flex;flex-direction:column;justify-content:flex-end;align-items:flex-start}.edition{position:absolute;top:0;left:0;color:#352d2b;display:flex;align-items:center;gap:10px}.edition svg{height:18px;width:26px;stroke-width:2.3}.jacket h2{font-size:clamp(37px,4.5vw,62px);line-height:.98;letter-spacing:-.047em;text-shadow:0 1px 9px #0001}.jacket h2 em{font-weight:400}.sample{margin-top:6.5%;color:#fffaf1;font-weight:550;font-size:15px;gap:13px}.round{width:44px;height:44px;display:inline-grid;place-items:center;border-radius:50%;background:#fffbf1;color:#1b2c3c;transition:transform .18s}.round svg{width:19px}.sample:hover .round{transform:scale(1.07)}.sample small{font-weight:400;font-size:13px;opacity:.8}.sample:focus-visible{outline-color:white}
+#studio h1{font-size:clamp(40px,4.25vw,59px);letter-spacing:-.055em;margin:0 0 24px}.zone{background:#fffdfa;border-radius:20px;border:1.5px dashed #b7b0a4;gap:4px;flex-direction:column;width:100%;min-height:180px;padding:22px 8px 19px;transition:.22s}.zone:hover,.dragging .zone{border-color:var(--hot);background:#fff8f0}.zone strong{font-size:18px;font-weight:590;letter-spacing:-.44px}.zone span{color:var(--faint);font-size:14px}.zone b{font-weight:560;color:#ae3f20}.tiles{display:block;position:relative;width:108px;height:68px;margin:0 auto 7px;transition:transform .25s}.tile{position:absolute;top:9px;width:47px;height:55px;border:2.5px solid #fff;border-radius:7px;box-shadow:0 1px 2px #3323172e,0 5px 9px #3323171a;transition:transform .25s;display:grid;place-items:center;overflow:hidden}.tile:first-child{left:6px;transform:rotate(-14deg);background:#edc5a9}.tile:last-child{right:6px;transform:rotate(14deg);background:#293b50;color:#f8eedb}.tile:nth-child(2){width:48px;height:60px;top:0;left:30px;z-index:1;background:#fcf5e7}.zone:hover .tile:first-child,.dragging .tile:first-child{transform:translate(-6px,1px) rotate(-22deg)}.zone:hover .tile:last-child,.dragging .tile:last-child{transform:translate(6px,1px) rotate(22deg)}.zone:hover .tiles,.dragging .tiles{transform:translateY(-3px)}.tile svg{width:100%;height:100%;stroke-width:1.5}.timer{margin-top:26px}.timer .row{margin-bottom:11px;font-size:15px;font-weight:590;letter-spacing:-.23px}.choices{display:grid;grid-template-columns:repeat(4,1fr) 1.2fr;gap:7px}.choices button{font-size:14px;white-space:nowrap;letter-spacing:-.2px;border:1px solid var(--line);padding:10px 0;border-radius:12px;min-height:44px;font-weight:500}.choices button[aria-pressed=true]{background:#fff1e6;color:#a2361c;box-shadow:inset 0 0 0 .6px var(--hot);border-color:var(--hot);font-weight:630}.tune{width:100%;justify-content:flex-start;padding:0 2px;height:66px;text-align:left;color:var(--faint);font-size:14px}.tune:hover{color:var(--hot)}.tune svg:last-child{margin-left:auto;width:15px}.cta{min-height:58px;border-radius:15px;display:flex;font-weight:580;font-size:17px;letter-spacing:-.18px;background:var(--ink);color:white;width:100%;box-shadow:0 3px 5px #22314513;gap:13px;padding:9px 14px}.cta:hover{background:#293e51;box-shadow:0 5px 12px #12273c1f;transform:translateY(-1px)}.cta:active{transform:translateY(1px)}.cta svg{height:21px;width:25px}
+footer{border-top:1px solid var(--line);font-size:13px;line-height:1.55;color:var(--faint);min-height:74px}footer span{display:flex;align-items:center;gap:7px}footer svg{width:15px;height:15px}
+dialog{width:min(92%,460px);border:1px solid #0001;border-radius:23px;padding:28px;background:var(--paper);color:var(--ink);box-shadow:0 16px 80px #14243830;max-height:88svh}dialog::backdrop{background:#15203354;backdrop-filter:blur(7px)}dialog[open]{animation:appear .21s ease-out}dialog h2{font-size:32px}dialog p,#player p{font-size:15px;color:var(--faint);margin:14px 0 18px;line-height:1.5}dialog label{font-weight:550;font-size:14px;display:block;margin:17px 0}select,input,textarea{border-radius:10px;border:1px solid var(--line);width:100%;background:#fff;padding:12px;margin-top:6px;display:block;font-size:16px;font-weight:400}textarea{height:37svh;resize:vertical;line-height:1.5;font-size:14px;margin-bottom:14px}#brief{width:min(92%,700px)}.icon{min-width:36px;min-height:36px;border-radius:50%;background:#f3f0ea}.icon:hover{background:#e9e4da}.small{font-size:13px;color:var(--faint)}.accent{color:#ad3b1f}.back{gap:4px;font-size:14px;color:var(--faint);padding:7px 0}.back svg{width:15px}.file{border-bottom:1px solid var(--line);padding:10px 0;display:flex;align-items:center;justify-content:space-between;gap:10px}.file span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.file .icon{min-height:30px;min-width:30px}.file svg{width:15px}#list{max-height:32svh;overflow:auto;margin-bottom:14px}.bar{height:5px;border-radius:5px;background:#ddd8cf;overflow:hidden;margin:18px auto}.bar div{height:100%;background:var(--hot);transition:width .28s}.tools{display:flex;align-items:center;gap:14px;justify-content:center}.tools button{height:45px;width:45px;border-radius:50%}.tools button:hover{background:#ece8db}.tools #play{background:var(--ink);color:white;width:58px;height:58px}.tools svg{width:22px;height:22px}.tools #play:hover{background:#2b445b}.other{width:100%;margin-top:16px;min-height:48px}.speaker{color:var(--hot);margin-bottom:13px}#line{font:400 clamp(22px,2.3vw,31px)/1.25 var(--serif);letter-spacing:-.03em;min-height:5em;text-wrap:pretty}.listen{margin:28px 0 12px}#player .note{font-size:13px;text-align:center;margin:14px 0 0}#status{font-size:13px;color:#a8391a;line-height:1.45;text-align:center}#status:not(:empty){margin-top:12px}#summary{overflow-wrap:anywhere}.title{font-size:22px;font-weight:560;letter-spacing:-.025em}.muted{color:var(--faint)}.file-added{font-size:17px;max-width:92%;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#ready .tiles{margin-bottom:15px}#ready{width:100%;display:flex;flex-direction:column;align-items:center;gap:5px}#ready svg.wave{width:112px;height:45px;margin-bottom:8px;color:var(--hot)}.show{animation:appear .3s ease-out}@keyframes appear{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+@media(max-width:930px) and (min-width:761px){main{gap:34px;width:92%;grid-template-columns:1fr 1.04fr}.choices button{font-size:13px}.tune{font-size:13px}.choices{gap:4px}.timer{margin-top:19px}.zone{min-height:157px;padding:16px 6px}.jacket h2{font-size:4.6vw}.jacket .sample{font-size:14px}.jacket .sample small{display:none}.timer .row{margin-bottom:8px}.cta{font-size:16px}#studio h1{margin-bottom:17px}}
+@media(max-width:760px){header,main,footer{width:min(89%,500px)}header{height:73px}.logo span{display:none}.logo{font-size:29px}.logo svg{width:34px}.pill{font-size:13px;padding:8px 14px;min-height:38px}main{display:flex;min-height:auto;flex-direction:column;gap:29px;padding:28px 0;align-items:stretch}.sleeve{order:2;aspect-ratio:2.15}.sleeve canvas{object-fit:cover;object-position:50% 35%}.sleeve:before{content:"";position:absolute;inset:0;background:linear-gradient(0deg,#061729e6,#101f3250 70%,transparent)}.edition{display:none}.jacket{inset:8% 6% 11%;flex-direction:row;align-items:end;justify-content:space-between}.jacket h2{font-size:clamp(29px,7vw,42px)}.jacket .sample{margin:0;font-size:0;gap:0}.jacket .sample small{display:none}.jacket .sample .round{width:45px;height:45px}.jacket:before{content:"SAMPLE EPISODE";position:absolute;top:9px;color:#172739;font-size:10px;font-weight:700;letter-spacing:1.4px}#studio h1{font-size:40px;margin-bottom:19px}.zone{min-height:155px;padding:16px 6px}.zone strong{font-size:17px}.zone span{font-size:13px}.choices button{font-size:13px}.choices{gap:5px}.timer{margin-top:21px}.tune{height:60px;font-size:13px}.cta{min-height:54px;font-size:16px}footer{display:block;padding:17px 0;font-size:12px}footer span{margin-bottom:4px}dialog{padding:21px}#player .listen{margin-top:20px}.jacket .sample:after{display:none}}
+@media(max-width:365px){.choices button{font-size:12px}.pill{font-size:12px}.tune{font-size:12px}.zone strong{font-size:16px}.zone span{font-size:12px}.logo svg{width:29px}.cta{font-size:15px}}
+@media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important}}
+#studio,#player,.zone{min-width:0}.zone{overflow:hidden}#prefsText{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}#custom{overflow-wrap:anywhere}.sample small{white-space:nowrap}@media only screen and (max-width:380px){.choices{grid-template-columns:repeat(4,1fr) 1.3fr}.choices button{font-size:12px}}
+#personas{width:min(94%,620px);padding:clamp(18px,4vw,32px);max-height:89svh;scrollbar-width:thin;overscroll-behavior:contain}
+#personas h2{margin-top:7px;font-size:36px}#personas .label{letter-spacing:1.35px}
+#personas a,#personas .links button,#shelfTools button,#compare{color:#a23b1f;font-size:13px;font-weight:560;text-decoration:none}
+#personas button:disabled{opacity:.55;cursor:wait}#personas a:hover,#personas .links button:hover,#shelfTools button:hover,#compare:hover{text-decoration:underline}
+#scriptDrop{min-height:130px;padding:15px 5px;border-color:#c7ac98;background:#fcf7ef}
+#scriptDrop svg{color:var(--hot);width:34px;height:34px;margin-bottom:6px}
+#scriptDrop span{font-size:13px}.dragging #scriptDrop{background:#fce6cd;border-color:#cc4319}
+#personas .links{padding:13px 1px;flex-wrap:wrap}
+#personas details{margin:9px 0 19px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:12px 0}
+#personas summary{font-size:14px;font-weight:570;cursor:pointer}
+#personas .small,#personas .hint{font-size:13px;line-height:1.5;color:#605c55}#personas .hint{margin-top:9px}
+#personas .inset,#exchange{padding:18px;border-radius:15px;background:#f3f0e8;margin:14px 0}
+#findings{font-weight:550;font-size:16px;letter-spacing:-.2px;margin:7px 0}
+#personas .half{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+#personas .half>*{min-width:0}#personas .identity{background:#fcfaf5;border:1px solid var(--line);border-radius:14px;padding:13px}
+#personas .identity .label{color:#ac472c;margin:2px 0 8px}#personas .identity:nth-of-type(2) .label{color:#315a6d}
+#personas select,#personas input{padding:9px 8px;font-size:14px}#personas textarea{height:150px}
+#personas .options label{margin-bottom:0}#witBox{margin:12px 0 23px}
+#exchange{background:#f8f4ed;margin:10px 0 7px}#exchange div{font:17px/1.4 var(--serif);letter-spacing:-.2px;overflow-wrap:anywhere}
+#exchange div+div{margin-top:9px}#exchange b{font:650 13px var(--sans);margin-right:8px;color:#ac472c}#exchange div:nth-child(even) b{color:#315a6d}
+#personas .refRow{font-size:13px;padding:10px 0;border-bottom:1px solid #e5e0d5}#personas .refRow:last-child{border:none}#personas .refRow span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+#personas .refRow select{width:125px;margin:0;padding:6px}#personas .refRow .half select{width:100%}#personas .refRow .half{margin:7px 0}
+#refList{max-height:32svh;overflow:auto;margin:9px 0}#personas #refNote,#personas #pWarn{white-space:pre-line;color:#a23b1f;overflow-wrap:anywhere}#pWarn:not(:empty){margin-bottom:11px}
+#catalog{border-bottom:1px solid var(--line);padding:12px 0}#catalog .soft{flex:none}#shelfTools{justify-content:start;padding:9px 1px 0}#shelfTools button:last-child{margin-left:auto}
+#personas #shelf{margin:0}#personaOpen{border-radius:10px;background:#f0ebe2;padding:11px 13px;font-size:14px;justify-content:flex-start;width:100%;margin:-6px 0 15px;gap:10px;min-height:44px}
+#personaOpen:hover{background:#efe4d6}#personaOpen span{max-width:75%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-weight:540}
+#personaOpen svg:first-child{color:#bd4728}#personaOpen svg:last-child{margin-left:auto;width:15px}#personaOpen .small{color:var(--faint);font-size:12px;font-weight:400}
+#styleBrief{font:14px/1.5 var(--sans);margin-top:11px}
+@media(max-width:535px){#personas .half:not(.options):not(.mapping){grid-template-columns:1fr}#personas .row{gap:8px}#personas h2{font-size:30px}#scriptDrop strong{font-size:16px}#scriptDrop span{font-size:12px}#personaOpen .small{display:none}#personaOpen span{max-width:81%}#personas .refRow select{width:107px}#personas .refRow .mapping select{width:100%}}
+</style>
+</head><body>
+<svg xmlns="http://www.w3.org/2000/svg" style="position:absolute;width:0;height:0" aria-hidden="true">
+<defs>
+<symbol id="book" viewBox="0 0 40 35"><path d="M2 9v14m6-17v19M14 9v19m6-15v18m6-22v19M32 6v19m6-16v14" stroke-width="3.6"/></symbol>
+<symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M16 5V4a2 2 0 00-2-2H5a3 3 0 00-3 3v9a2 2 0 002 2h1"/></symbol>
+<symbol id="start" viewBox="0 0 24 24"><path d="M6 4.5Q6 2.5 8 3.6L21 11Q22.6 12 21 13L8 20.4Q6 21.5 6 19.5Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" stroke-width="4"/></symbol>
+<symbol id="adjust" viewBox="0 0 24 24"><path d="M3 7h4m5 0h9M3 17h9m5 0h4"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/></symbol>
+<symbol id="arrow" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+<symbol id="wave" viewBox="0 0 26 24"><path d="M2 10v4m4-8v12m4-15v18m4-14v10m4-12v14m4-10v6m3-4v2" stroke-width="2"/></symbol>
+<symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+<symbol id="lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 018 0v3M12 14v3"/></symbol>
+<symbol id="repeat" viewBox="0 0 24 24"><path d="M4 9a8.4 8.4 0 0116-1m0-5v6h-6M20 15a8.4 8.4 0 01-16 1m0 5v-6h6"/></symbol>
+</defs></svg>
+<header><div class="logo"><svg aria-hidden="true"><use href="#book"/></svg>Folio<span>Design preview</span></div><button class="pill" id="openBrief"><svg><use href="#copy"/></svg>Build prompt</button></header>
+<main>
+<section class="sleeve" aria-label="Sample episode">
+<canvas width="1200" height="1200" aria-hidden="true" id="art"></canvas>
+<div class="jacket"><div class="edition label"><svg><use href="#wave"/></svg>Folio originals</div>
+<h2>The trouble<br>with <em>averages</em></h2>
+<button class="sample" id="sample" aria-label="Play sample episode"><span class="round"><svg><use id="coverIcon" href="#start"/></svg></span><span id="sampleText">Play sample</span> <small>· &nbsp; A short lesson</small></button>
+</div></section>
+<section id="studio">
+<h1>Make a podcast</h1>
+<input type="file" id="files" accept="image/*,video/*,.mkv,.pdf,.heic,.webm" multiple hidden>
+<button id="browse" class="zone">
+<div id="empty">
+<div class="tiles" aria-hidden="true"><div class="tile"><svg viewBox="0 0 43 51" stroke="none"><rect width="43" height="51" fill="#ffdec0"/><circle cx="14" cy="14" r="7" fill="#ed693f"/><path d="M0 34 16 22 25 28 39 17 44 19V54H0Z" fill="#a56e63"/><path d="M0 31 13 37 27 30 43 35V54H0Z" fill="#344961"/></svg></div>
+<div class="tile"><svg viewBox="0 0 44 58" stroke="#a69d90"><path d="M8 23h28M8 28h28M8 33h23M8 39h28M8 44h24M8 49h12"/><path d="M8 11h16M8 15h20" stroke="#2a3543" stroke-width="2.5"/></svg></div>
+<div class="tile"><svg viewBox="0 0 44 54"><path d="M3 5h37M3 49h37" stroke="#f9ecd5" stroke-width="3" stroke-dasharray="2 6"/><path d="M17 19 31 27 17 35Z" stroke="none" fill="#f9ecd5"/></svg></div></div>
+<strong>Drop a video or book pages</strong><br><span><b>Choose files</b> or paste with ⌘V</span></div>
+<div id="ready" hidden><svg class="wave" viewBox="0 0 112 45" id="waveform"></svg><strong class="file-added" id="fileName"></strong><span>Review files or add more</span></div>
+</button>
+<div class="timer"><div class="row">How much time do you have?</div>
+<div class="choices" role="group" aria-label="Episode length"><button data-min="5">5 min</button><button data-min="10" aria-pressed="true">10 min</button><button data-min="20">20 min</button><button data-min="40">40 min</button><button id="custom">Custom</button></div></div>
+<button class="tune" id="tune"><svg><use href="#adjust"/></svg><span id="prefsText">Adam &amp; Annika · Conversation</span><svg><use href="#arrow"/></svg></button>
+<button id="personaOpen"><svg><use href="#book"/></svg><span id="personaLabel">Create personas</span><span id="personaDetail" class="small">From transcripts</span><svg><use href="#arrow"/></svg></button>
+<button class="cta" id="create"><svg><use href="#wave"/></svg><span aria-live="polite" id="action">Create 10-minute podcast</span></button><p role="status" id="status"></p>
+</section>
+<section id="player" hidden><div class="row"><button class="back"><svg style="transform:rotate(180deg)"><use href="#arrow"/></svg>Studio</button><span class="label" id="mode">Sample episode</span></div>
+<div class="listen"><div class="speaker label" id="speaker"></div><div id="line" aria-live="off"></div></div>
+<div class="row small"><span id="step"></span><span id="kind">Device voices</span></div><div class="bar"><div id="bar"></div></div>
+<div class="tools"><button id="prev" aria-label="Previous line"><svg style="transform:rotate(180deg)"><use href="#arrow"/></svg></button><button id="play" aria-label="Pause"><svg><use id="playIcon" href="#pause"/></svg></button><button id="next" aria-label="Next line"><svg><use href="#arrow"/></svg></button></div>
+<button class="soft other" id="explain"><svg><use href="#repeat"/></svg><span id="other">Explain that differently</span></button><p class="note" id="note"></p></section>
+</main>
+<footer><span><svg><use href="#lock"/></svg>Local preview · No uploads or credits used</span><span>Try the sample. File conversion requires the Mac app.</span></footer>
+<dialog id="personas" aria-labelledby="persTitle">
+<div class="row"><div><div class="label accent">Folio · My shows</div><h2 id="persTitle">Create personas</h2></div><button class="icon" data-dismiss aria-label="Close"><svg><use href="#close"/></svg></button></div>
+<div id="catalog" hidden><div class="row"><select id="shelf" aria-label="Saved shows"></select><button class="soft" id="chooseShow">Use show</button></div><div class="row" id="shelfTools"><button id="adjustShow">Edit</button><button id="newShow">New pair</button><button id="removeShow">Delete</button></div></div>
+<div id="referenceArea">
+<p>Borrow the rhythm of your favorite conversations. The next episode gets its facts from the material you add in the studio.</p>
+<input id="scripts" hidden type="file" accept=".txt,.md,.vtt,.srt,.docx" multiple>
+<button id="scriptDrop" class="zone"><svg><use href="#wave"/></svg><strong id="dropLabel">Drop up to 10 podcast transcripts</strong><span><b>Choose files</b> · TXT, MD, SRT, VTT or DOCX</span></button>
+<div class="row links"><button id="pasteToggle">Paste a transcript</button><button id="demo">Try 10 examples</button><button id="clearRefs" hidden>Clear files</button></div>
+<div id="pasted" hidden><label>One episode at a time<textarea id="pasteText" placeholder="Host A: What changed?&#10;Host B: Let’s work through an example."></textarea></label><button class="soft" id="addText">Add transcript</button></div>
+<div id="refNote" role="status" class="small"></div>
+<details id="refDetails" hidden><summary id="refCount"></summary><div id="refList"></div><div class="small">Blend all gives each episode equal weight. Assign a specific part to use only those selected files for that part. Speaker labels stay local. For a different lineup, change the two speakers or ignore the pair.</div></details>
+</div>
+<section id="designer" hidden>
+<div class="inset"><div class="label">Patterns in the writing</div><div id="findings"></div><div id="basis" class="small"></div></div>
+<label>Show name<input id="showName" maxlength="60" value="The Second Question"></label>
+<div class="half">
+<div class="identity"><div class="label">Host one</div><input aria-label="First host name" id="nameA" value="Ellis" maxlength="32"><select aria-label="First host role" id="roleA"></select><div id="aGuide" class="hint"></div></div>
+<div class="identity"><div class="label">Host two</div><input aria-label="Second host name" id="nameB" value="June" maxlength="32"><select aria-label="Second host role" id="roleB"></select><div id="bGuide" class="hint"></div></div>
+</div>
+<div class="half options"><label>They open with<select id="pickOpen"><option>A question</option><option>A scene</option><option>A surprising claim</option></select></label><label>They trade ideas in<select id="pickRhythm"><option>Quick exchanges</option><option>Balanced turns</option><option>Longer explanations</option></select></label></div>
+<label id="witBox">Humor<select id="pickWit"><option>Dry and occasional</option><option>Light and playful</option><option>Straightforward</option></select></label>
+<div class="row"><div class="label accent">Audition · A $100 bicycle</div><button id="compare" class="small">See default pair</button></div>
+<section id="exchange"></section>
+<div class="row" style="margin:12px 0"><button class="soft" id="hearPair">Listen to this pair</button><span id="hearing" role="status" class="small"></span></div>
+<div class="small">This short scripted example adapts to your choices and uses local device voices. The full app will audition a topic you supply.</div>
+<details><summary>View or copy this writing prompt</summary><textarea id="styleBrief" readonly aria-label="Show writing prompt"></textarea><div class="row"><button class="soft" id="copyStyle">Copy prompt</button><a id="exportStyle" download="Folio-Show.md">Save as Markdown</a></div></details>
+<div class="small" id="pWarn" role="status"></div><button class="cta" id="saveShow">Save and use this show</button>
+<p class="small">Only the names you enter, the settings and the pattern summary are saved. If local storage is unavailable, download the writing prompt to keep it.</p>
+</section>
+</dialog>
+
+<dialog id="duration"><form id="timeForm"><div class="row"><h2>Set your time</h2><button type="button" class="icon" aria-label="Close" data-dismiss><svg><use href="#close"/></svg></button></div><label>Minutes or minutes and seconds<input id="clock" placeholder="18:30" required inputmode="text" autocomplete="off"></label><p>Enter 18, 18m or 18:30 for a little extra time.</p><button class="cta">Set duration</button></form></dialog>
+<dialog id="preferences"><form id="prefForm"><div class="row"><h2>Make it yours</h2><button type="button" class="icon" aria-label="Close" data-dismiss><svg><use href="#close"/></svg></button></div><label>Voices<select id="voices"><option>Adam &amp; Annika</option><option>Annika</option><option>Adam</option></select></label>
+<label>Teaching style<select id="stylePick"><option>Conversation</option><option>Deep dive</option><option>Explain it simply</option><option>Close reading</option><option>Executive briefing</option><option>Test my understanding</option></select></label>
+<label>Anything to focus on? (optional)<input id="focusText" placeholder="Why does the diagram on page 54 matter?" maxlength="280"></label><p>These choices personalize your build prompt. The sample uses your device’s voices.</p>
+<button class="cta">Done</button></form></dialog>
+<dialog id="materials"><div class="row"><h2>Your material</h2><button class="icon" aria-label="Close" data-dismiss><svg><use href="#close"/></svg></button></div><p>Only file details are checked here. No file contents go into the build prompt.</p><div id="list"></div><div class="row"><button class="soft" id="more">Add more</button><button class="soft" data-dismiss>Done</button></div></dialog>
+<dialog id="confirm"><div class="row"><h2>Episode preview</h2><button class="icon" aria-label="Close" data-dismiss><svg><use href="#close"/></svg></button></div><p id="summary"></p><p>This is the end of the design demo. The Mac app in the prompt will read the material and generate the MP3. Your files haven’t been processed.</p><button class="cta" id="tryPlayer">Try the sample player</button><button class="soft other" id="viewBrief">Get my build prompt</button></dialog>
+<dialog id="brief"><div class="row"><h2>Your build prompt</h2><button class="icon" aria-label="Close" data-dismiss><svg><use href="#close"/></svg></button></div><p>Paste this into Codex to build the Mac app. Your selected time, voices, teaching style, saved show and focus are included. File names stay private.</p><textarea aria-label="Complete build prompt" id="promptText" readonly></textarea><button class="cta" id="copyBtn">Copy full prompt</button><a id="save" class="soft other" style="display:flex;justify-content:center;text-decoration:none;align-items:center" download="Folio-My-Build-Prompt.md">Save as Markdown</a></dialog>
+<script id="template" type="text/plain"># Folio for Mac
+
+Create a timed, educational podcast from selected pages, footage or notes. Teach one concrete idea with a memorable example and a question the listener can answer. Use original dialogue, keep the humor light and check the reasoning against the source. If the evidence is too thin, suggest a shorter cut.
+
+In the host studio, learn conversational patterns from up to ten reference transcripts. Keep the episode facts separate from the writing profile. Preserve the available voices across changes of show. Provide an audition, chapters, a transcript, a listening guide and a way to hear a fresh explanation without losing the listener's place.</script>
+<script>
+const $=id=>document.getElementById(id),all=s=>[...document.querySelectorAll(s)];
+function drawCover(){
+ const c=$('art'),ctx=c.getContext('2d',{willReadFrequently:true}),W=c.width;
+ let seed=28477;const r=()=>((seed=(1664525*seed+1013904223)>>>0)/4294967296);
+ function gradient(a,b,colors){let g=ctx.createLinearGradient(0,a,0,b);colors.forEach((v,i)=>g.addColorStop(i/(colors.length-1),v));return g}
+ ctx.fillStyle=gradient(0,565,['#f2dec0','#f7d5ab','#ffb473','#fc8353']);ctx.fillRect(0,0,W,W);
+ const glow=ctx.createRadialGradient(786,370,1,786,370,550);glow.addColorStop(0,'#ffcc68aa');glow.addColorStop(1,'#ffdfad00');ctx.fillStyle=glow;ctx.fillRect(0,0,W,670);
+ ctx.beginPath();ctx.arc(782,352,162,0,7);ctx.fillStyle=gradient(190,515,['#ff6a37','#ed3b1f','#e93923']);ctx.fill();
+ for(let i=0;i<220;i++){ctx.fillStyle='rgba(255,237,179,'+(r()*.22)+')';let x=r()*1250-140,y=200+r()*265;ctx.fillRect(x,y,28+r()*195,r()*1.2)}
+ const sin=Math.sin;
+ function ridge(n,control,colors,depth){
+   const a=Array(W+1).fill(0);let z=r()*110;
+   for(let d=170;d>=1;d*=.43){
+    let left=0,right=r()*2-1;
+    for(let x=0;x<=W;x++){
+     if(Math.floor(x/d)>Math.floor((x-1)/d)){left=right;right=r()*2-1}
+     a[x]+=depth*Math.pow(d/170,.69)*(left+(right-left)*((x/d)%1));
+    }}
+   for(let x=0;x<=W;x++){
+    const u=(x/W)*(control.length-1),k=Math.min(control.length-2,Math.floor(u)),t=u-k;
+    a[x]+=control[k]+(control[k+1]-control[k])*t+sin(x*.029+z)*3;
+   }
+   ctx.beginPath();ctx.moveTo(0,W);
+   for(let x=0;x<=W;x++)ctx.lineTo(x,a[x]);ctx.lineTo(W,W);ctx.closePath();
+   ctx.fillStyle=gradient(Math.min(...control),Math.max(...control)+145,colors);ctx.fill();
+   if(n>3){ctx.save();ctx.clip();ctx.lineWidth=.9;
+    for(let j=1;j<64;j++){
+     ctx.beginPath();let t=j*4.8;
+     for(let x=0;x<=W;x+=2){let y=a[x]+t+sin(x*.011+j*.083+z)*Math.min(t*.45,18);ctx.lineTo(x,y)}
+     ctx.strokeStyle='rgba(251,219,168,'+(0.16*Math.exp(-j/22))+')';ctx.stroke()
+    }ctx.restore()}
+ }
+ ridge(0,[290,332,388,419,391,407,462,408,454,412,426,384,366,290],['#e08056','#f8a35e'],36);
+ ridge(1,[319,308,389,412,454,481,461,480,493,463,479,411,381,403,342,300],['#bf6150','#e88252'],32);
+ ridge(2,[333,350,418,438,495,510,508,522,531,500,520,493,421,445,373,316],['#824452','#d16a50'],22);
+ ridge(3,[347,392,413,503,532,522,552,545,562,534,538,470,459,419,400],['#513c50','#975054'],20);
+ ridge(4,[431,470,486,529,553,579,597,566,590,571,512,490,431,444],['#323446','#6d4250'],21);
+ ctx.fillStyle=gradient(576,735,['#fca561','#d6735a','#5a4055','#1c2b41']);ctx.fillRect(0,576,W,185);
+ for(let i=0;i<1050;i++){
+  let y=r()*158;ctx.fillStyle=r()>.68?'#fbc48471':'#452f483a';ctx.fillRect(r()*W,576+y,2+r()*64,r()*2.3);
+  if(i%4===0){ctx.fillStyle='rgba(255,222,137,'+(.95*(1-y/159))+')';ctx.fillRect(756+(r()-.5)*(89+y),576+y,2+r()*52,r()*2.5)}}
+ ridge(5,[417,508,528,562,587,619,624,659,706,657,565,522,513,476],['#293044','#2c2c40'],14);
+ ridge(6,[501,522,588,603,614,668,688,716,693,662,632,619,558,488],['#1a2839','#102337'],19);
+ ridge(7,[565,613,619,675,669,706,731,761,704,726,647,624,571],['#172639','#111f33','#102338'],12);
+ ctx.fillStyle=gradient(685,1150,['#101f3200','#101f32b5','#0d1c2f']);ctx.fillRect(0,685,W,515);
+ for(let k=0;k<51;k++){ctx.beginPath();ctx.moveTo(710,1210);ctx.bezierCurveTo(955,1033+k*6,972,763+k*5,1240,736+k*7);ctx.lineWidth=1;ctx.strokeStyle='rgba(255,206,161,'+(.23-k*.0033)+')';ctx.stroke()}
+ for(let [x,y,s] of [[289,239,1.1],[372,270,.79],[425,211,.64],[485,249,.49],[345,195,.47]]){
+   ctx.save();ctx.translate(x,y);ctx.scale(s,s);ctx.rotate(-.12);ctx.beginPath();ctx.moveTo(-21,-9);ctx.quadraticCurveTo(-6,-8,0,0);ctx.quadraticCurveTo(13,-9,26,-5);ctx.quadraticCurveTo(12,-6,0,5);ctx.quadraticCurveTo(-7,-5,-21,-9);ctx.fillStyle='#362b36';ctx.fill();ctx.restore()}
+ let pic=ctx.getImageData(0,0,W,W),data=pic.data;for(let i=0;i<data.length;i+=4){let n=(r()+r()-1)*(data[i]>64?22:12);data[i]+=n;data[i+1]+=n;data[i+2]+=n}ctx.putImageData(pic,0,0);
+}
+drawCover();
+let secs=600,items=[],prefs={voice:'Adam & Annika',style:'Conversation',focus:''};
+let promptUrl='';
+const titleTime=()=>secs%60? Math.floor(secs/60)+':'+String(secs%60).padStart(2,'0'):secs/60+'-minute';
+function setTime(n){
+ secs=n;let preset=false;
+ for(const b of all('[data-min]')){const yes=+b.dataset.min===secs/60;b.setAttribute('aria-pressed',yes);preset=preset||yes}
+ $('custom').textContent=preset?'Custom':(secs%60?titleTime():secs/60+' min');$('custom').setAttribute('aria-pressed',!preset);
+ $('action').textContent='Create '+titleTime()+' podcast';
+}
+all('[data-min]').forEach(b=>b.onclick=()=>setTime(+b.dataset.min*60));
+$('custom').onclick=()=>{$('clock').value=secs%60?titleTime():secs/60;$('clock').setCustomValidity('');$('duration').showModal();$('clock').select()};
+$('clock').oninput=()=>$('clock').setCustomValidity('');
+$('timeForm').onsubmit=e=>{e.preventDefault();let m=$('clock').value.trim().match(/^(\d{1,3})(?:\s*m(?:in)?|:([0-5]\d))?$/i),n=m?+m[1]*60+Number(m[2]||0):0;
+ if(!n){$('clock').setCustomValidity('Enter a positive time such as 18 or 18:30.');$('clock').reportValidity();return}
+ setTime(n);$('duration').close()};
+all('[data-dismiss]').forEach(b=>b.onclick=()=>b.closest('dialog').close());
+$('tune').onclick=()=>{$('voices').value=prefs.voice;$('stylePick').value=prefs.style;$('focusText').value=prefs.focus;$('preferences').showModal()};
+$('prefForm').onsubmit=e=>{e.preventDefault();prefs={voice:$('voices').value,style:$('stylePick').value,focus:$('focusText').value.trim()};$('prefsText').textContent=prefs.voice+' · '+prefs.style;$('preferences').close()};
+function showPrompt(){
+ if($('confirm').open)$('confirm').close();halt();
+ const base=$('template').textContent.trim();
+ const custom='\n\n## My selected starting preferences\n\nUse these choices for the first episode and remember later changes. These override any defaults above. Keep other options available.\n\n- Target time in minutes and seconds — '+Math.floor(secs/60)+':'+String(secs%60).padStart(2,'0')+'\n- Preferred voices — '+prefs.voice+(prefs.voice.includes('&')?' (duo)':' (solo)')+'\n- Teaching style — '+prefs.style+(prefs.focus?'\n- Optional listening focus — '+JSON.stringify(prefs.focus):'');
+ $('promptText').value=base+custom+(activeShow()?'\n\n## My selected show for episodes\n\nApply this profile to the script using the selected voices. In solo mode combine the two perspectives in one narration.\n\n'+profilePrompt(activeShow()):'')+'\n';$('copyBtn').textContent='Copy full prompt';if(promptUrl)URL.revokeObjectURL(promptUrl);promptUrl=URL.createObjectURL(new Blob([$('promptText').value],{type:'text/markdown'}));$('save').href=promptUrl;$('brief').showModal();$('promptText').scrollTop=0
+}
+$('openBrief').onclick=showPrompt;$('viewBrief').onclick=showPrompt;
+$('copyBtn').onclick=async()=>{let ok=false;try{await navigator.clipboard.writeText($('promptText').value);ok=true}catch{ $('promptText').focus();$('promptText').select();try{ok=document.execCommand('copy')}catch{}}$('copyBtn').textContent=ok?'Copied':'Text selected · Press ⌘C'};
+for(let i=0;i<28;i++){let h=4+Math.abs(Math.cos(i*1.5)*Math.sin(i*.22))*34;let p=document.createElementNS('http://www.w3.org/2000/svg','path');p.setAttribute('d','M'+(2+4*i)+' '+(22-h/2)+'v'+h);p.setAttribute('stroke-width','2.5');$('waveform').append(p)}
+function renderFiles(){
+ $('empty').hidden=!!items.length;$('ready').hidden=!items.length;$('ready').classList.toggle('show',!!items.length);
+ $('fileName').textContent=items.length>1?items.length+' files selected':items[0]?.name||'';
+ $('list').replaceChildren();for(let [i,f] of items.entries()){
+ let row=document.createElement('div'),v=document.createElement('span'),x=document.createElement('button');row.className='file';v.textContent=f.name;
+ x.className='icon';x.setAttribute('aria-label','Remove '+f.name);x.innerHTML='<svg><use href="#close"/></svg>';x.onclick=()=>{items.splice(i,1);renderFiles();if(!items.length)$('materials').close()};row.append(v,x);$('list').append(row)}
+}
+function ingest(list){
+ let bad=0,dupes=0;for(let f of list){if(!(/^(image|video)\//.test(f.type)||/\.(mov|mp4|mkv|webm|heic|pdf|png|jpe?g|webp|tiff?)$/i.test(f.name))){bad++;continue}
+ if(items.some(i=>i.name===f.name&&f.size===i.size&&f.lastModified===i.last)){dupes++;continue}
+ items.push({name:f.name,size:f.size,last:f.lastModified})}
+ $('status').textContent=[bad?bad+' unsupported. Choose a photo, PDF or video.':'',dupes?'Duplicate skipped.':''].filter(Boolean).join(' ');
+ renderFiles();if(!$('player').hidden)back()
+}
+$('browse').onclick=()=>items.length?$('materials').showModal():$('files').click();
+$('more').onclick=()=>$('files').click();$('files').onchange=e=>{ingest(e.target.files);e.target.value=''};
+document.addEventListener('paste',e=>{if(!document.querySelector('dialog[open]')&&e.clipboardData.files.length){e.preventDefault();ingest(e.clipboardData.files)}});
+document.addEventListener('dragover',e=>{e.preventDefault();document.body.classList.add('dragging')});
+document.addEventListener('dragleave',e=>{if(!e.relatedTarget)document.body.classList.remove('dragging')});
+document.addEventListener('drop',e=>{e.preventDefault();document.body.classList.remove('dragging');const files=Array.from(e.dataTransfer.files);
+if($('personas').open){if(editing){$('pWarn').textContent='Choose New pair to analyze more transcripts.';return}loadRefs(files);return}
+if(document.querySelector('dialog[open]'))return;
+const styles=files.filter(f=>/\.(txt|md|docx|srt|vtt)$/i.test(f.name)),sources=files.filter(f=>!styles.includes(f));
+if(sources.length)ingest(sources);
+if(styles.length){if(!$('player').hidden)back();if(editing)resetDraft();openPersonas();loadRefs(styles)}
+});
+$('create').onclick=()=>{if(!items.length){$('status').textContent='Choose a photo, PDF or video to preview this step.';$('files').click();return}
+ $('summary').textContent=(items.length===1?items[0].name:items.length+' files')+' · '+titleTime()+' podcast · '+prefs.voice+' · '+prefs.style+(activeShow()?' · '+activeShow().name:'')+(prefs.focus?' · '+prefs.focus:'');$('confirm').showModal()};
+document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target===document.body&&!document.querySelector('dialog[open]')&&!$('studio').hidden){e.preventDefault();$('create').click()}});
+const lesson=[
+ "Five people are having lunch. A billionaire walks in. Suddenly, the average customer is worth millions.",
+ "I'm still splitting the fries. If you owned the place, would you raise the price of lunch?",
+ "Let's check the receipts. Five lunches at ten dollars each. Our sixth customer orders a hundred dollars’ worth of oysters.",
+ "That's a hundred and fifty dollars across six people. The mean bill is twenty-five dollars. Nobody paid twenty-five dollars.",
+ "So what did a typical customer spend? Line up the bills from smallest to largest. The two in the middle are both ten dollars. That's our median.",
+ "And if the oyster fan orders another hundred dollars’ worth? The mean goes up. The middle two bills don't budge.",
+ "Now you're planning for tomorrow. A group of six promises to order the exact same meals. Can you use the median to predict your total sales?",
+ "Six times ten gives me sixty dollars. I'd be missing ninety dollars. And probably a very happy oyster supplier.",
+ "Right. The median describes the middle of the crowd. The mean gives you the total when you multiply it by the head count.",
+ "So before you ask for the average, ask which job you want it to do. Are we describing a diner, or balancing the till?"
+];
+const alt=[
+ ["Picture five backpacks. Four weigh a pound each, and the fifth weighs twenty-one. Together they weigh twenty-five pounds.","Redistribute everything equally and each person carries five pounds. That's the mean. But four people walked in carrying only one pound. That's why the mean can sound strange."],
+ ["Imagine five runners finishing in ten, eleven, twelve, thirteen, and sixty minutes. The middle finisher took twelve minutes.","Give the last runner an extra hour. Third place still finished in twelve minutes. The median watches position, so a change at the very end can leave it untouched."],
+ ["Think about a delivery van holding five packages. Four weigh one pound and one weighs twenty-one pounds. What matters for the van's weight limit?","The middle package weighs one pound, but the load weighs twenty-five. Only the mean, five pounds, preserves the total when multiplied by the number of packages."]
+];
+const synth=window.speechSynthesis;
+let i=0,extra=null,j=0,playing=false,token=0,timer=0,failTimer=0,done=false,silent=false,current=null,pausedSpeech=false,bookmark=null;
+function localVoices(){try{return synth?synth.getVoices().filter(v=>v.localService&&v.lang.startsWith('en')):[]}catch{return []}}
+if(synth)localVoices();
+function active(){return extra===null?lesson:alt[extra]}
+function pos(){return extra===null?i:j}
+function draw(){
+ const k=pos(),lines=active(),aside=extra!==null;
+ $('line').textContent=lines[k];$('speaker').textContent=k%2?'Host two':'Host one';
+ $('step').textContent=done?'End of sample':'Line '+(k+1)+' of '+lines.length;
+ $('mode').textContent=aside?'Another way':'Sample episode';$('bar').style.width=((k+1)*100/lines.length)+'%';
+ for(let id of ['coverIcon','playIcon'])$(id).setAttribute('href',playing?'#pause':'#start');
+ const label=playing?'Pause':done?'Replay':'Play';$('play').setAttribute('aria-label',label);$('sampleText').textContent=label+' sample';$('sample').setAttribute('aria-label',label+' sample episode');
+ $('other').textContent=aside?'Return to the lesson':'Explain that differently';
+ $('kind').textContent=silent?'Reading mode':'Device voices';
+ $('note').textContent=aside?'Saved your place at line '+(i+1)+'. Return at any time.':silent?'No local English voice available. Follow along here or use the arrows.':'Sample uses local device voices. The Mac app will use ElevenLabs.';
+}
+function cancel(){
+ ++token;clearTimeout(timer);clearTimeout(failTimer);
+ if(synth&&current){current.onend=null;current.onerror=null;current.onstart=null;synth.cancel();if(synth.paused)synth.resume()}
+ current=null;pausedSpeech=false;playing=false
+}
+function halt(){
+ if($('player').hidden)return;
+ if(playing&&synth&&current&&synth.speaking){clearTimeout(failTimer);synth.pause();pausedSpeech=true;playing=false}
+ else cancel();draw();
+}
+function fallback(id){
+ if(id!==token)return;
+ cancel();silent=true;playing=true;draw();const t=token;
+ timer=setTimeout(()=>{if(t===token)advance()},Math.max(2900,active()[pos()].split(/\s+/).length*340+650))
+}
+function speak(){
+ cancel();playing=true;done=false;let id=token,voices=localVoices(),k=pos();
+ if(!voices.length||silent||!window.SpeechSynthesisUtterance){fallback(id);return}
+ draw();
+ try{
+ const a=voices.find(v=>/Daniel|Alex|Aaron|Oliver/.test(v.name))||voices[0],b=voices.find(v=>/Samantha|Serena|Karen|Ava/.test(v.name))||voices.find(v=>v!==a)||a;
+ const u=current=new SpeechSynthesisUtterance(active()[k]);u.voice=k%2?b:a;u.lang=u.voice.lang;u.rate=.98;
+ u.onstart=()=>{if(id===token)clearTimeout(failTimer)};
+ u.onend=()=>{if(id!==token||!playing)return;clearTimeout(failTimer);current=null;timer=setTimeout(()=>{if(id===token)advance()},270)};
+ u.onerror=()=>fallback(id);failTimer=setTimeout(()=>fallback(id),3200);synth.speak(u)
+ }catch{fallback(id)}
+}
+function advance(){
+ if(pos()+1>=active().length){if(extra!==null){restore();return}cancel();done=true;draw();return}
+ if(extra===null)i++;else j++;speak()
+}
+function restore(){
+ cancel();extra=null;j=0;const resume=bookmark?.wasPlaying;done=bookmark?.finished||false;bookmark=null;
+ if(resume)speak();else draw()
+}
+function toggle(){
+ if(playing){halt();return}
+ if(pausedSpeech&&current){playing=true;pausedSpeech=false;synth.resume();draw();return}
+ if(done){i=0;j=0;done=false}silent=false;speak()
+}
+function openPlayer(){
+ if($('confirm').open)$('confirm').close();
+ if(!$('player').hidden){toggle();return}
+ $('studio').hidden=true;$('player').hidden=false;$('player').classList.add('show');$('play').focus({preventScroll:true});toggle()
+}
+function back(){cancel();$('player').hidden=true;$('studio').hidden=false;draw();$('sample').focus({preventScroll:true})}
+$('sample').onclick=openPlayer;$('tryPlayer').onclick=openPlayer;$('play').onclick=toggle;document.querySelector('.back').onclick=back;
+$('next').onclick=()=>{if(!done)advance()};
+$('prev').onclick=()=>{if(extra===null)i=Math.max(0,i-1);else j=Math.max(0,j-1);speak()};
+$('explain').onclick=()=>{
+ if(extra!==null){restore();return}
+ bookmark={wasPlaying:playing,finished:done};extra=i<4?0:i<6?1:2;j=0;speak()
+};
+window.addEventListener('pagehide',cancel);
+const roleGuides={
+ 'The interviewer':'Ask one pointed question, then pursue what the answer left out.',
+ 'The skeptic':'Test the claim with a counterexample. Change your mind when it holds up.',
+ 'The storyteller':'Start with something we can picture. Pause before the consequence.',
+ 'The teacher':'Show the mechanism step by step, then ask the other host to try it.',
+ 'The investigator':'Look for the missing number or assumption before drawing a conclusion.',
+ 'The pragmatist':'Bring the idea back to a choice the listener might actually make.'
+};
+const introChoices=['A question','A scene','A surprising claim'],beats=['Quick exchanges','Balanced turns','Longer explanations'],humors=['Dry and occasional','Light and playful','Straightforward'];
+const basePair={name:'The Second Question',a:'Ellis',b:'June',ra:'The interviewer',rb:'The teacher',intro:introChoices[0],rhythm:beats[1],wit:humors[0],observed:'',basis:''};
+const storageName='folio.local.shows.v1';
+let refs=[],shows=[],selected='',editing='',currentEvidence=null,compareMode=false,styleURL='',importing=false,revision=0,demoMode=false;
+const activeShow=()=>shows.find(p=>p.id===selected);
+const avg=(a)=>a.length?a.reduce((s,n)=>s+n,0)/a.length:0;
+function midpoint(values){const v=values.slice().sort((x,y)=>x-y),n=v.length;return n?(v[(n-1)>>1]+v[n>>1])/2:0}
+function wordCount(t){return (t.match(/[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu)||[]).length}
+function reading(rows){
+ let n=rows.length,qs=0,wordLens=[],push=0,examples=0,explain=0,claims=0;
+ for(const t of rows){
+ wordLens.push(wordCount(t));qs+=Number(/[?？]/.test(t));
+ push+=Number(/\b(but|except|are we sure|hold on|what if|really|how do we know|disagree|even if|challenge)\b/i.test(t));
+ examples+=Number(/\b(picture|imagine|remember|once|story|for example|suppose|one day|last week|yesterday)\b/i.test(t));
+ explain+=Number(/\b(because|means|reason|works|in other words|so that|therefore|which is why|step)\b/i.test(t));
+ claims+=Number(/\b(evidence|source|count|numbers?|data|percent|result|measure)\b/i.test(t))}
+ return {n,words:wordLens.reduce((s,x)=>s+x,0),mid:midpoint(wordLens),q:qs/n,push:push/n,example:examples/n,explain:explain/n,claims:claims/n}
+}
+function fingerprint(s){
+ let a=2166136261,b=47;for(let k=0;k<s.length;k++){a=Math.imul(a^s.charCodeAt(k),16777619);b=Math.imul(33,b)^s.charCodeAt(k)}
+ return [a,b,s.length].join('_')
+}
+function parseReference(raw,name){
+ if(!raw.trim()||raw.includes('\u0000')||raw.length>2500000)throw Error('Use readable text under 2.5 million characters.');
+ let turns=[],by=new Map(),person='',body=[],allWords=0;
+ function flush(){const s=body.join(' ').trim();if(s&&wordCount(s)){
+  if(person&&turns.length&&turns[turns.length-1].label===person)turns[turns.length-1].text+=' '+s;
+  else turns.push({label:person,text:s})
+ }body=[]}
+ for(let line of raw.replace(/\r\n?/g,'\n').replace(/^\uFEFF/,'').split('\n')){
+ line=line.trim();
+ if(!line||/^(?:WEBVTT|NOTE(?:\s|$)|Kind:|Language:|\d{1,6}$|.*-->.*)/i.test(line))continue;
+ line=line.replace(/^[-–—]\s+/,'').replace(/^[[(]?\d{1,2}:\d{2}(?::\d{2})?(?:[.,]\d+)?[\])]?\s*[-–—]?\s*/,'').replace(/^<v(?:\.[^ >]*)?\s+([^>]+)>/i,'$1: ').replace(/<[^>]*>/g,'').replace(/\*\*/g,'').replace(/\[(?:music|applause|laughter|silence|inaudible)\]/gi,'').trim();
+ if(!line)continue;
+ const label=line.match(/^(?:\[([\p{L}][\p{L}0-9_. ’'()-]{0,36})\](?:\s*[:–—-])?|([\p{L}][\p{L}0-9_. ’'()-]{0,36}?)(?:\s+\(?\d{1,2}:\d\d(?::\d\d)?\)?)?\s*(?::|\s[–—-]\s))\s*(.*)$/u);
+ if(label){
+ let tag=(label[1]||label[2]).trim().replace(/\s+/g,' ').toLowerCase();
+ if(/^(transcript|title|show notes|source|episode|chapter|date|url|duration|podcast|intro music|time|sponsor|sponsored by)$/.test(tag))continue;
+ flush();person=tag;line=label[3].trim()
+ }
+ if(line)body.push(line)
+ }
+ flush();
+ const joined=turns.map(t=>t.text).join(' ');allWords=wordCount(joined);
+ if(allWords<12)throw Error('Too little readable dialogue. Add a longer passage.');
+ for(let t of turns){if(!t.label)continue;if(!by.has(t.label))by.set(t.label,[]);by.get(t.label).push(t.text)}
+ const speakers=Array.from(by,([tag,lines])=>({tag,...reading(lines)})).filter(a=>a.n>=2).sort((a,b)=>b.words-a.words).slice(0,16);
+ let a=0,b=1;
+ if(speakers.length>1&&speakers[1].q>speakers[0].q){a=1;b=0}
+ const first=joined.split(/(?<=[?！!.？])\s+/).slice(0,2).join(' ').split(/\s+/).slice(0,40).join(' ');
+ const intro=/[?？]/.test(first)?0:/\b(picture|imagine|yesterday|when i|one day|once|remember|last|years ago|suppose)\b/i.test(first)?1:2;
+ return {name,hash:fingerprint(joined.toLowerCase().replace(/[^\p{L}\p{N}]/gu,'')),allWords,intro,speakers,a:speakers.length>1?a:-1,b:speakers.length>1?b:-1,part:'Blend all',sentence:midpoint((joined.match(/[^.!?？]+[.!?？]?/g)||[]).map(wordCount).filter(x=>x)),q100:(joined.match(/[?？]/g)||[]).length*100/allWords}
+}
+function suggestRole(stats,pos,exclude){
+ const score=k=>avg(stats.map(a=>a[k]));
+ if(!stats.length)return pos?'The teacher':'The interviewer';
+ const list=[['The interviewer',score('q')],['The skeptic',score('push')*1.22],['The storyteller',score('example')*1.2],['The teacher',score('explain')*1.12],['The investigator',score('claims')*1.05],['The pragmatist',.08]];
+ return list.filter(a=>a[0]!==exclude).sort((a,b)=>b[1]-a[1])[0][0]
+}
+function analyze(group){
+ const contributing=part=>group.some(t=>t.part===part)?group.filter(t=>t.part===part):group.filter(t=>t.part==='Blend all');
+ const opened=contributing('Opening');
+ const rhythm=contributing('Rhythm');
+ const pairs=group.filter(t=>t.a>=0&&t.b>=0&&t.a!==t.b);
+ const able=rhythm.filter(t=>pairs.includes(t));
+ const fromHost=(key,part)=>contributing(part).filter(x=>pairs.includes(x)).map(t=>t.speakers[t[key]]);
+ const one=fromHost('a','Host one'),two=fromHost('b','Host two');
+ const questionCount=opened.filter(t=>t.intro===0).length;
+ const opening=opened.length?[0,1,2].sort((a,b)=>opened.filter(t=>t.intro===b).length-opened.filter(t=>t.intro===a).length)[0]:0;
+ const speed=able.length?midpoint(able.map(t=>avg([t.speakers[t.a].mid,t.speakers[t.b].mid]))):null;
+ const ra=suggestRole(one,0),rb=suggestRole(two,1,ra);
+ const stats=(lst,letter)=>lst.length?letter+' · '+Math.round(midpoint(lst.map(t=>t.mid)))+' words per turn, '+Math.round(avg(lst.map(t=>t.q))*100)+'% of turns with a question ('+lst.length+(lst.length===1?' episode)':' episodes)'):'';
+ const good=group.length-pairs.length;
+ const basis=[opened.length?questionCount+' of '+opened.length+' openings contain a question.':'Opening suggested.',speed===null?'Rhythm suggested.':Math.round(speed)+' words per turn across '+able.length+' paired samples (median of host midpoint estimates).',good?good+' without a selected pair.':'',!one.length||!two.length?'Unmeasured roles are suggestions.':'',group.some(t=>t.allWords<100)?'Short samples give weaker signals.':''].filter(Boolean).join(' ');
+ const observed=[stats(one,'Host one'),stats(two,'Host two')].filter(Boolean).join('  •  ')||avg(group.map(t=>t.q100)).toFixed(1)+' question marks per 100 words · '+Math.round(midpoint(group.map(t=>t.sentence)))+' words per sentence (typical).';
+ return {...basePair,ra,rb:ra===rb?(ra==='The pragmatist'?'The teacher':'The pragmatist'):rb,intro:introChoices[opening],rhythm:speed===null?beats[1]:speed<16?beats[0]:speed>36?beats[2]:beats[1],observed,basis}
+}
+async function docxText(file){
+ const buffer=await file.arrayBuffer(),view=new DataView(buffer),bytes=new Uint8Array(buffer),u16=n=>view.getUint16(n,true),u32=n=>view.getUint32(n,true);
+ let off=bytes.length-22;while(off>=0&&off>bytes.length-65558&&u32(off)!==0x06054b50)off--;
+ if(off<0||u32(off)!==0x06054b50)throw Error('Cannot open DOCX. Paste its text instead.');
+ const count=u16(off+10),decoder=new TextDecoder();let at=u32(off+16);
+ for(let k=0;k<Math.min(count,4096)&&u32(at)===0x02014b50;k++){
+ const len=u16(at+28),path=decoder.decode(bytes.subarray(at+46,at+46+len));
+ if(path==='word/document.xml'){
+ const method=u16(at+10),size=u32(at+20),rawSize=u32(at+24),pos=u32(at+42),start=pos+30+u16(pos+26)+u16(pos+28);
+ if(rawSize>8000000||start+size>bytes.length||![0,8].includes(method))throw Error('Save this document as plain text first.');
+ let data=bytes.subarray(start,start+size);
+ if(method===8){
+ if(!window.DecompressionStream)throw Error('This browser needs a TXT version.');
+ const reader=new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader(),chunks=[];let total=0;
+ while(true){const chunk=await reader.read();if(chunk.done)break;total+=chunk.value.length;if(total>8000000){await reader.cancel();throw Error('Use plain text for this document.')}chunks.push(chunk.value)}
+ data=new Uint8Array(await new Blob(chunks).arrayBuffer())
+ }
+ const xml=decoder.decode(data);if(/<!DOCTYPE|<!ENTITY/i.test(xml))throw Error('Use plain text for this document.');
+ const parsed=new DOMParser().parseFromString(xml,'application/xml');
+ return Array.from(parsed.getElementsByTagNameNS('*','p')).map(p=>Array.from(p.getElementsByTagNameNS('*','t')).map(n=>n.textContent).join('')).join('\n')
+ }
+ at+=46+len+u16(at+30)+u16(at+32)
+ }
+ throw Error('Missing document text. Paste it instead.')
+}
+const formKeys={name:'showName',a:'nameA',b:'nameB',ra:'roleA',rb:'roleB',intro:'pickOpen',rhythm:'pickRhythm',wit:'pickWit'};
+function option(parent,label,value=label){
+ const b=document.createElement('option');b.textContent=label;b.value=value;parent.append(b)
+}
+function readPair(){
+ const f={...basePair,observed:currentEvidence?.observed||'',basis:currentEvidence?.basis||''};
+ for(const [key,id] of Object.entries(formKeys))f[key]=$(id).value.trim()||basePair[key];return f
+}
+function profilePrompt(p){
+ const beat=p.rhythm===beats[0]?'Favor short exchanges. Give each question exactly one job.':p.rhythm===beats[2]?'Let the explanation develop through a complete example before interrupting.':'Alternate a concise question with a worked explanation. Give each idea room to land.';
+ const hinge=p.ra==='The skeptic'||p.rb==='The skeptic'?'When a claim sounds too broad, have the skeptic offer a counterexample. Refine the rule together.':p.ra==='The storyteller'||p.rb==='The storyteller'?'Stop the story at the decision. Let the other host predict what happens, then explain the result.':'When the first explanation sounds complete, have the other host test it in a second situation. Let the first host revise the answer if needed.';
+ return ['# '+p.name,'Write a new educational podcast with two original presenters. Treat the following as editorial preferences. Use only the new episode material for factual claims. Keep the reference shows’ names, stories and catchphrases out of the script.',p.a+' — '+p.ra+'. '+roleGuides[p.ra],p.b+' — '+p.rb+'. '+roleGuides[p.rb],'Opening — '+p.intro+'. Humor — '+p.wit+'. '+beat+' '+hinge+' Let the hosts switch who teaches and who questions. Resolve the opening and test the idea on a new case.', 'Use these measurements as flexible guidance. '+p.observed+' '+p.basis,'Keep the language accessible, identify uncertainty, and make the insight more memorable than the joke.'].join('\n\n')
+}
+function example(p){
+ const hook=p.intro===introChoices[0]?'A $100 bike goes up 20%, then down 20%. Are we back at $100?':p.intro===introChoices[1]?'You’re at a bike shop. The $100 bike went up 20% yesterday. Today it’s 20% off.':'Two equal percentages in opposite directions just made a $100 bike four dollars cheaper.';
+ const response={'The interviewer':'Which price gets the discount?','The skeptic':'I’d expect them to cancel. Show me where that fails.','The teacher':'First the bike hits $120. Take 20% off that new price.','The storyteller':'Picture the cashier peeling off the old sticker. The new one says $120.','The investigator':'What number do we multiply by 0.20 the second time?','The pragmatist':'I brought a hundred dollars. Do I leave with change?'};
+ const reply={'The interviewer':'If the price rise added $20, how much does the discount take away?','The skeptic':'The first change is $20. The second can’t be $20 because we’re starting from $120.','The teacher':'A fifth of $100 is $20. A fifth of $120 is $24.','The storyteller':'Two price tags, two different starting points. One says $100, the other $120.','The investigator':'Look at the bases. The first is $100 and the second is $120.','The pragmatist':'I’d check the price on the till. The discount now applies to $120.'};
+ let lines=[hook,response[p.rb],reply[p.ra],'The discount is $24, leaving $96. The percentage stayed the same. The starting price changed.'];
+ if(p.rhythm===beats[0])lines=[hook,response[p.rb],reply[p.ra],'We take off $24.','So the bike costs $96.','Same percentage, different base.'];
+ if(p.rhythm===beats[2])lines[2]+=' Imagine dividing each price into five equal pieces. One piece of the bigger price is worth more even though it represents the very same fraction.';
+ if(p.wit!==humors[2])lines.push(p.wit===humors[0]?'A rare occasion when reading the fine print pays for coffee.':'Four dollars left. At this rate, I might even afford a bell.');
+ return lines
+}
+let auditionToken=0,auditionActive=false;
+function stopAudition(){
+ ++auditionToken;
+ if(auditionActive&&synth)synth.cancel();
+ auditionActive=false;$('hearPair').textContent='Listen to this pair';$('hearing').textContent=''
+}
+function hearPair(){
+ if(auditionActive){stopAudition();return}
+ const voices=localVoices();
+ if(!voices.length||!window.SpeechSynthesisUtterance){$('hearing').textContent='No local English voice available. Read the exchange above.';return}
+ const p=compareMode?basePair:readPair(),lines=example(p);
+ const v1=voices.find(v=>/Daniel|Alex|Aaron|Oliver/.test(v.name))||voices[0],v2=voices.find(v=>/Samantha|Serena|Karen|Ava/.test(v.name)&&v!==v1)||voices.find(v=>v!==v1)||v1;
+ const key=++auditionToken;
+ auditionActive=true;$('hearPair').textContent='Stop audition';
+ function failed(){if(key!==auditionToken)return;stopAudition();$('hearing').textContent='Audio unavailable. Read the exchange above.'}
+ function sayNext(n){
+ if(key!==auditionToken)return;
+ if(n===lines.length){stopAudition();return}
+ try{
+ const u=new SpeechSynthesisUtterance(lines[n]);u.voice=n%2?v2:v1;u.lang=u.voice.lang;
+ $('hearing').textContent=(n%2?p.b:p.a)+' · Device voice';
+ u.onend=()=>sayNext(n+1);u.onerror=failed;synth.speak(u)
+ }catch{failed()}
+ }
+ sayNext(0)
+}
+function updatePair(){
+ stopAudition();
+ const p=readPair();$('aGuide').textContent=roleGuides[p.ra];$('bGuide').textContent=roleGuides[p.rb];
+ const pair=compareMode?basePair:p;
+ $('compare').textContent=compareMode?'See my pair':'See default pair';
+ $('exchange').replaceChildren();
+ for(let [idx,t] of example(pair).entries()){
+ const d=document.createElement('div'),tag=document.createElement('b');tag.textContent=idx%2?pair.b:pair.a;d.append(tag,t);$('exchange').append(d)
+ }
+ $('styleBrief').value=profilePrompt(p);$('copyStyle').textContent='Copy prompt';
+ if(styleURL)URL.revokeObjectURL(styleURL);styleURL=URL.createObjectURL(new Blob([$('styleBrief').value],{type:'text/markdown'}));$('exportStyle').href=styleURL
+}
+function displayPair(p,preserve=false){
+ currentEvidence=p;compareMode=false;
+ for(const [key,id] of Object.entries(formKeys)){if(preserve&&['name','a','b','wit'].includes(key))continue;$(id).value=p[key]}
+ $('findings').textContent=p.observed;$('basis').textContent=p.basis+' Roles are suggested from punctuation and word cues. Humor is your choice.';
+ $('designer').hidden=false;$('saveShow').textContent=editing?'Save changes and use':'Save and use this show';$('pWarn').textContent='';updatePair()
+}
+function showRefs(){
+ const n=refs.length;$('refDetails').hidden=!n;$('clearRefs').hidden=!n;$('demo').hidden=!!n;$('pasteToggle').hidden=n>=10||demoMode;
+ $('refCount').textContent=n+' of 10 · '+(demoMode?'Example transcripts':'Review files and speakers');
+ $('dropLabel').textContent=demoMode?'Examples · Choose your own instead':n===10?'10 transcripts added':n?'Add more transcripts ('+n+'/10)':'Drop up to 10 podcast transcripts';
+ $('refList').replaceChildren();
+ refs.forEach((t,idx)=>{
+ const d=document.createElement('div'),top=document.createElement('div'),name=document.createElement('span'),select=document.createElement('select'),del=document.createElement('button');
+ d.className='refRow';top.className='row';name.textContent=t.name;name.title=t.name;
+ select.setAttribute('aria-label','Contribution of '+t.name);for(let part of ['Blend all','Opening','Rhythm','Host one','Host two'])option(select,part);select.value=t.part;select.onchange=()=>{t.part=select.value;displayPair(analyze(refs),true)};
+ del.className='icon';del.textContent='×';del.setAttribute('aria-label','Remove '+t.name);del.onclick=()=>{refs.splice(idx,1);if(!refs.length){demoMode=false;stopAudition();$('refNote').textContent=''}showRefs()};
+ top.append(name,select,del);d.append(top);
+ if(t.speakers.length>=2){
+ const map=document.createElement('div');map.className='half mapping';
+ for(let key of ['a','b']){
+ const sel=document.createElement('select');const label=key==='a'?'1':'2';
+ sel.setAttribute('aria-label','Host '+label+' in '+t.name);option(sel,'Skip pair','-1');
+ t.speakers.forEach((sp,k)=>option(sel,label+' · '+sp.tag,String(k)));sel.value=String(t[key]);
+ sel.onchange=()=>{const old=t[key],alt=key==='a'?'b':'a';t[key]=Number(sel.value);if(t[key]===t[alt])t[alt]=old;showRefs()};map.append(sel)
+ }
+ d.append(map)
+ }
+ const hint=document.createElement('div');hint.className='small';hint.textContent=t.allWords.toLocaleString()+' words · '+(t.a>=0&&t.b>=0?'Host 1 and 2 mapped by dialogue patterns':'No paired labels in use. Overall writing only.');d.append(hint);$('refList').append(d)
+ });
+ if(n)displayPair(analyze(refs),!$('designer').hidden);else if(!editing){$('designer').hidden=true;currentEvidence=null}
+}
+async function loadRefs(input){
+ if(importing)return;
+ const files=Array.from(input);if(!files.length)return;
+ const lastRevision=revision;importing=true;$('refNote').textContent='Reading on this device…';$('saveShow').disabled=true;
+ const failures=[];let changed=false;
+ try{
+ for(let f of files){
+ if(lastRevision!==revision)return;
+ if(refs.length>=10&&!demoMode){failures.push(f.name+' — full. Remove a reference first.');continue}
+ try{
+ if(!/\.(txt|srt|vtt|md|docx)$/i.test(f.name))throw Error('Choose TXT, MD, SRT, VTT or DOCX.');
+ if(f.size>8e6)throw Error('Over 8 MB. Choose a smaller file or paste text.');
+ const raw=/\.docx$/i.test(f.name)?await docxText(f):await f.text();
+ if(lastRevision!==revision)return;const t=parseReference(raw,f.name);
+ if(demoMode){demoMode=false;refs=[];$('designer').hidden=true}
+ if(refs.some(x=>x.hash===t.hash))throw Error('Duplicate skipped.');
+ refs.push(t);changed=true
+ }catch(e){failures.push(f.name+' — '+(e.message||'Cannot read file.'))}
+ }
+ if(changed){$('pasted').hidden=true;$('pasteText').value='';$('refDetails').open=false;showRefs()}
+ $('refNote').textContent=failures.join('\n');
+ }finally{importing=false;$('saveShow').disabled=false}
+}
+const demoTopics=['a sold-out train','a supermarket queue','an empty classroom','a long drive','a library fine','a cup of coffee','a new bicycle','a late bus','a telescope','a card collection'];
+function tryExamples(){
+ if(importing)return;
+ refs=demoTopics.map((s,n)=>parseReference(['A: '+(n<7?'What can we learn from '+s+'?':'Imagine '+s+' on a Monday.'),'B: Let’s start with what we can observe, because the first thing we notice can be misleading.','A: What would tell us we were wrong?','B: '+(n%2?'We can count the exceptions and check the result.':'We can work through an example step by step.'),'A: Can you show me a case where that breaks?','B: That means changing one assumption at a time and testing what happens.'].join('\n'),'Example '+(n+1)),);
+ demoMode=true;$('pasted').hidden=true;$('refNote').textContent='Ten short, fictional examples. Selecting real files replaces them.';showRefs()
+}
+function persistProfiles(){
+ try{window.localStorage.setItem(storageName,JSON.stringify({shows,selected}));return true}catch{return false}
+}
+function syncShelf(){
+ $('removeShow').textContent='Delete';const a=activeShow();$('catalog').hidden=!shows.length;$('shelf').replaceChildren();option($('shelf'),'Folio defaults','');shows.forEach(s=>option($('shelf'),s.name,s.id));$('shelf').value=selected;
+ $('shelfTools').hidden=!a;$('personaLabel').textContent=a?a.name:'Create personas';$('personaDetail').textContent=a?'My shows':'From transcripts';
+ $('chooseShow').textContent=a?'Use show':'Use defaults'
+}
+function resetDraft(){
+ stopAudition();
+ revision++;editing='';refs=[];demoMode=false;currentEvidence=null;
+ $('designer').hidden=true;$('pasted').hidden=true;$('pasteText').value='';$('refNote').textContent='';$('refDetails').open=false;$('referenceArea').hidden=false;$('persTitle').textContent='Create personas';showRefs()
+}
+function useShow(id){
+ selected=id;syncShelf();const a=activeShow();
+ if(a && prefs.voice!=='Adam & Annika'){$('prefsText').textContent=prefs.voice+' · '+prefs.style+' · Solo adaptation'}
+ const saved=persistProfiles();$('status').textContent=(a?a.name+' selected.':'Folio defaults selected.')+(saved?'':' Session only. Export the writing prompt to keep it.');
+ $('personas').close();resetDraft()
+}
+function openPersonas(){
+ halt();syncShelf();if(!$('personas').open)$('personas').showModal()
+}
+function initPersonas(){
+ $('hearPair').onclick=hearPair;$('personas').onclose=stopAudition;
+ window.addEventListener('pagehide',stopAudition);
+ for(const id of ['roleA','roleB'])for(let r of Object.keys(roleGuides))option($(id),r);
+ for(const id of Object.values(formKeys))$(id).oninput=()=>{compareMode=false;updatePair()};
+ try{
+ const saved=JSON.parse(window.localStorage.getItem(storageName)||'{}');
+ if(Array.isArray(saved.shows)){shows=saved.shows.filter(t=>t&&Object.values(t).every(v=>typeof v==='string')&&Object.keys(basePair).every(k=>typeof t[k]==='string')&&Object.hasOwn(roleGuides,t.ra)&&Object.hasOwn(roleGuides,t.rb)&&!!t.id);selected=shows.some(s=>s.id===saved.selected)?saved.selected:''}
+ }catch{}
+ syncShelf();$('personaOpen').onclick=openPersonas;
+ $('scriptDrop').onclick=()=>{if(refs.length>=10&&!demoMode){$('refDetails').open=true;$('refNote').textContent='Remove one transcript before adding another.'}else $('scripts').click()};
+ $('scripts').onchange=e=>{const list=Array.from(e.target.files);e.target.value='';loadRefs(list)};
+ $('demo').onclick=tryExamples;$('clearRefs').onclick=resetDraft;$('pasteToggle').onclick=()=>{$('pasted').hidden=!$('pasted').hidden;if(!$('pasted').hidden)$('pasteText').focus()};
+ $('addText').onclick=()=>{const text=$('pasteText').value;loadRefs([{name:'Pasted '+(refs.length+1)+'.txt',size:text.length,text:async()=>text}])};
+ $('compare').onclick=()=>{compareMode=!compareMode;updatePair()};
+ $('copyStyle').onclick=async()=>{let ok=false;try{await navigator.clipboard.writeText($('styleBrief').value);ok=true}catch{$('styleBrief').focus();$('styleBrief').select();try{ok=document.execCommand('copy')}catch{}}$('copyStyle').textContent=ok?'Copied':'Selected · Press ⌘C'};
+ $('shelf').onchange=()=>{$('shelfTools').hidden=!$('shelf').value;$('chooseShow').textContent=$('shelf').value?'Use show':'Use defaults';$('removeShow').textContent='Delete'};
+ $('chooseShow').onclick=()=>useShow($('shelf').value);
+ $('newShow').onclick=resetDraft;
+ $('adjustShow').onclick=()=>{const p=shows.find(s=>s.id===$('shelf').value);if(!p)return;resetDraft();editing=p.id;$('referenceArea').hidden=true;$('persTitle').textContent='Edit personas';displayPair(p)};
+ $('removeShow').onclick=()=>{
+ if($('removeShow').textContent!=='Confirm delete'){$('removeShow').textContent='Confirm delete';return}
+ const id=$('shelf').value;shows=shows.filter(s=>s.id!==id);if(selected===id)selected='';$('removeShow').textContent='Delete';resetDraft();persistProfiles();syncShelf()
+ };
+ $('saveShow').onclick=()=>{
+ if(!currentEvidence)return;const p=readPair();
+ if(p.a.toLowerCase()===p.b.toLowerCase()){$('pWarn').textContent='Give the two hosts different names.';return}
+ if(shows.some(x=>x.name.toLowerCase()===p.name.toLowerCase()&&x.id!==editing)){$('pWarn').textContent='Choose a different show name or edit your saved pair.';$('showName').focus();return}
+ p.id=editing||String(Date.now());shows=shows.filter(x=>x.id!==p.id);shows.push(p);useShow(p.id)
+ };
+}
+initPersonas();
+
+</script></body></html>

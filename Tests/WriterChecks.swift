@@ -1,0 +1,67 @@
+import Foundation
+struct WriterFixtures {
+    static func main() async throws {
+        let material = (1...50).map { id -> SourcePiece in
+            let x = 10+id
+            let txt = """
+            Bicycle \(id) had a starting price of \(x*100) dollars. During a promotion its store manager cut its original price by ten percent.
+            The discount on this particular model was \(x*10) dollars. The reduced price on the replacement sticker was \(x*90) dollars.
+            Sales staff expected this experiment to be short. A few days later, a new order arrived and the owner restored the previous price of \(x*100) dollars.
+            A customer guessed that the new price could be reversed by adding ten percent of \(x*90) dollars.
+            If that customer were right, the two transactions would cancel. Instead, the second transaction would only add \(x*9) dollars.
+            The restored total using this approach would be \(x*99) dollars. One tenth of the original discount would be missing, in this case \(x) dollars.
+            That is why the starting price matters when comparing discounts and increases. A larger starting value means each percentage point is worth more actual cash.
+            Another option is to record the original discount as a dollar value of \(x*10). To reverse the promotion the manager could choose this figure without calculating a new percentage.
+            """
+            return SourcePiece(label:"Sample · p. \(id)", text:txt)
+        }
+        let a = WriteOptions(seconds:300,focus:"",style:"Conversation",level:"Everyday",solo:false,hostA:"Sara",hostB:"Kelly",persona:"")
+        var b=a
+        b.seconds=1200
+        var c=a
+        c.persona="A: Storyteller, B: Skeptic. Open with a story. Quick exchanges. Dry wit."
+        var d=c
+        d.solo=true
+        d.seconds=40
+        let cls = [a,b,c,d]
+        precondition(!Writer.available)
+        var sourceMap=[String]()
+        for (i,o) in cls.enumerated() {
+            let draft=try await Writer.write(sources:material,options:o){_ in }
+            let words=draft.sections.flatMap(\.lines).map{$0.text.split(separator:" ").count}.reduce(0,+)
+            let delta=abs(Double(words)*60/145-Double(o.seconds))
+            print("Reading mode · \(o.seconds)s · \(words) words · chapters \(draft.sections.count)")
+            if i==0 { sourceMap=draft.sections.map(\.source) }
+            if i==2 { precondition(sourceMap==draft.sections.map(\.source)) }
+            if o.solo {precondition(draft.sections.flatMap(\.lines).allSatisfy{$0.host==0})}
+            precondition(draft.quiz.count==3)
+            if o.seconds>=300 { precondition(delta < min(30, Double(o.seconds)/20)) }
+            let alt=try await Writer.alternative(section:draft.sections[0],sources:material,options:o)
+            precondition(!alt.isEmpty)
+        }
+        let arithmetic="A bicycle costs one hundred dollars. The shop raises its price by twenty percent and later cuts the new price by twenty percent. The bike now costs ninety-six dollars. Why? The first percentage applies to the original hundred dollars, so the price rises to a hundred and twenty dollars. The second applies to the larger amount. One fifth of a hundred and twenty is twenty-four. Subtract twenty-four dollars and the new price is ninety-six dollars. An equal percentage increase and decrease do not cancel, because the second calculation uses a different starting number. To get back to the original price, subtract the original increase in dollars."
+        var brief=a
+        brief.seconds=45
+        let calc=try await Writer.write(sources:[SourcePiece(label:"Arithmetic · p. 56",text:arithmetic)],options:brief){_ in}
+        let turns=calc.sections.flatMap(\.lines)
+        precondition(turns.map(\.text).joined(separator:" ").contains("One fifth of a hundred and twenty is twenty-four."))
+        precondition(turns.contains{$0.text.contains("subtract the original increase in dollars")})
+        precondition(calc.takeaways.first?.contains("different starting number")==true)
+        precondition(Set(turns.map(\.host)).count==2)
+        precondition(SourcePiece(label:"test.png · p. 56",text:"").scanNumber==56)
+        print("PASS quantitative lesson preserves steps, values, units, both speakers and the original reason")
+        let video=SourcePiece(label:"Test.mov · 00:00",text:"[On screen · 00:00] SIX LUNCH BILLS Table seven ordered oysters. Five bills of ten dollars and one of a hundred dollars. Five people are having lunch. A billionaire walks in. Suddenly, the average customer is worth millions. Five lunches at $10 each. Our 6th customer orders $100 worth of oysters. That's $150 across 6 people. The mean bill is $25. Nobody actually paid $25.")
+        let movie=try await Writer.write(sources:[video],options:brief){_ in}
+        let script=movie.sections.flatMap(\.lines).map(\.text).joined(separator:" ")
+        precondition(!script.contains("00:00") && !script.contains("On screen") && script.contains("Table seven ordered oysters") && script.contains("mean bill is $25"))
+        precondition(movie.sections[0].source.contains("00:00"))
+        print("PASS visual and spoken evidence combined, timestamps kept out of speech")
+        let single = try await Writer.write(sources:[SourcePiece(label:"Page 2",text:"Frozen water expands. This can crack a pipe when the weather turns cold.")],options:a) {_ in }
+        precondition(!single.notice.isEmpty)
+        do { _ = try await Writer.write(sources:[],options:a){_ in}; fatalError() } catch is FolioError {}
+        let task = Task { try await Writer.write(sources:material, options:a) {_ in } }
+        task.cancel()
+        do { _=try await task.value;fatalError() } catch is CancellationError {}
+        print("PASS 5- and 20-minute script budgets, solo mode, source selection, low evidence, quiz, alternative and cancellation")
+    }
+}

@@ -1,0 +1,15 @@
+Folio 1.0 for Apple silicon
+
+Original sample — The trouble with averages
+Rendered locally using Kokoro-82M (hexgrad/Kokoro-82M, Apache 2.0), am_michael and af_heart. Only the sample audio is included. Folio uses macOS voices or your ElevenLabs account for new episodes.
+
+Audio and video conversion uses a separate FFmpeg 7.1 executable.
+Copyright © 2000–2024 the FFmpeg developers.
+FFmpeg belongs to its respective authors. The public source tree omits the executable. The setup tool installs a checksum-verified Apple silicon helper from imageio-ffmpeg 0.6.0 for local builds. Folio runs it as a separate program. The only packaging change is a local ad hoc signature on the app copy. See GPL-3.0.txt, FFmpeg-License.txt, FFmpeg-README.txt, and FFmpeg-build.txt.
+
+Source for FFmpeg 7.1
+https://ffmpeg.org/releases/ffmpeg-7.1.tar.xz
+Binary provider and build information
+https://github.com/imageio/imageio-ffmpeg
+https://www.osxexperts.net/
+For redistribution, review the licenses of the selected FFmpeg build and its dependencies, including the corresponding source requirements. GPL-3.0.txt accompanies the media helper.
