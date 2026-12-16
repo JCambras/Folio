@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run on an Apple silicon Mac with Swift and the macOS 27 SDK or later.
+# Run on an Apple silicon Mac with Swift and the macOS 26 SDK or later.
 # Uses the source package's local ffmpeg, no API key, no internet or user projects.
 set -euo pipefail
 cd "$(dirname "$0")/.."

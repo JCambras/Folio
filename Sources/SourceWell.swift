@@ -22,7 +22,7 @@ struct SourcePreview: Sendable {
         if ext.lowercased() == "pdf", let pdf = CGPDFDocument(url as CFURL) {
             let count = pdf.numberOfPages
             let label = "\(count) " + (count == 1 ? "page" : "pages")
-            guard !pdf.isLocked, let page = pdf.page(at: 1),
+            guard !pdf.isEncrypted || pdf.isUnlocked, let page = pdf.page(at: 1),
                   let bitmap = CGContext(data: nil, width: 120, height: 156, bitsPerComponent: 8, bytesPerRow: 0,
                                          space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
             else { return .init(detail: "PDF", image: nil) }
