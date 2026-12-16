@@ -4,6 +4,7 @@ PASS validation of bad voices, empty text, long requests, unsafe headers
 PASS paged voice retrieval, duplicate filtering, voice choice, key-free sample request
 PASS single submit, atomic save, 10 HTTP error scenarios without leaked detail or retries
 PASS malformed recording rejected and insufficient credits identified
+PASS 972 distinct host auditions, alternate takes, direction cues and ignored speakers
 PASS 10 examples, 10 guest interviews, speaker assignments, outliers, style isolation, VTT and profile persistence
 Reading mode · 300s · 731 words · chapters 4
 Reading mode · 1200s · 2911 words · chapters 14
@@ -16,5 +17,7 @@ PASS optional musical ending without runtime drift
 MP3 test tones · 300 seconds at 1.00x · 300.042 seconds measured
 MP3 test tones · 1200 seconds at 1.00x · 1200.039 seconds measured
 MP3 test tones · 300 seconds at 1.04x · 288.496 seconds measured
+PASS sequential MP3 waveform with 384 measured samples
 PASS master timing, malformed input and cancellation without damaging the previous mix
 All offline checks passed.
+PASS: reader chapter boundaries, exact source references, turn estimates and quiz reveals.

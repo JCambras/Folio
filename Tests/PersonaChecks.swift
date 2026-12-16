@@ -16,6 +16,48 @@ struct PersonaFixtures {
         _=PAnalysis.summarize(tailored,into:&custom)
         precondition(custom.opening == .scene)
         precondition(custom.audition != test.audition)
+        // Every pair auditions the same facts. Style controls must actually
+        // change the exchange and the direction supplied to the episode writer.
+        var auditions=Set<[String]>()
+        for first in PRole.allCases {
+            for second in PRole.allCases {
+                for opening in POpening.allCases {
+                    for rhythm in PFlow.allCases {
+                        for humor in PWit.allCases {
+                            var pair=test
+                            pair.r1=first;pair.r2=second;pair.opening=opening
+                            pair.rhythm=rhythm;pair.humor=humor
+                            let sample=pair.audition
+                            precondition(sample.count==(rhythm == .quick ? 6:5))
+                            precondition(sample.joined(separator:" ").contains("ninety-six"))
+                            precondition(sample.joined(separator:" ").contains("twenty-four"))
+                            precondition(pair.sample(alternate:true).first != sample.first)
+                            precondition(pair.profile.instructions.contains(humor.rawValue))
+                            precondition(pair.profile.instructions.contains(rhythm.rawValue))
+                            precondition(auditions.insert(sample).inserted)
+                        }
+                    }
+                }
+            }
+        }
+        precondition(auditions.count==972)
+        var directed=PRecipe()
+        directed.a="A"
+        directed.r2 = .teacher
+        directed.direction="Ask harder questions. Shorter answers. No jokes."
+        var expected=directed
+        expected.direction=""
+        expected.r2 = .skeptic;expected.humor = .plain;expected.rhythm = .quick
+        precondition(directed.audition==expected.audition)
+        directed.a="Mira"
+        directed.direction="Mira should ask harder questions."
+        expected.r1 = .skeptic;expected.r2 = .teacher;expected.humor = .dry;expected.rhythm = .balanced
+        precondition(directed.audition==expected.audition)
+        var ignored=refs[0]
+        for index in ignored.speakers.indices {ignored.speakers[index].assigned = .ignore}
+        precondition(!ignored.hasIncludedTurns)
+        precondition(ignored.included.isEmpty)
+        print("PASS 972 distinct host auditions, alternate takes, direction cues and ignored speakers")
         var single=[PReference]()
         for i in 0..<10 {
             let text="""

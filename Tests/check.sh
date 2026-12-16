@@ -34,7 +34,12 @@ swiftc -swift-version 5 -parse-as-library -target arm64-apple-macos26.0 \
     Sources/{Models,AudioEngine,Importer,Writer}.swift \
     "$scratch/Eleven.swift" "$scratch/Personas.swift" \
     Tests/{WriterChecks,AudioChecks,Offline}.swift -o "$scratch/folio-check"
+repo="$PWD"
 cd "$scratch"
 ./ffmpeg -nostdin -hide_banner -loglevel error -f lavfi -i "sine=f=190:sample_rate=22050:duration=17" -ac 1 fixtures/voice-1.aiff
 ./ffmpeg -nostdin -hide_banner -loglevel error -f lavfi -i "sine=f=309:sample_rate=44100:duration=13" -ac 1 -c:a libmp3lame -b:a 128k fixtures/voice-2.mp3
 ./folio-check
+
+swiftc -swift-version 5 -target arm64-apple-macos26.0 -module-cache-path "$cache" \
+    "$repo"/Sources/{Models,ReaderIndex}.swift "$repo"/Tests/ReaderChecks.swift -o "$scratch/reader-check"
+./reader-check

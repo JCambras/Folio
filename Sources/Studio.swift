@@ -23,20 +23,6 @@ final class Deck:NSObject,ObservableObject,AVAudioPlayerDelegate {
     @Published var title=""
     @Published var peaks=[CGFloat]()
     var readPeaks:Task<Void,Never>?
-    nonisolated static func waveform(_ url:URL)->[CGFloat]{
-        guard let f=try? AVAudioFile(forReading:url), f.length>0,let buf=AVAudioPCMBuffer(pcmFormat:f.processingFormat,frameCapacity:3072) else{return []}
-        var values=[CGFloat]()
-        for n in 0..<168{
-            if Task.isCancelled{return []}
-            f.framePosition=AVAudioFramePosition(Double(f.length)*Double(n)/168.0)
-            do{try f.read(into:buf,frameCount:3072)}catch{return []}
-            guard let samples=buf.floatChannelData?[0] else{return []}
-            var top:Float=0
-            for k in 0..<Int(buf.frameLength){top=max(top,abs(samples[k]))}
-            values.append(max(0.07,min(1,sqrt(CGFloat(top)))))
-        }
-        return values
-    }
     var player:AVAudioPlayer?
     var clock:Timer?
     var onSave:((Double)->Void)?
@@ -65,9 +51,10 @@ final class Deck:NSObject,ObservableObject,AVAudioPlayerDelegate {
         guard p.prepareToPlay() else{throw FolioError("Audio could not load. Try exporting the audio or mixing it again.")}
         player=p;self.title=title;duration=p.duration
         if now{
-            readPeaks=Task{
-                let values=await Task.detached(priority:.utility){Self.waveform(url)}.value
-                if !Task.isCancelled{self.peaks=values}
+            let length = p.duration
+            readPeaks = Task { [weak self] in
+                let values = await FolioAudio.waveform(url, duration: length)
+                if !Task.isCancelled { self?.peaks = values }
             }
         }
         showNow=now;seek(position>=p.duration-0.3 ? 0:position)
@@ -87,7 +74,12 @@ final class Deck:NSObject,ObservableObject,AVAudioPlayerDelegate {
         MPNowPlayingInfoCenter.default().nowPlayingInfo=[MPMediaItemPropertyTitle:title,MPMediaItemPropertyArtist:"Folio",MPMediaItemPropertyPlaybackDuration:duration, MPNowPlayingInfoPropertyElapsedPlaybackTime:elapsed,MPNowPlayingInfoPropertyPlaybackRate:playing ? speed:0]
         MPNowPlayingInfoCenter.default().playbackState=playing ? .playing : .paused
     }
-    func seek(_ t:Double){elapsed=min(duration,max(0,t));player?.currentTime=elapsed;signal()}
+    func seek(_ t: Double) {
+        elapsed = min(duration, max(0, t))
+        player?.currentTime = elapsed
+        if !playing { onSave?(elapsed) }
+        signal()
+    }
     func skip(_ t:Double){seek(elapsed+t)}
     func setSpeed(_ value:Float){speed=value;player?.rate=speed;signal()}
     func play(){guard let player else{return};if elapsed>=duration-0.15{seek(0)};playing=player.play();if playing{startClock()};signal()}
@@ -108,7 +100,13 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
     @Published var page:Page = .create
     @Published var panel:Panel?
     @Published var problem:String?
-    @Published var items=[InputItem]()
+    @Published var jacket = Jacket()
+    @Published var items = [InputItem]() {
+        didSet {
+            if items.isEmpty && !oldValue.isEmpty { jacket = Jacket() }
+        }
+    }
+    var jacketTitle: String { jacket.customTitle.isEmpty ? Jacket.suggestion(items) : jacket.customTitle }
     @Published var pieces=[SourcePiece]()
     @Published var profile:ShowProfile? {didSet{if let p=profile,let d=try? JSONEncoder().encode(p){defaults.set(d,forKey:"pair")}else{defaults.removeObject(forKey:"pair")}}}
     @Published var selections:[URL]=[]
@@ -127,7 +125,8 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
     @Published var importing=false
     var task:Task<Void,Never>?
     var runner:UUID?
-    var priorItems:[InputItem]?
+    var priorJacket: Jacket?
+    var priorItems:[InputItem]? { willSet { priorJacket = newValue == nil ? nil : jacket } }
     var priorPieces:[SourcePiece]?
     var resumeAfterExplanation=false
     var asideTask:Task<Void,Never>?
@@ -149,6 +148,12 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         if let d=defaults.data(forKey:"pair"){profile=try? JSONDecoder().decode(ShowProfile.self,from:d)}
         if defaults.integer(forKey:"seconds")>0{seconds=defaults.integer(forKey:"seconds")}
         library=Episode.library()
+        for i in library.indices {
+            let key = "pos." + library[i].id.uuidString
+            if let saved = defaults.object(forKey: key) as? Double {
+                library[i].position = min(library[i].duration, max(0, saved))
+            }
+        }
         narration.delegate=asideReader
         asideReader.complete={ [weak self] in
             guard let self,self.panel == .explanation,self.resumeAfterExplanation else{return}
@@ -174,7 +179,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         var ordinary=sorted
         if !explicit && !transcripts.isEmpty {
             let alert=NSAlert();alert.messageText="How should Folio use the text?";alert.informativeText="Use it as material for the episode or as a reference for how your hosts talk. Style references stay out of the lesson."
-            alert.addButton(withTitle:"Teach this material");alert.addButton(withTitle:"Create personas");alert.addButton(withTitle:"Cancel")
+            alert.addButton(withTitle:"Teach this material");alert.addButton(withTitle:"Design my hosts");alert.addButton(withTitle:"Cancel")
             let decision=alert.runModal()
             if decision == .alertThirdButtonReturn{return}
             if decision == .alertSecondButtonReturn {ordinary=sorted.filter{!transcripts.contains($0)};shows(transcripts)}
@@ -207,7 +212,12 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
     }
     func undoMove(){
         if page == .sources,let old=priorPieces{priorPieces=pieces;pieces=old}
-        else if let old=priorItems{priorItems=items;items=old}
+        else if let old = priorItems {
+            let previous = priorJacket
+            priorItems = items
+            items = old
+            if let previous { jacket = previous }
+        }
         objectWillChange.send()
     }
     func shutdown(){if page == .script && current?.draft != script{_ = try? applyEdits()};deck.pause();asideTask?.cancel();task?.cancel();for u in tempClipboard{try? FileManager.default.removeItem(at:u)}}
@@ -237,10 +247,11 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
             try deck.load(file,title:ep.draft.title,position:auto && ep.sample ? 0:ep.position,now:true)
             deck.onSave={ [weak self] t in
                 guard let self,var active=self.current,active.id==ep.id,!self.isExcerpt else{return}
-                active.position=t
-                self.defaults.set(t,forKey:"pos."+active.id.uuidString)
+                active.position = t >= self.deck.duration - 0.3 ? 0 : t
+                if active.position > 0 { self.defaults.set(active.id.uuidString, forKey: "lastPlayed") }
+                self.defaults.set(active.position,forKey:"pos."+active.id.uuidString)
                 self.current=active
-                if let idx=self.library.firstIndex(where:{$0.id==ep.id}){self.library[idx].position=t}
+                if let idx=self.library.firstIndex(where:{$0.id==ep.id}){self.library[idx].position=active.position}
             }
             if defaults.object(forKey:"pos."+ep.id.uuidString) != nil && !auto {let t=defaults.double(forKey:"pos."+ep.id.uuidString);deck.seek(t>=deck.duration-0.3 ? 0:t)}
             page = .play
@@ -309,9 +320,11 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         if pieces.count>valid.count && !check("Omit \(pieces.count-valid.count) unreadable item(s)?","Only the readable material will be used.","Write with readable material",negative:"Review"){return}
         let options=target
         loading="Planning the lesson…"
-        let draft=try await Writer.write(sources:valid,options:options,progress:reports())
+        var draft=try await Writer.write(sources:valid,options:options,progress:reports())
         try Task.checkCancellation()
-        let ep=Episode(pieces:valid,options:options,draft:draft)
+        if !jacket.customTitle.isEmpty { draft.title = jacket.customTitle }
+        var ep = Episode(pieces: valid, options: options, draft: draft)
+        ep.jacketID = jacket.key
         try retain(ep);items=[];priorItems=nil;priorPieces=nil;prior=nil;script=draft;section=0;page = .script
         if !defaults.bool(forKey:"review") && draft.notice.isEmpty{try await produce(ep,preview:false)}
     }
@@ -442,7 +455,8 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         start("Creating another cut…"){[self] in
             var o=e.options;o.seconds=seconds
             let data=try await Writer.write(sources:e.pieces,options:o,progress:reports())
-            let copy=Episode(pieces:e.pieces,options:o,draft:data)
+            var copy=Episode(pieces:e.pieces,options:o,draft:data)
+            copy.jacketID = e.jacketID
             try retain(copy);pick(copy)
         }
     }
@@ -491,11 +505,18 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
     }
     func export(_ type:String){
         guard let ep=current else{return}
-        let panel=NSSavePanel();let ext=type=="Audio" ? ep.file?.pathExtension ?? "mp3":"md"
+        let panel = NSSavePanel()
+        let ext = type == "Audio" ? (ep.file?.pathExtension ?? "mp3") : (type == "Cover" ? "png" : "md")
         let safe=String(ep.draft.title.replacingOccurrences(of:"/",with:"-").replacingOccurrences(of:":",with:"-").prefix(100))
         panel.nameFieldStringValue=safe+(type=="Audio" ? "":" - "+type)+"."+ext
         panel.allowedContentTypes=[UTType(filenameExtension:ext) ?? .data]
         guard panel.runModal() == .OK,let dest=panel.url else{return}
+        if type == "Cover" || (type == "Audio" && ext.lowercased() == "mp3") {
+            start(type == "Cover" ? "Printing your cover…" : "Saving your episode with cover art…") {
+                try await CoverExport.write(ep, audio: type == "Audio", to: dest)
+            }
+            return
+        }
         do{
             if type=="Audio",let file=ep.file{try Data(contentsOf:file,options:.mappedIfSafe).write(to:dest,options:.atomic)}
             else{try ep.transcript(type=="Listening guide").write(to:dest,atomically:true,encoding:.utf8)}

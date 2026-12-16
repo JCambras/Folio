@@ -73,6 +73,10 @@ private struct PReference: Identifiable {
         let ignored = Set(speakers.filter { $0.assigned == .ignore }.map(\.id))
         return turns.filter{ !ignored.contains($0.speaker) }
     }
+    var hasIncludedTurns:Bool {
+        let ignored=Set(speakers.filter{$0.assigned == .ignore}.map(\.id))
+        return turns.contains{!ignored.contains($0.speaker)}
+    }
     func turns(_ slot:PSlot) -> [PTurn] {
         speakers.filter { $0.assigned == slot }.flatMap(\.turns)
     }
@@ -186,22 +190,69 @@ private struct PRecipe: Codable, Hashable, Identifiable {
         s.a="Host one";s.b="Host two";s.r1 = .interviewer;s.r2 = .teacher;s.humor = .plain
         return s
     }()
-    var audition:[String] {
-        let lead:String
-        switch opening {
-        case .question: lead="A hundred dollar bike goes up twenty percent, then down twenty percent. Are we back at a hundred?"
-        case .scene: lead="At the bike shop, yesterday’s hundred dollar bicycle went up twenty percent. Today it’s twenty percent off."
-        case .claim: lead="Raise the price of a hundred dollar bike by twenty percent, then lower it by twenty percent. You’ve just made the bike cheaper."
+    var audition:[String] { sample(alternate:false) }
+
+    // The comparison uses identical facts for every pair. Only pacing, roles,
+    // humor and the opening change, so differences are easy to hear.
+    func sample(alternate:Bool) -> [String] {
+        var take=self
+        let cue=direction.lowercased()
+        if cue.contains("fewer interruptions") || cue.contains("longer") {take.rhythm = .long}
+        if cue.contains("shorter") || cue.contains("quick") {take.rhythm = .quick}
+        if cue.contains("dry") || cue.contains("drier") {take.humor = .dry}
+        if cue.contains("no jokes") {take.humor = .plain}
+        if cue.contains("harder") || cue.contains("skeptic") {
+            let host=NSRegularExpression.escapedPattern(for:a.pTrim)
+            if !host.isEmpty && cue.pMatches("\\b"+host+"\\b") {take.r1 = .skeptic}
+            else {take.r2 = .skeptic}
         }
-        let challenge:[PRole:String] = [.interviewer:"Which price gets the discount?", .skeptic:"I’d expect those to cancel out. Where’s the catch?",.teacher:"That first step takes us to a hundred and twenty dollars.",.storyteller:"I can see the cashier peeling off the old sticker.",.investigator:"What’s the number we’re multiplying the second time?",.pragmatist:"I brought a hundred dollars. Am I leaving with change?"]
-        let reply:[PRole:String] = [.interviewer:"After the rise to a hundred and twenty, what’s a fifth of that?", .skeptic:"The percentages match, but the two price tags don’t.",.teacher:"Take a fifth of the new price, a hundred and twenty.",.storyteller:"Picture two price tags. The second one reads a hundred and twenty.",.investigator:"Read the second price carefully. It’s a hundred and twenty dollars.",.pragmatist:"Check the register. The discount applies to the higher price."]
-        let ending = humor == .dry ? "The fine print just paid for coffee." : humor == .playful ? "Four bucks left. Think I can get a bell?" : "Same percentage, different starting price."
-        let finish="Twenty percent of a hundred and twenty is twenty-four dollars. That leaves ninety-six."
-        var lines = [lead,challenge[r2]!,reply[r1]!,finish,ending]
-        if rhythm == .quick { lines=[lead,challenge[r2]!,reply[r1]!,"That’s twenty-four dollars off.","So it costs ninety-six.",ending] }
-        if rhythm == .long {lines[2] += " Think of cutting each price into five equal parts. One piece of the larger price is worth more."}
-        return lines
+        let lead:String
+        switch take.opening {
+        case .question:
+            lead=alternate ? "Would you bet lunch that a twenty percent rise and a twenty percent discount cancel out on a hundred-dollar bike?"
+                : "A bike costs a hundred dollars. The price goes up twenty percent, then down twenty percent. Back to a hundred?"
+        case .scene:
+            lead=alternate ? "Imagine finding a hundred-dollar bike in a shop window. Yesterday they added twenty percent. Today they’re taking twenty percent off."
+                : "In the bike shop window, a hundred-dollar bike went up twenty percent yesterday. Today there’s a sign. Twenty percent off."
+        case .claim:
+            lead=alternate ? "A twenty percent increase followed by a twenty percent discount just saved you four dollars on a hundred-dollar bike."
+                : "Raise the price of a hundred-dollar bike by twenty percent, then cut it by twenty percent. You’ve just made the bike cheaper."
+        }
+        let challenge:String
+        switch take.r2 {
+        case .interviewer:challenge="What happens in between those two changes?"
+        case .skeptic:challenge="I’d expect those to cancel out. Where’s the catch?"
+        case .teacher:challenge="Let’s follow the price tag one step at a time."
+        case .storyteller:challenge="I can see the cashier peeling off the old sticker."
+        case .investigator:challenge="What’s the price just before the discount?"
+        case .pragmatist:challenge="I brought a hundred dollars. Am I leaving with change?"
+        }
+        let reply:String
+        switch take.r1 {
+        case .interviewer:reply="They added twenty. That’s a hundred and twenty dollars. What’s a fifth of that?"
+        case .skeptic:reply="Look closely. That discount comes off a hundred and twenty dollars. It’s a bigger slice."
+        case .teacher:reply="Twenty percent means one fifth. Now we take a fifth of a hundred and twenty."
+        case .storyteller:reply="Picture two price tags. The second reads a hundred and twenty. That’s the one that counts."
+        case .investigator:reply="Check the new price. It’s a hundred and twenty dollars. That’s our starting point now."
+        case .pragmatist:reply="Check the receipt. You’re getting the discount on a hundred and twenty dollars."
+        }
+        let ending:String
+        switch take.humor {
+        case .dry:ending="The bike shop just bought me a coffee."
+        case .playful:ending="Four bucks left. Think I can get a bell?"
+        case .plain:ending="Same percentage, different starting price."
+        }
+        switch take.rhythm {
+        case .quick:
+            return [lead,challenge,reply,"Twenty-four dollars off.","They added twenty and took off twenty-four. We pay ninety-six.",ending]
+        case .balanced:
+            return [lead,challenge,reply,"Twenty percent of a hundred and twenty is twenty-four dollars. They added twenty, then took off twenty-four. That leaves ninety-six.",ending]
+        case .long:
+            return [lead,challenge,reply+" Cut each price into five equal pieces. One piece used to be twenty dollars. Now it’s twenty-four.",
+                    "So the discount beats the increase by four dollars. We pay ninety-six.",ending]
+        }
     }
+
 }
 
 
@@ -284,7 +335,7 @@ private enum PNuance {
 
 private enum PAnalysis {
     static func summarize(_ references:[PReference], into target:inout PRecipe) -> String {
-        let active=references.filter { $0.focus != .ignore && !$0.included.isEmpty }
+        let active=references.filter { $0.focus != .ignore && $0.hasIncludedTurns }
         guard !active.isEmpty else {return "Choose at least one usable reference."}
         func group(_ purpose:PFocus) -> [PReference] {
             let assigned=active.filter{$0.focus==purpose}
@@ -423,13 +474,167 @@ private enum PStore {
 }
 
 private typealias PersonaState<T> = SwiftUI.State<T>
-private enum PTab:String, CaseIterable {case source="References", hosts="Your pair", audition="Audition"}
-private let personaRed = Color(red:0.77,green:0.273,blue:0.137)
+// A miniature landscape bookplate. The two hills, rising sun and serif initial
+// make each host identifiable without suggesting a recording of a real speaker.
+struct HostEmblem: View {
+    let name:String
+    let first:Bool
+    private var initial:String { String(name.pTrim.prefix(1)).uppercased() }
+    var body:some View {
+        GeometryReader { geometry in
+            let side=min(geometry.size.width, geometry.size.height)
+            let ink=Color(red:0.065,green:0.15,blue:0.22)
+            ZStack {
+                Canvas { ctx, size in
+                    let w=size.width/100
+                    ctx.scaleBy(x:w,y:w)
+                    let sky = first ? Color(red:1,green:0.82,blue:0.65) : Color(red:0.71,green:0.87,blue:0.84)
+                    let sun = first ? Color(red:0.94,green:0.34,blue:0.17) : Color(red:1,green:0.94,blue:0.7)
+                    let hill = first ? Color(red:0.78,green:0.30,blue:0.20) : Color(red:0.16,green:0.47,blue:0.46)
+                    ctx.fill(Path(CGRect(x:0,y:0,width:100,height:100)), with:.color(sky))
+                    if !first {ctx.translateBy(x:100,y:0);ctx.scaleBy(x:-1,y:1)}
+                    ctx.fill(Path(ellipseIn:CGRect(x:68,y:39,width:24,height:24)),with:.color(sun))
+                    for j in 0..<3 {
+                        var ridge=Path()
+                        ridge.move(to:CGPoint(x:-1,y:100))
+                        for i in 0...100 {
+                            let x=CGFloat(i)
+                            let y=CGFloat(67+9*j)+7*sin(x/19+CGFloat(j)*1.9)
+                            ridge.addLine(to:CGPoint(x:x,y:y+1.6*cos(x/6)+0.6*sin(x*3.7)))
+                        }
+                        ridge.addLine(to:CGPoint(x:101,y:100))
+                        ridge.closeSubpath()
+                        ctx.fill(ridge,with:.color(j==2 ? ink:hill.opacity(j==1 ? 1:0.54)))
+                    }
+                }
+                Text(initial.isEmpty ? (first ? "A":"B") : initial)
+                    .font(.system(size:side*0.57,weight:.medium,design:.serif)).foregroundStyle(ink)
+                    .offset(y:-side*0.09)
+            }
+            .frame(width:side,height:side).clipShape(Circle())
+        }.aspectRatio(1,contentMode:.fit).accessibilityHidden(true)
+    }
+}
+
+private extension PRole {
+    var summary:String {
+        switch self {
+        case .interviewer:return "Asks the follow-up you were hoping someone would ask."
+        case .skeptic:return "Finds the exception that puts a neat idea to the test."
+        case .teacher:return "Breaks a tricky idea into steps you can picture."
+        case .storyteller:return "Sets the scene and lets you guess what happens next."
+        case .investigator:return "Follows the evidence and checks the numbers."
+        case .pragmatist:return "Brings the idea home with a decision you could make tomorrow."
+        }
+    }
+}
+
+private enum PTab:String, CaseIterable {case source="Transcripts", hosts="Your hosts", audition="Compare takes"}
+private let personaRed = Color(red:0.8,green:0.275,blue:0.14)
 private extension View {
     func pPanel() -> some View {
         self.padding(16).frame(maxWidth:.infinity,alignment:.leading)
             .background(.background.opacity(0.62), in:RoundedRectangle(cornerRadius:15))
             .overlay(RoundedRectangle(cornerRadius:15).stroke(.secondary.opacity(0.16)))
+    }
+}
+
+private struct PInlineTitle:View {
+    let label:String
+    @Binding var text:String
+    let size:CGFloat
+    @PersonaState private var editing=false
+    @FocusState private var focused:Bool
+    var body:some View {
+        Group {
+            if editing {
+                TextField(label,text:$text).textFieldStyle(.plain).focused($focused)
+                    .onAppear{focused=true}
+                    .onChange(of:focused){_,active in if !active {editing=false}}
+                    .onSubmit{editing=false}
+                    .accessibilityLabel(label)
+            } else {
+                Button {editing=true}label:{
+                    HStack(spacing:7) {
+                        Text(text.pTrim.isEmpty ? label:text).lineLimit(1).truncationMode(.tail)
+                        Image(systemName:"pencil").font(.system(size:12)).foregroundStyle(.secondary)
+                    }.contentShape(Rectangle())
+                }.buttonStyle(.plain).help("Edit "+label.lowercased())
+                .accessibilityLabel("Edit "+label.lowercased()).accessibilityValue(text)
+            }
+        }.font(.system(size:size,weight:.medium,design:.serif)).tracking(-0.5)
+    }
+}
+
+private struct PInkButton:ButtonStyle {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration:Configuration)->some View {
+        let dark = scheme == .dark
+        let navy=Color(red:0.078,green:0.143,blue:0.208)
+        let cream=Color(red:0.977,green:0.967,blue:0.938)
+        configuration.label
+            .font(.system(size:15,weight:.semibold))
+            .foregroundStyle(dark ? navy:cream)
+            .padding(.horizontal,18).frame(minHeight:43)
+            .background(dark ? cream:navy,in:RoundedRectangle(cornerRadius:13))
+            .opacity(enabled ? (configuration.isPressed ? 0.78:1):0.5)
+    }
+}
+
+/// The real Mac speech callbacks drive both the lit bookplate and the comparison
+/// transcript. Ignore callbacks for an earlier take after a stop or fast restart.
+@MainActor private final class PAuditionPlayer: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
+    @Published private(set) var line:Int?
+    private var synth:AVSpeechSynthesizer?
+    private var queue:[AVSpeechUtterance]=[]
+
+    func play(_ lines:[String]) -> Bool {
+        stop()
+        let available=AVSpeechSynthesisVoice.speechVoices().filter{$0.language.hasPrefix("en")}
+        guard let first=available.first(where:{$0.name=="Daniel"}) ?? available.first else {return false}
+        let second=available.first(where:{$0.name=="Samantha" && $0.identifier != first.identifier})
+            ?? available.first(where:{$0.identifier != first.identifier}) ?? first
+        let player=AVSpeechSynthesizer()
+        synth=player
+        player.delegate=self
+        queue=lines.enumerated().map{ i, text in
+            let u=AVSpeechUtterance(string:text)
+            u.voice=i.isMultiple(of:2) ? first:second
+            u.rate=AVSpeechUtteranceDefaultSpeechRate
+            u.postUtteranceDelay=0.13
+            return u
+        }
+        line=0
+        for u in queue {player.speak(u)}
+        return true
+    }
+    func stop(){
+        synth?.delegate=nil
+        synth?.stopSpeaking(at:.immediate)
+        synth=nil
+        queue=[]
+        line=nil
+    }
+    nonisolated func speechSynthesizer(_ synthesizer:AVSpeechSynthesizer,didStart utterance:AVSpeechUtterance) {
+        let text=utterance.speechString
+        Task { @MainActor [weak self] in
+            guard let self, synth === synthesizer, let i=queue.firstIndex(where:{$0.speechString==text}) else{return}
+            line=i
+        }
+    }
+    nonisolated func speechSynthesizer(_ synthesizer:AVSpeechSynthesizer,didFinish utterance:AVSpeechUtterance) {
+        let text=utterance.speechString
+        Task { @MainActor [weak self] in
+            guard let self, synth === synthesizer, queue.last?.speechString==text else{return}
+            stop()
+        }
+    }
+    nonisolated func speechSynthesizer(_ synthesizer:AVSpeechSynthesizer,didCancel utterance:AVSpeechUtterance) {
+        Task { @MainActor [weak self] in
+            guard let self, synth === synthesizer else{return}
+            stop()
+        }
     }
 }
 
@@ -453,32 +658,36 @@ struct PersonaStudio: View {
     @PersonaState private var reading:Task<Void,Never>?
     @PersonaState private var deleting=false
     @PersonaState private var showDefault=false
-    @PersonaState private var player=AVSpeechSynthesizer()
-    @PersonaState private var speaking=false
+    @StateObject private var player=PAuditionPlayer()
     @PersonaState private var variant=0
-    @PersonaState private var narrator:Task<Void,Never>?
+    @PersonaState private var tuning=false
+    @PersonaState private var patterns=false
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    private var speaking:Bool {player.line != nil}
+
     @PersonaState private var ready=false
     @PersonaState private var demo=false
 
     private var editing:Bool {saved.contains{$0.id==recipe.id}}
     private var isBusy:Bool {!working.isEmpty}
     private var windowColor:Color { scheme == .dark ? Color(red:0.092,green:0.102,blue:0.121):Color(red:0.975,green:0.968,blue:0.946) }
-    private var accent:Color {scheme == .dark ? .orange:personaRed}
-    private var effective:PRecipe { showDefault ? .standard:recipe }
-    private var allowed:Bool {refs.isEmpty || refs.contains{$0.focus != .ignore && !$0.included.isEmpty}}
+    private var accent:Color {scheme == .dark ? Color(red:1,green:0.61,blue:0.43):personaRed}
+    private var teal:Color {scheme == .dark ? Color(red:0.47,green:0.82,blue:0.78):Color(red:0.09,green:0.39,blue:0.39)}
+    private var effective:PRecipe { showDefault && tab == .audition ? .standard:recipe }
+    private var allowed:Bool {refs.isEmpty || refs.contains{$0.focus != .ignore && $0.hasIncludedTurns}}
 
     var body: some View {
         VStack(spacing:0){
-            header.padding(.horizontal,24).padding(.vertical,17)
+            header.padding(.horizontal,24).padding(.vertical,15)
             Divider()
             ScrollView {
-                VStack(alignment:.leading,spacing:14) {
+                VStack(alignment:.leading,spacing:13) {
                     switch tab {
                     case .source: sources
                     case .hosts: pair
                     case .audition: audition
                     }
-                }.padding(24).frame(maxWidth:.infinity,alignment:.leading)
+                }.padding(.horizontal,24).padding(.vertical,18).frame(maxWidth:.infinity,alignment:.leading)
             }.id(tab)
             Divider()
             if !message.isEmpty {
@@ -490,12 +699,13 @@ struct PersonaStudio: View {
             }
             footer.padding(.horizontal,24).padding(.vertical,14)
         }
-        .frame(width:740,height:650)
+        .frame(width:736,height:628)
         .background(windowColor)
         .tint(accent)
         .onAppear(perform:open)
         .onDisappear {reading?.cancel(); stop()}
         .onChange(of:tab){_,_ in stop()}
+        .onChange(of:recipe){_,_ in if speaking {stop()}}
         .onChange(of:showDefault){_,_ in stop()}
         .alert("Delete this saved show?",isPresented:$deleting) {
             Button("Delete",role:.destructive){remove()}
@@ -505,12 +715,11 @@ struct PersonaStudio: View {
     }
 
     private var header:some View {
-        VStack(alignment:.leading,spacing:16) {
+        VStack(alignment:.leading,spacing:12) {
             HStack(spacing:12) {
-                Image(systemName:"person.2.wave.2.fill").foregroundStyle(accent).font(.title2)
-                Text("Host studio").font(.system(size:30,weight:.medium,design:.serif))
+                Text("Host Studio").font(.system(size:30,weight:.medium,design:.serif)).tracking(-0.9)
                 Spacer()
-                Button("New pair"){reset()}.disabled(isBusy)
+                if editing || !refs.isEmpty || tab != .source {Button("New pair"){reset()}.disabled(isBusy)}
                 Menu {
                     Button("Use Folio defaults"){ selected=nil;dismiss() }
                     Divider()
@@ -544,44 +753,57 @@ struct PersonaStudio: View {
                 Button("Cancel"){reading?.cancel()}
             } else {
                 if editing {Button("Export…"){export(PRecord(recipe:recipe))}}
+                if !allowed { Text("Include at least one transcript.").foregroundStyle(.secondary).font(.callout) }
                 Spacer()
                 if tab == .source {
                     Button(refs.isEmpty ? "Design from scratch":"Meet my hosts"){tab = .hosts}
                         .keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent).disabled(!allowed)
                 } else {
-                    if tab == .hosts { Button("Audition pair"){tab = .audition} }
+                    if tab == .audition { Button("Edit hosts"){tab = .hosts} }
                     Button(editing ? "Update and use":"Save and use"){save()}
-                        .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(!allowSave || !allowed)
+                        .buttonStyle(PInkButton()).keyboardShortcut(.defaultAction).disabled(!allowSave || !allowed)
                 }
             }
         }.controlSize(.large)
     }
 
     @ViewBuilder private var sources:some View {
-        VStack(alignment:.leading,spacing:6) {
-            Text("How should your show sound?").font(.system(size:22,weight:.medium,design:.serif))
-            Text("Learn from the way your favorite hosts talk. Your episode facts come from separate material.").foregroundStyle(.secondary)
+        if refs.isEmpty && !pasting {
+            VStack(spacing:8) {
+                Text("Who’s behind the mic?").font(.system(size:28,weight:.medium,design:.serif)).tracking(-0.7)
+                Text("Folio studies how your favorite hosts tell stories, ask questions and teach.")
+                    .font(.system(size:14)).foregroundStyle(.secondary)
+            }.frame(maxWidth:.infinity).padding(.top,21).padding(.bottom,10)
         }
         Button {chooseFiles()} label:{
-            VStack(spacing:7){
-                Image(systemName:"waveform").font(.system(size:28,weight:.medium)).foregroundStyle(accent)
-                Text(refs.isEmpty ? "Drop up to 10 podcast transcripts":demo ? "Replace examples with your files":"\(refs.count) of 10 transcripts · Add more").font(.headline)
-                Text("Choose files   ·   TXT, MD, SRT, VTT, DOCX, RTF or PDF").font(.callout).foregroundStyle(.secondary)
-            }.frame(maxWidth:.infinity).padding(.vertical,refs.isEmpty ? 35:15)
-                .background(hover ? accent.opacity(0.14):Color.primary.opacity(0.025),in:RoundedRectangle(cornerRadius:16))
-                .overlay(RoundedRectangle(cornerRadius:16).stroke(hover ? accent : .secondary.opacity(0.6),style:StrokeStyle(lineWidth:1,dash:[5,5])))
+            VStack(spacing:8){
+                if refs.isEmpty && !pasting {
+                    HStack(spacing:10){
+                        HostEmblem(name:recipe.a,first:true).frame(width:66,height:66)
+                        Image(systemName:"waveform").font(.system(size:24,weight:.medium)).foregroundStyle(accent)
+                        HostEmblem(name:recipe.b,first:false).frame(width:66,height:66)
+                    }.padding(.bottom,7)
+                }
+                Text(refs.isEmpty ? "Drop up to 10 podcast transcripts":demo ? "Replace examples with your files":"\(refs.count) of 10 transcripts · Add more")
+                    .font(.system(size:17,weight:.semibold))
+                Text("Choose files   ·   TXT, MD, SRT, VTT, DOCX, RTF or PDF")
+                    .font(.system(size:13)).foregroundStyle(.secondary)
+            }.frame(maxWidth:.infinity).padding(.vertical,refs.isEmpty && !pasting ? 40:16)
+                .background(hover ? accent.opacity(0.12):Color.primary.opacity(0.025),in:RoundedRectangle(cornerRadius:17))
+                .overlay(RoundedRectangle(cornerRadius:17).stroke(hover ? accent : .secondary.opacity(0.6),style:StrokeStyle(lineWidth:1.15,dash:[5,5])))
                 .contentShape(Rectangle())
         }.buttonStyle(.plain).disabled(isBusy)
             .dropDestination(for:URL.self){ urls,_ in
                 guard !isBusy,!urls.isEmpty else {return false}
                 loadFiles(urls);return true
             } isTargeted:{hover=$0}
-        HStack {
-            Button("Paste transcript"){pasting.toggle()}.disabled(isBusy)
+        HStack(spacing:14) {
+            if refs.isEmpty {Spacer()}
+            Button(pasting ? "Cancel paste":"Paste transcript"){pasting.toggle()}.disabled(isBusy)
             if refs.isEmpty { Button("Try 10 examples"){examples()}.disabled(isBusy) }
             Spacer()
             if !refs.isEmpty {Button("Clear references"){clearReferences()}.disabled(isBusy)}
-        }
+        }.controlSize(.large)
         if pasting {
             TextEditor(text:$pasted).font(.body).frame(height:105).padding(5).background(.background,in:RoundedRectangle(cornerRadius:10)).accessibilityLabel("Transcript text")
             HStack {
@@ -591,22 +813,19 @@ struct PersonaStudio: View {
             }
         }
         if refs.isEmpty {
-            VStack(alignment:.leading,spacing:8) {
-                Label("A blend, or a little of each",systemImage:"slider.horizontal.3").font(.headline)
-                Text("Give every show an equal vote or select one for its opening, another for its humor and a third for its follow-up questions. You can change any suggestion.").foregroundStyle(.secondary)
-                Text("Analysis runs on this Mac. No ElevenLabs credits are used.").font(.callout).foregroundStyle(accent)
-            }.pPanel()
+            Label("Analyzed on this Mac for writing style only. Your episode uses separate sources.",systemImage:"lock")
+                .font(.callout).foregroundStyle(.secondary).frame(maxWidth:.infinity).padding(.top,15)
         } else {
             if demo {Text("Ten fictional samples. Your first real transcript replaces this set.").font(.callout).foregroundStyle(accent)}
-            findings
             if PNuance.available {
                 HStack(spacing:12){
                     Button("Review the chemistry"){reviewExcerpts()}.disabled(isBusy || !allowed)
-                    Text("Optional. Refine the roles and handoffs from selected excerpts using Apple Intelligence on this Mac.").font(.caption).foregroundStyle(.secondary)
+                    Text("Use Apple Intelligence on this Mac to refine how the hosts respond to each other.").font(.callout).foregroundStyle(.secondary)
                 }
             }
-            Text("What I love about each one").font(.headline)
-            Text("A specific choice takes precedence for that trait. Expand a file to check the suggested speaker assignments.").font(.callout).foregroundStyle(.secondary)
+            Text("What to borrow from each show").font(.system(size:20,weight:.medium,design:.serif))
+            Text("Blend them equally or pick a favorite for each part. Expand a file to check the speakers.")
+                .font(.callout).foregroundStyle(.secondary)
             ForEach($refs){ $ref in
                 PReferenceRow(ref:$ref,changed:rebuild,remove:{removeRef(ref.id)},replace:{chooseFiles(replacing:ref.id)})
                     .disabled(isBusy)
@@ -617,55 +836,137 @@ struct PersonaStudio: View {
     }
 
     private var findings:some View {
-        VStack(alignment:.leading,spacing:6){
-            Text("Patterns in the writing").font(.headline)
-            if !recipe.evidence.isEmpty { Text(recipe.evidence) }
+        VStack(alignment:.leading,spacing:11){
+            Text("What Folio noticed").font(.system(size:22,weight:.medium,design:.serif))
+            if !recipe.evidence.isEmpty { Text(recipe.evidence).font(.system(size:14)) }
             if !basis.isEmpty {Text(basis).font(.callout).foregroundStyle(.secondary)}
-            Text("Roles and humor are suggestions based on writing cues. Voices are chosen separately.").font(.caption).foregroundStyle(.secondary)
-        }.pPanel()
+            Divider()
+            Text("Roles and humor are suggestions based on writing cues. Choose speaking voices in Voice Settings.").font(.callout).foregroundStyle(.secondary)
+        }.padding(20).frame(width:485,alignment:.leading).fixedSize(horizontal:false,vertical:true)
+    }
+
+    private var sourceSummary:String {
+        if demo {return "10 examples"}
+        if refs.isEmpty {return "Add transcripts"}
+        return refs.count==1 ? "1 transcript":"\(refs.count) transcripts"
     }
 
     @ViewBuilder private var pair:some View {
-        HStack(spacing:15) {
-            Text("Show name").font(.headline)
-            TextField("A name for your show",text:$recipe.title).textFieldStyle(.roundedBorder).controlSize(.large).accessibilityLabel("Show name")
+        HStack(spacing:12) {
+            PInlineTitle(label:"Show name",text:$recipe.title,size:23)
+                .frame(maxWidth:440,alignment:.leading)
+
+            Spacer(minLength:0)
+            Button{tab = .source}label:{
+                HStack(spacing:5){
+                    Image(systemName:refs.isEmpty ? "plus":"doc.on.doc")
+                    Text(sourceSummary)
+                    Image(systemName:"chevron.right").font(.caption)
+                }.font(.system(size:13,weight:.medium)).foregroundStyle(.secondary)
+            }.buttonStyle(.plain).help("See and adjust the influence of each transcript")
         }
-        if !recipe.evidence.isEmpty || !basis.isEmpty {
-            DisclosureGroup("See what shaped this pair"){findings.padding(.top,7)}
-        }
-        HStack(alignment:.top,spacing:12) {
+        HStack(alignment:.top,spacing:14) {
             hostCard(1,name:$recipe.a,role:$recipe.r1)
             hostCard(2,name:$recipe.b,role:$recipe.r2)
         }
-        VStack(alignment:.leading,spacing:10) {
-            HStack(alignment:.top,spacing:12) {
-                choice("Opening",value:$recipe.opening)
-                choice("Rhythm",value:$recipe.rhythm)
-                choice("Humor",value:$recipe.humor)
+        HStack(spacing:10){
+            trait("Opening",symbol:"text.quote",value:$recipe.opening)
+            trait("Pace",symbol:"metronome",value:$recipe.rhythm)
+            trait("Humor",symbol:"face.smiling",value:$recipe.humor)
+        }
+        sampleLine
+        playButton
+        HStack(spacing:16){
+            disclosure("Fine-tune",symbol:"slider.horizontal.3",expanded:$tuning)
+                .popover(isPresented:$tuning,arrowEdge:.top){ fineTune }
+            if !recipe.evidence.isEmpty || !basis.isEmpty {
+                disclosure("What Folio noticed",symbol:"text.magnifyingglass",expanded:$patterns)
+                    .popover(isPresented:$patterns,arrowEdge:.top){ findings }
             }
+            Spacer()
+            if !refs.isEmpty {
+                Toggle("Keep transcripts on this Mac",isOn:$retain)
+                    .font(.callout).help("Save copies with this show. Off by default.")
+            }
+        }.padding(.top,2)
+    }
+
+    private var fineTune:some View {
+        VStack(alignment:.leading,spacing:12){
+            Text("Fine-tune the conversation").font(.system(size:22,weight:.medium,design:.serif))
             Text(recipe.handoff).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
-            TextField("How they teach",text:$recipe.teaching).textFieldStyle(.roundedBorder).accessibilityLabel("Teaching style")
-            TextField("How they close",text:$recipe.ending).textFieldStyle(.roundedBorder).accessibilityLabel("Closing")
-        }.pPanel()
-        directionEditor
-        if !recipe.notes.isEmpty {
-            TextField("Reference notes",text:$recipe.notes,axis:.vertical).textFieldStyle(.roundedBorder).accessibilityLabel("Reference notes")
-        }
+            LabeledContent("Teaching"){TextField("How they teach",text:$recipe.teaching).accessibilityLabel("Teaching style")}
+            LabeledContent("Closing"){TextField("How they close",text:$recipe.ending).accessibilityLabel("Closing")}
+            if !recipe.notes.isEmpty {
+                LabeledContent("Notes"){TextField("Reference notes",text:$recipe.notes,axis:.vertical).lineLimit(1...3).accessibilityLabel("Reference notes")}
+            }
+            directionEditor
+            HStack {
+                Spacer()
+                Button("Done"){tuning=false}.keyboardShortcut(.defaultAction)
+            }
+        }.textFieldStyle(.roundedBorder).padding(20).frame(width:525,alignment:.leading)
     }
+
+    private func disclosure(_ label:String,symbol:String,expanded:Binding<Bool>)->some View{
+        Button{expanded.wrappedValue.toggle()}label:{
+            HStack(spacing:5){
+                Image(systemName:symbol)
+                Text(label)
+                Image(systemName:expanded.wrappedValue ? "chevron.up":"chevron.down").font(.caption2)
+            }.font(.system(size:12.5,weight:.medium))
+        }.buttonStyle(.plain).foregroundStyle(expanded.wrappedValue ? accent:Color.secondary)
+        .accessibilityValue(expanded.wrappedValue ? "Expanded":"Collapsed")
+    }
+
     private func hostCard(_ n:Int,name:Binding<String>,role:Binding<PRole>)->some View {
-        VStack(alignment:.leading,spacing:10){
-            Text("HOST \(n)").font(.caption.bold()).tracking(1.2).foregroundStyle(accent)
-            TextField("Name",text:name).accessibilityLabel("Host \(n) name").textFieldStyle(.roundedBorder).controlSize(.large)
-            choice("Role",value:role)
-            Text(role.wrappedValue.brief).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true).frame(minHeight:51,alignment:.topLeading)
-        }.pPanel()
+        let tone = n==1 ? accent:teal
+        let active = player.line.map{$0%2==n-1} ?? false
+        return VStack(alignment:.leading,spacing:12){
+            HStack(spacing:15){
+                HostEmblem(name:name.wrappedValue,first:n==1).frame(width:66,height:66)
+                    .overlay(Circle().stroke(active ? tone:Color.clear,lineWidth:2.5).padding(-4))
+                VStack(alignment:.leading,spacing:4){
+                    Text("HOST 0\(n)").font(.system(size:10.5,weight:.bold)).tracking(1.3).foregroundStyle(tone)
+                    PInlineTitle(label:"Host \(n) name",text:name,size:25)
+
+                    Picker("Host \(n) role",selection:role){
+                        ForEach(PRole.allCases,id:\.self){r in Text(r.rawValue).tag(r)}
+                    }.labelsHidden().pickerStyle(.menu).buttonStyle(.borderless).fixedSize()
+                        .tint(tone).font(.system(size:14,weight:.semibold))
+                }
+            }
+            Text(role.wrappedValue.summary)
+                .font(.system(size:14)).foregroundStyle(.primary.opacity(0.83))
+                .fixedSize(horizontal:false,vertical:true)
+                .frame(maxWidth:.infinity,minHeight:36,alignment:.topLeading)
+        }.frame(maxWidth:.infinity,alignment:.leading).padding(17)
+            .background(tone.opacity(active ? 0.16:0.068),in:RoundedRectangle(cornerRadius:17))
+            .overlay(RoundedRectangle(cornerRadius:17).stroke(tone.opacity(active ? 0.9:0.27),lineWidth:active ? 1.6:1))
+            .animation(reduced ? nil:.easeInOut(duration:0.2),value:active)
     }
-    private func choice<T:RawRepresentable & CaseIterable & Hashable>(_ title:String,value:Binding<T>) ->some View where T.RawValue==String {
-        VStack(alignment:.leading,spacing:4){
-            Text(title).font(.caption.bold()).foregroundStyle(.secondary)
-            Picker(title,selection:value){ForEach(Array(T.allCases),id:\.self){item in Text(item.rawValue).tag(item)}}.labelsHidden().frame(maxWidth:.infinity)
-        }
+
+    private func trait<T:RawRepresentable & CaseIterable & Hashable>(_ title:String,symbol:String,value:Binding<T>) ->some View where T.RawValue==String {
+        Menu {
+            Picker(title,selection:value){
+                ForEach(Array(T.allCases),id:\.self){item in Text(item.rawValue).tag(item)}
+            }.pickerStyle(.inline)
+        }label:{
+            HStack(spacing:7){
+                Image(systemName:symbol).foregroundStyle(.secondary)
+                Text(value.wrappedValue.rawValue).lineLimit(1).minimumScaleFactor(0.85)
+                Spacer(minLength:0)
+                Image(systemName:"chevron.down").font(.caption).foregroundStyle(.secondary)
+            }.font(.system(size:13.5,weight:.medium))
+                .padding(.horizontal,13).frame(maxWidth:.infinity,minHeight:37)
+                .background(Color.primary.opacity(0.045),in:RoundedRectangle(cornerRadius:11))
+                .overlay(RoundedRectangle(cornerRadius:11).stroke(Color.secondary.opacity(0.24)))
+                .contentShape(Rectangle())
+        }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+            .accessibilityLabel(title).accessibilityValue(value.wrappedValue.rawValue)
+            .help("Change "+title.lowercased())
     }
+
     private var directionEditor:some View {
         VStack(alignment:.leading,spacing:7){
             Text("One direction for the hosts").font(.headline)
@@ -680,25 +981,42 @@ struct PersonaStudio: View {
     }
 
     private var auditionLines:[String] {
-        var answer=effective
-        let direction=answer.direction.lowercased()
-        if direction.contains("fewer interruptions") || direction.contains("longer") {answer.rhythm = .long}
-        if direction.contains("shorter") || direction.contains("quick") {answer.rhythm = .quick}
-        if direction.contains("dry") || direction.contains("drier") {answer.humor = .dry}
-        if direction.contains("no jokes") {answer.humor = .plain}
-        if direction.contains("harder") || direction.contains("skeptic") {
-            if !answer.a.pTrim.isEmpty && direction.contains(answer.a.lowercased()) {answer.r1 = .skeptic}
-            else {answer.r2 = .skeptic}
-        }
-        var lines=answer.audition
-        if variant % 2 == 1 && !showDefault {
-            switch answer.opening {
-            case .question: lines[0]="Would you bet lunch that a twenty percent rise followed by a twenty percent discount cancels out on a hundred dollar bike?"
-            case .scene: lines[0]="Imagine finding a hundred dollar bike in a shop window. Yesterday they added twenty percent. Today they’re taking twenty percent off."
-            case .claim: lines[0]="Yesterday’s twenty percent increase and today’s twenty percent discount saved you four dollars on a hundred dollar bike."
-            }
-        }
-        return lines
+        effective.sample(alternate:variant % 2 == 1 && !(showDefault && tab == .audition))
+    }
+
+    private var sampleLine:some View {
+        let lines=auditionLines
+        let i=min(player.line ?? 0,lines.count-1)
+        let first=i.isMultiple(of:2)
+        let tone=first ? accent:teal
+        return HStack(spacing:13){
+            RoundedRectangle(cornerRadius:1.5).fill(tone).frame(width:3)
+            VStack(alignment:.leading,spacing:5){
+                Text(speaking ? (first ? recipe.a:recipe.b) : "Opening line")
+                    .font(.system(size:10.5,weight:.bold)).tracking(1.1)
+                    .textCase(.uppercase).lineLimit(1).foregroundStyle(tone)
+                Text("“"+lines[i]+"”").font(.system(size:16,design:.serif))
+                    .lineLimit(3).fixedSize(horizontal:false,vertical:true)
+            }.frame(maxWidth:.infinity,alignment:.leading)
+        }.frame(minHeight:58,maxHeight:78).padding(.vertical,3)
+    }
+
+    private var playButton:some View {
+        let compare=tab == .audition && showDefault
+        return Button{speaking ? stop():listen()} label:{
+            HStack(spacing:11){
+                Image(systemName:speaking ? "stop.fill":"play.fill")
+                Text(speaking ? "Stop audition":compare ? "Hear Folio’s pair":"Hear your hosts")
+                Spacer()
+                if let i=player.line {
+                    Image(systemName:"waveform")
+                    Text(i.isMultiple(of:2) ? effective.a:effective.b).font(.system(size:14,weight:.medium)).lineLimit(1)
+                } else {
+                    Text("≈ 30 sec  ·  Mac voices  ·  No credits").font(.system(size:13.5,weight:.medium))
+                }
+            }.padding(.vertical,15).contentShape(Rectangle())
+        }.buttonStyle(PInkButton())
+        .help("Hear how the selected roles, opening, pace and humor shape the same bicycle puzzle")
     }
     @ViewBuilder private var audition:some View {
         HStack {
@@ -709,24 +1027,25 @@ struct PersonaStudio: View {
                 Text("My pair").tag(false)
             }.pickerStyle(.segmented).labelsHidden().frame(width:240)
         }
-        Text("Compare two takes on the same facts with the same Mac voices. This short scripted test adapts to roles, rhythm, opening and humor. No credits needed.").foregroundStyle(.secondary)
-        VStack(alignment:.leading,spacing:12){
+        Text("Same puzzle, same Mac voices. Listen for how roles, pace and humor change the conversation.")
+            .foregroundStyle(.secondary)
+        playButton
+        VStack(alignment:.leading,spacing:11){
             ForEach(Array(auditionLines.enumerated()),id:\.offset){i,line in
+                let tone=i.isMultiple(of:2) ? accent:teal
                 HStack(alignment:.firstTextBaseline,spacing:14){
-                    Text(i.isMultiple(of:2) ? effective.a:effective.b).font(.callout.bold()).foregroundStyle(i.isMultiple(of:2) ? accent:.secondary).frame(width:90,alignment:.leading).lineLimit(1)
+                    Text(i.isMultiple(of:2) ? effective.a:effective.b).font(.callout.bold()).foregroundStyle(tone)
+                        .frame(width:90,alignment:.leading).lineLimit(1)
                     Text(line).font(.system(size:15,design:.serif)).fixedSize(horizontal:false,vertical:true)
-                }
+                    Spacer(minLength:0)
+                }.background(RoundedRectangle(cornerRadius:8).fill(tone.opacity(player.line==i ? 0.15:0)).padding(.vertical,-4).padding(.horizontal,-7))
             }
         }.pPanel()
-        HStack {
-            Button{speaking ? stop():listen()} label:{ Label(speaking ? "Stop":"Play audition",systemImage:speaking ? "stop.fill":"play.fill") }.buttonStyle(.borderedProminent)
-            if !showDefault { Button("Try another take"){stop();variant += 1} }
-            Spacer()
-            Text("About 30 seconds").font(.callout).foregroundStyle(.secondary)
-        }.controlSize(.large)
         if !showDefault {
+            Button("Try another take"){stop();variant += 1}
             directionEditor
-            Text("Custom directions are passed to the episode writer. The sample recognizes common cues such as “drier,” “harder” and “shorter.”").font(.caption).foregroundStyle(.secondary)
+            Text("The sample recognizes cues such as “drier,” “harder” and “shorter.” Your full direction goes to the episode writer.")
+                .font(.callout).foregroundStyle(.secondary)
         }
         DisclosureGroup("Show writing brief"){
             Text(recipe.profile.instructions).font(.callout).textSelection(.enabled).padding(.top,8)
@@ -734,29 +1053,11 @@ struct PersonaStudio: View {
     }
 
     private func listen() {
-        stop()
-        let available=AVSpeechSynthesisVoice.speechVoices().filter{$0.language.hasPrefix("en")}
-        guard let first=available.first(where:{$0.name=="Daniel"}) ?? available.first else {
-            message="No English Mac voices are available. Install a voice in System Settings or read the exchange here.";return
-        }
-        let second=available.first(where:{$0.name=="Samantha"}) ?? available.first(where:{$0.identifier != first.identifier}) ?? first
-        let synth=AVSpeechSynthesizer()
-        player=synth
-        for (i,line) in auditionLines.enumerated(){
-            let u=AVSpeechUtterance(string:line)
-            u.voice=i.isMultiple(of:2) ? first:second
-            u.rate=AVSpeechUtteranceDefaultSpeechRate
-            u.postUtteranceDelay=0.13
-            synth.speak(u)
-        }
-        speaking=true
-        narrator=Task { @MainActor in
-            try? await Task.sleep(nanoseconds:550_000_000)
-            while !Task.isCancelled && synth.isSpeaking {try? await Task.sleep(nanoseconds:250_000_000)}
-            if !Task.isCancelled { speaking=false }
+        if !player.play(auditionLines) {
+            message="No English Mac voices are available. Install a voice in System Settings or read the exchange in Compare takes."
         }
     }
-    private func stop(){narrator?.cancel();player.stopSpeaking(at:.immediate);speaking=false}
+    private func stop(){player.stop()}
 
     private func open(){
         guard !ready else {return}
@@ -776,7 +1077,7 @@ struct PersonaStudio: View {
         refs=[];retain=false;demo=false;basis="";pasting=false;pasted=""
         recipe.evidence="";recipe.notes="";message="";recipe.chemistry=nil
     }
-    private func reset(){stop();clearReferences();recipe=PRecipe();recipe.title=unique(recipe.title);tab = .source;showDefault=false;variant=0}
+    private func reset(){stop();clearReferences();recipe=PRecipe();recipe.title=unique(recipe.title);tab = .source;showDefault=false;variant=0;tuning=false;patterns=false}
     private func chooseFiles(replacing:String?=nil) {
         let panel=NSOpenPanel()
         panel.title="Reference transcripts for host style"
@@ -790,7 +1091,7 @@ struct PersonaStudio: View {
         var consumed=0
         message="";working="Importing…"
         reading=Task { @MainActor in
-            defer {working="";if consumed>0 { rebuild() }}
+            defer {working="";if consumed>0 { introduce() }}
             var failures=[String]()
             for url in urls {
                 if Task.isCancelled { break }
@@ -810,7 +1111,7 @@ struct PersonaStudio: View {
     }
     private func accept(_ r:PReference,replacing:String?=nil) throws{
         if refs.contains(where:{$0.id == r.id && $0.id != replacing}) && !demo {throw FolioError("Duplicate skipped.")}
-        if demo { refs=[];demo=false }
+        if demo { refs=[];demo=false;retain=false }
         if let id=replacing, let i=refs.firstIndex(where:{$0.id==id}) {
             var next=r;next.focus=refs[i].focus;next.note=refs[i].note;refs[i]=next
         } else if refs.count<10 {refs.append(r)}
@@ -825,19 +1126,19 @@ struct PersonaStudio: View {
                 let r=try await Task.detached(priority:.userInitiated){try PReference.parse(text,file:name)}.value
                 try Task.checkCancellation()
                 try accept(r)
-                pasting=false;pasted="";message="";rebuild()
+                pasting=false;pasted="";message="";introduce()
             } catch {message=error.localizedDescription}
         }
     }
     private func examples(){
-        do {refs=try (0..<10).map{try PAnalysis.demo($0)};demo=true;message="";rebuild()}
+        do {refs=try (0..<10).map{try PAnalysis.demo($0)};demo=true;message="";introduce()}
         catch {message=error.localizedDescription}
     }
     private func removeRef(_ id:String){
         refs.removeAll{$0.id==id}
         if refs.isEmpty {clearReferences()} else {rebuild()}
     }
-        private func reviewExcerpts(){
+    private func reviewExcerpts(){
         guard !isBusy else{return}
         let group=refs.filter{$0.focus != .ignore}
         var votes=[PNuance.Vote]()
@@ -857,6 +1158,11 @@ struct PersonaStudio: View {
             if votes.count<group.count {message="Read \(votes.count) of \(group.count) excerpts in context. Other files still contribute to the measured patterns."}
             tab = .hosts
         }
+    }
+    private func introduce(){
+        rebuild()
+        showDefault=false;variant=0;tuning=false;patterns=false
+        if allowed { withAnimation(reduced ? nil:.easeOut(duration:0.2)) {tab = .hosts} }
     }
     private func rebuild(){
         guard !refs.isEmpty else{return}

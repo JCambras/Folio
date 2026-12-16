@@ -28,7 +28,7 @@ struct Landscape: View {
     }
 }
 
-private actor FolioPrintShop {
+actor FolioPrintShop {
     static let shared = FolioPrintShop()
     private let shelf: NSCache<NSString, CGImage> = {
         let cache = NSCache<NSString,CGImage>()
@@ -93,31 +93,156 @@ enum FolioArtwork {
         c.drawLinearGradient(ramp,start:CGPoint(x:0,y:from),end:CGPoint(x:0,y:to),
             options:[.drawsBeforeStartLocation,.drawsAfterEndLocation])
     }
+    /// Additional plates are registered to the horizon and actual ridge heights.
+    /// They draw from a separate random stream so the older prints stay stable.
+    private static func evergreens(_ c: CGContext, heights: [Double], tone: Int, near: Bool, rng: inout Random) {
+        c.setFillColor(color(tone))
+        for side in [false, true] {
+            var x = 0.0
+            let extent = near ? (side ? 270.0 : 405.0) : 465
+            while x < extent {
+                let start = side ? 1200 - x : x
+                let y = heights[Int(start)]
+                let scale = 1 - x / (extent * 1.2)
+                let spacing = near ? 90.0 : 45.0
+                let grove = 0.86 + 0.24 * cos(2 * .pi * x / spacing)
+                let ht = (near ? 47 + rng.next() * 167 : 20 + rng.next() * 48) * scale * grove
+                let reach = ht * (0.177 + rng.jitter(0.037))
+                let lean = rng.jitter(0.025) * ht
+                c.fill(CGRect(x: start - ht * 0.009, y: y - ht * 0.7, width: ht * 0.018, height: ht * 0.72))
+                for direction in [-1.0, 1.0] {
+                    c.move(to: CGPoint(x: start + lean, y: y - ht))
+                    for i in 1...9 {
+                        let u = Double(i) / 10
+                        let axis = start + lean * (1-u)
+                        let branch = reach * direction * (u + rng.jitter(0.11))
+                        let tip = y - (1 - u + rng.jitter(0.027)) * ht
+                        c.addLine(to: CGPoint(x: axis + branch, y: tip))
+                        c.addLine(to: CGPoint(x: axis + branch * 0.40, y: tip - ht * 0.041))
+                    }
+                    c.addLine(to: CGPoint(x: start - direction * 0.01 * ht, y: y - ht * 0.20))
+                    c.fillPath()
+                }
+                x += max(3, reach * (near ? 1.22 : 0.81))
+            }
+        }
+    }
+
+    private static func sailboat(_ c: CGContext, x: Double, tone: Int) {
+        c.saveGState()
+        c.translateBy(x: x, y: 585)
+        c.setFillColor(color(tone))
+        c.fill(CGRect(x: -1.2, y: -96, width: 2.4, height: 98))
+        c.move(to: CGPoint(x: -38, y: -2))
+        c.addQuadCurve(to: CGPoint(x: 41, y: -5), control: CGPoint(x: 0, y: 2))
+        c.addLine(to: CGPoint(x: 30, y: 7))
+        c.addLine(to: CGPoint(x: -30, y: 7))
+        c.fillPath()
+        c.setFillColor(color(0xfff2cc))
+        c.move(to: CGPoint(x: -4, y: -91))
+        c.addQuadCurve(to: CGPoint(x: -34, y: -10), control: CGPoint(x: -32, y: -55))
+        c.addLine(to: CGPoint(x: -4, y: -6))
+        c.fillPath()
+        c.setFillColor(color(0xffcc85))
+        c.move(to: CGPoint(x: 4, y: -78))
+        c.addQuadCurve(to: CGPoint(x: 35, y: -10), control: CGPoint(x: 12, y: -40))
+        c.addLine(to: CGPoint(x: 4, y: -6))
+        c.fillPath()
+        for i in 0..<5 {
+            let w = 74.0 - Double(i) * 10
+            c.setFillColor(color(tone, 0.45 - Double(i) * 0.08))
+            c.fill(CGRect(x: -w/2 + sin(Double(i)*4)*7, y: 9 + Double(i)*5, width: w, height: 2.8))
+        }
+        c.restoreGState()
+    }
+
+    private static func balloon(_ c: CGContext, x: Double, y: Double, scale: Double, ink: Ink) {
+        c.saveGState()
+        c.translateBy(x: x, y: y)
+        c.scaleBy(x: scale, y: scale)
+        c.setFillColor(color(ink.terrain[5]))
+        c.fill(CGRect(x: -6, y: 72, width: 12, height: 8))
+        c.setStrokeColor(color(ink.terrain[4]))
+        c.setLineWidth(1.4)
+        c.addLines(between: [CGPoint(x: -10, y: 57), CGPoint(x: -5, y: 73), CGPoint(x: 5, y: 73), CGPoint(x: 10, y: 57)])
+        c.strokePath()
+        for width in [1.0, 0.68, 0.33] {
+            c.move(to: CGPoint(x: 0, y: -55))
+            for sign in [1.0, -1.0] {
+                let w = width * sign
+                c.addCurve(to: CGPoint(x: w * 50, y: -9), control1: CGPoint(x: w * 31, y: -55), control2: CGPoint(x: w * 50, y: -34))
+                c.addCurve(to: CGPoint(x: w * 11, y: 59), control1: CGPoint(x: w * 50, y: 17), control2: CGPoint(x: w * 18, y: 40))
+                c.addLine(to: CGPoint(x: 0, y: 59))
+                c.closePath()
+                c.move(to: CGPoint(x: 0, y: -55))
+            }
+            let paint = width == 0.68 ? ink.reflection : ink.terrain[3]
+            c.setFillColor(color(paint))
+            c.fillPath()
+        }
+        c.restoreGState()
+    }
+
+    private static func moonrise(_ c: CGContext, x: Double, rng: inout Random) {
+        let y = 243 + rng.jitter(10)
+        for _ in 0..<115 {
+            let star = CGPoint(x: rng.next() * 1200, y: 142 + rng.next() * 239)
+            if hypot(star.x - x, star.y - y) < 115 { continue }
+            let r = 0.7 + pow(rng.next(), 4) * 3
+            c.setFillColor(color(0xfff8db, 0.8))
+            c.fillEllipse(in: CGRect(x: star.x-r, y: star.y-r, width: 2*r, height: 2*r))
+            if r > 3 {
+                c.fill(CGRect(x: star.x - 0.9, y: star.y - 10, width: 1.8, height: 20))
+                c.fill(CGRect(x: star.x - 7, y: star.y - 0.9, width: 14, height: 1.8))
+            }
+        }
+        c.saveGState()
+        c.addEllipse(in: CGRect(x: x - 104, y: y - 104, width: 208, height: 208))
+        c.clip()
+        c.addRect(CGRect(x: x - 106, y: y - 106, width: 212, height: 212))
+        c.addEllipse(in: CGRect(x: x - 44, y: y - 150, width: 194, height: 194))
+        c.clip(using: .evenOdd)
+        gradient(c, y - 100, y + 100, [color(0xfff9db), color(0xffdcad)])
+        c.restoreGState()
+    }
+
     static func printCover(seed:String, icon:Bool = false) -> CGImage? {
         let width = 1200
         guard let c = bitmap(size:width) else { return nil }
         let isSample = seed == "sample" || seed == "" || icon
         var rng = Random(n:isSample ? 28477 : seed.utf8.reduce(UInt32(2166136261)){ ($0 ^ UInt32($1)) &* 16777619 })
-        let ink = inks[isSample ? 0 : Int(rng.next() * Double(inks.count))]
+        let choice = seed.hasPrefix("print/") ? Int(seed.split(separator: "/").dropFirst().first ?? "") : nil
+        var detail = rng
+        let base = isSample ? 0 : Int(rng.next() * Double(inks.count))
+        let ink = inks[choice.flatMap { inks.indices.contains($0) ? $0 : nil } ?? base]
         let sunX = icon ? 808.0 : (isSample ? 782 : 765+rng.jitter(126))
         let sunY = icon ? 222.0 : (isSample ? 345 : 335+rng.jitter(42))
         let radius = icon ? 136.0 : (isSample ? 162 : 154+rng.jitter(22))
         let terrainShift = isSample ? 0 : rng.jitter(28)
         let bend = isSample ? 0 : rng.jitter(45)
         let all = CGRect(x:0,y:0,width:1200,height:1200)
-        gradient(c,0,560,ink.sky.map { color($0) })
+        let sky = choice == 2 ? [0xddd4de, 0xa194bb, 0xc88aa3, 0xffb885] : ink.sky
+        gradient(c,0,560,sky.map { color($0) })
         let center=CGPoint(x:sunX,y:sunY)
-        if let glow=CGGradient(colorsSpace:space, colors:[color(ink.reflection,0.6),color(ink.reflection,0)] as CFArray,locations:nil){
+        if let glow=CGGradient(colorsSpace:space, colors:[color(ink.reflection,choice == 2 ? 0.25 : 0.6),color(ink.reflection,0)] as CFArray,locations:nil){
             c.drawRadialGradient(glow,startCenter:center,startRadius:0,endCenter:center,endRadius:570,options:[])
         }
-        c.saveGState()
-        c.addEllipse(in:CGRect(x:sunX-radius,y:sunY-radius,width:2*radius,height:2*radius))
-        c.clip()
-        gradient(c,sunY-radius,sunY+radius,ink.sun.map{color($0)})
-        c.restoreGState()
+        if choice == 2 {
+            moonrise(c, x: sunX, rng: &detail)
+        } else {
+            c.saveGState()
+            c.addEllipse(in:CGRect(x:sunX-radius,y:sunY-radius,width:2*radius,height:2*radius))
+            c.clip()
+            gradient(c,sunY-radius,sunY+radius,ink.sun.map{color($0)})
+            c.restoreGState()
+        }
         for _ in 0..<190 {
             c.setFillColor(color(0xffedcf,rng.next()*0.16))
             c.fill(CGRect(x:rng.next()*1350-140,y:184+rng.next()*266,width:30+rng.next()*200,height:rng.next()*1.6))
+        }
+        if choice == 4 {
+            balloon(c, x: 320 + detail.jitter(36), y: 205 + detail.jitter(8), scale: 1, ink: ink)
+            balloon(c, x: 474 + detail.jitter(23), y: 252 + detail.jitter(8), scale: 0.54, ink: ink)
         }
         // The same contour, printed successively off-register, gives the
         // foreground hills a faint suggestion of a sound wave.
@@ -205,8 +330,11 @@ enum FolioArtwork {
             }
         }
         c.restoreGState()
+        if choice == 3 { sailboat(c, x: sunX - 62, tone: ink.terrain[6]) }
         ridge(5,[405,475,515,549,577,602,613,655,678,638,549,510,488,420],17)
+        if choice == 1 { evergreens(c, heights: ridges[5], tone: ink.terrain[5], near: false, rng: &detail) }
         ridge(6,[465,511,555,579,599,636,659,673,661,637,601,591,521,463],18)
+        if choice == 1 { evergreens(c, heights: ridges[6], tone: ink.terrain[6], near: true, rng: &detail) }
         ridge(7,[519,571,584,623,644,668,690,709,664,680,641,613,542],11)
         gradient(c,icon ? 315 : 578,icon ? 601 : 661,[color(ink.terrain[7],0),color(ink.terrain[7],icon ? 0.57 : 0.43)])
         gradient(c,693,1180,[color(ink.terrain[7],0),color(ink.terrain[7],0.62),color(ink.terrain[7],0.98)])
@@ -219,7 +347,7 @@ enum FolioArtwork {
             c.strokePath()
         }
         let flock:[(Double,Double,Double)] = [(258,212,1.13),(329,251,0.91),(381,212,0.68),(456,245,0.47),(313,177,0.52)]
-        for (x,y,s) in flock.prefix(icon ? 0 : 3+Int(3*rng.next())) {
+        for (x,y,s) in flock.prefix(icon || choice == 2 || choice == 4 ? 0 : 3+Int(3*rng.next())) {
             c.saveGState()
             c.translateBy(x:x+rng.jitter(19),y:y+rng.jitter(16))
             c.scaleBy(x:s,y:s)

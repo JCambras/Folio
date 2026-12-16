@@ -46,13 +46,18 @@ struct Cover:View{
     let name:String
     let subtitle:String
     var action:(()->Void)?=nil
+    var printArt: CGImage? = nil
     var body:some View{
         Color.clear.aspectRatio(1,contentMode:.fit)
             .overlay{
                 GeometryReader{g in
                     let w=g.size.width
                     ZStack(alignment:.bottomLeading){
-                        Landscape(seed:seed)
+                        if let printArt {
+                            Image(decorative: printArt, scale: 1).resizable().interpolation(.high)
+                        } else {
+                            Landscape(seed: seed)
+                        }
                         VStack(alignment:.leading,spacing:w*0.04){
                             Label(seed=="sample" ? "Folio Originals":"Folio Studio",systemImage:"waveform").eyebrow().foregroundStyle(Color.navy)
                             Spacer()
@@ -68,12 +73,12 @@ struct Cover:View{
                                         Text(subtitle).foregroundStyle(.white.opacity(0.74)).font(.system(size:13))
                                     }
                                 }.buttonStyle(.plain).foregroundStyle(.white)
-                            }else{Text(subtitle).foregroundStyle(.white.opacity(0.85)).lineLimit(1)}
+                            }else{Text(subtitle).font(.system(size: max(12, w * 0.033), weight: .medium)).foregroundStyle(.white.opacity(0.9)).lineLimit(1).truncationMode(.middle)}
                         }.padding(w*0.071)
                     }
                 }
-            }.clipShape(RoundedRectangle(cornerRadius:19,style:.continuous))
-            .shadow(color:.black.opacity(0.14),radius:15,y:10)
+            }.clipShape(RoundedRectangle(cornerRadius: printArt == nil ? 19 : 0,style:.continuous))
+            .shadow(color:.black.opacity(printArt == nil ? 0.14 : 0),radius:15,y:10)
     }
 }
 struct RootView:View{
@@ -114,20 +119,27 @@ struct RootView:View{
         }message:{Text(vm.problem ?? "")}
     }
     var header:some View{
-        HStack(spacing:22){
+        HStack(spacing:10){
             Button(action:{vm.home()}){
                 HStack(spacing:7){BookMark();Text("Folio").folioTitle(33)}
             }.buttonStyle(.plain).help("Back to the studio")
             Spacer()
             nav("Studio","plus",vm.page == .create){vm.home()}
-            nav("Episodes","books.vertical",vm.page == .library){vm.openEpisodes()}
+            nav("Host Studio","person.2",vm.panel == .shows){vm.shows()}
+            nav("Episodes","books.vertical",vm.page == .library || vm.page == .play || vm.page == .script){vm.openEpisodes()}
             Divider().frame(height:22)
-            Button(action:{vm.openVoices()}){Label("Voices",systemImage:"waveform").padding(.horizontal,14).frame(height:35).background(.background.opacity(0.6),in:Capsule()).overlay(Capsule().stroke(Color.border))}
+            Button(action:{vm.openVoices()}){Label("Voices",systemImage:"waveform").padding(.horizontal,14).frame(height:35).background(.background.opacity(0.6),in:Capsule()).overlay(Capsule().strokeBorder(Color.border))}
                 .buttonStyle(.plain).help("Local voices or ElevenLabs")
         }.font(.system(size:14,weight:.medium)).padding(.horizontal,34).frame(height:73).disabled(vm.active)
     }
     func nav(_ label:String,_ image:String,_ selected:Bool,_ action:@escaping ()->Void)->some View{
-        Button(action:action){Label(label,systemImage:image).foregroundStyle(selected ? Color.ink:Color.secondary).padding(.vertical,8)}
+        Button(action:action){
+            Label(label,systemImage:image)
+                .foregroundStyle(selected ? Color.ink:Color.ink.opacity(0.72))
+                .fontWeight(selected ? .semibold : .medium)
+                .padding(.vertical, 9).padding(.horizontal, 12)
+                .background(Color.ink.opacity(selected ? 0.075 : 0.001), in: Capsule())
+        }
             .buttonStyle(.plain)
     }
 }
@@ -145,130 +157,192 @@ struct FileStack:View{
         Image(systemName:glyph).font(.system(size:22,weight:.medium)).foregroundStyle(ink).frame(width:46,height:56).background(color,in:RoundedRectangle(cornerRadius:7)).overlay(RoundedRectangle(cornerRadius:7).stroke(.white,lineWidth:2)).shadow(color:.black.opacity(0.17),radius:3,y:3)
     }
 }
-struct CreatePage:View{
-    @ObservedObject var vm:Studio
-    var dropping:Bool
-    @FSState private var hovered=false
-    @AppStorage("useEleven") var online=false
-    @AppStorage("style") var mode="Conversation"
-    @AppStorage("solo") var solo=false
-    @AppStorage("voiceALabel") var a=""
-    @AppStorage("voiceBLabel") var b=""
-    var body:some View{
-        GeometryReader{g in
-            let compact=g.size.height<610 || g.size.width<935
-            let gap:CGFloat=compact ? 38:72
-            let w=min(510,(g.size.width-(compact ? 68:100)-gap)*0.5,g.size.height-55)
-            HStack(spacing:gap){
-                Cover(seed:"sample",name:"The trouble with averages",subtitle:"·  1:32",action:vm.sample).frame(width:w,height:w)
-                VStack(alignment:.leading,spacing:compact ? 13:18){
-                    Text("Make a podcast").folioTitle(compact ? 41:51).lineLimit(1).minimumScaleFactor(0.75)
+struct CreatePage: View {
+    @ObservedObject var vm: Studio
+    var dropping: Bool
+    @FSState private var hovered = false
+    @FSState private var editingCover = false
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.colorScheme) private var scheme
+    @AppStorage("useEleven") private var online = false
+    @AppStorage("style") private var mode = "Conversation"
+    @AppStorage("solo") private var solo = false
+    @AppStorage("review") private var review = false
+    @AppStorage("level") private var level = "Everyday"
+    private var hasMaterial: Bool { !vm.items.isEmpty }
+    private var hostA: String { vm.profile?.hostA ?? "Ellis" }
+    private var hostB: String { vm.profile?.hostB ?? "June" }
+    private var hosts: String { solo ? hostA : hostA + " & " + hostB }
+    private var accent: Color { scheme == .dark ? .init(red: 1, green: 0.55, blue: 0.37) : .ember }
+    private var time: String { vm.seconds % 60 == 0 ? "\(vm.seconds / 60) min" : stamp(Double(vm.seconds)) }
+
+    var body: some View {
+        GeometryReader { g in
+            let compact = g.size.height < 611 || g.size.width < 945
+            let gap: CGFloat = compact ? 35 : 67
+            let available = g.size.width - gap - (compact ? 62 : 98)
+            let w = min(518, available * 0.508, g.size.height - 64)
+            HStack(spacing: gap) {
+                ZStack {
+                    if hasMaterial {
+                        Button { editingCover = true } label: {
+                            Cover(seed: vm.jacket.key, name: vm.jacketTitle, subtitle: hosts + "   ·   " + time)
+                                .overlay(alignment: .topTrailing) {
+                                    Label("Edit cover", systemImage: "pencil")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundStyle(Color.navy)
+                                        .padding(.horizontal, 12).padding(.vertical, 8)
+                                        .background(Color.cream.opacity(0.84), in: Capsule())
+                                        .padding(w * 0.053)
+                                }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Edit cover and episode title, " + vm.jacketTitle)
+                        .popover(isPresented: $editingCover, arrowEdge: .trailing) {
+                            JacketEditor(jacket: $vm.jacket, suggestion: Jacket.suggestion(vm.items))
+                        }
+                        .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                    } else {
+                        Cover(seed: "sample", name: "The trouble with averages", subtitle: "·  1:32", action: vm.sample)
+                            .transition(.opacity)
+                    }
+                }
+                .frame(width: w, height: w)
+                .animation(reduced ? nil : .smooth(duration: 0.43), value: hasMaterial)
+                VStack(alignment: .leading, spacing: compact ? 13 : 19) {
+                    Text("Make a podcast").folioTitle(compact ? 40 : 49)
+                        .lineLimit(1).minimumScaleFactor(0.76)
                     dropZone(compact)
-                    VStack(alignment:.leading,spacing:9){
-                        Text("How much time do you have?").font(.system(size:15,weight:.semibold))
-                        HStack(spacing:6){
-                            ForEach([5,10,20,40],id:\.self){m in lengthButton("\(m) min",vm.seconds==m*60){vm.seconds=m*60}}
-                            let other = ![300,600,1200,2400].contains(vm.seconds)
-                            lengthButton(other ? stamp(Double(vm.seconds)):"Custom",other){vm.panel = .time}
+                    duration
+                    settings(compact)
+                    VStack(spacing: 9) {
+                        Button(action: vm.create) {
+                            Label(review ? "Write \(vm.titleTime) script" : "Create \(vm.titleTime) podcast", systemImage: review ? "text.alignleft" : "waveform")
+                                .lineLimit(1).minimumScaleFactor(0.73)
+                        }.buttonStyle(InkButton()).keyboardShortcut(.defaultAction)
+                        if !vm.note.isEmpty {
+                            Text(vm.note).font(.callout).foregroundStyle(.secondary).lineLimit(2)
+                        } else {
+                            Label(online ? "ElevenLabs · Your credit allowance applies" : "On this Mac · No credits needed", systemImage: online ? "waveform" : "lock")
+                                .font(.system(size: 12)).foregroundStyle(.secondary)
                         }
                     }
-                    VStack(spacing:6){
-                        row("slider.horizontal.3",online ? (solo ? a:a+" & "+b)+" · "+mode : (solo ? "Solo":"Mac voices")+" · "+mode,highlight:false){vm.panel = .options}
-                        row("person.2",vm.profile?.name ?? "Create personas",highlight:true){vm.shows()}
-                    }
-                    VStack(spacing:8){
-                        Button{vm.create()}label:{Label("Create \(vm.titleTime) podcast",systemImage:"waveform").lineLimit(1).minimumScaleFactor(0.7)}
-                            .buttonStyle(InkButton()).keyboardShortcut(.defaultAction)
-                        if !vm.note.isEmpty{Text(vm.note).font(.caption).foregroundStyle(.secondary).lineLimit(2)}
-                        else{Text(online ? "ElevenLabs · Your credit allowance applies":"On this Mac · No credits needed").font(.caption).foregroundStyle(.secondary)}
-                    }
-                }.frame(width:min(466,g.size.width-w-gap-(compact ? 68:100)))
-            }.frame(maxWidth:.infinity,maxHeight:.infinity)
+                }.frame(width: min(467, available - w))
+            }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
-    func row(_ symbol:String,_ text:String,highlight:Bool,action:@escaping ()->Void)->some View{
-        Button(action:action){
-            HStack{Image(systemName:symbol).foregroundStyle(highlight ? Color.ember:Color.secondary).frame(width:21)
-                Text(text).lineLimit(1)
-                Spacer()
-                if highlight && vm.profile==nil{Text("From transcripts").foregroundStyle(.secondary).font(.caption)}
-                Image(systemName:"chevron.right").font(.caption).foregroundStyle(.secondary)
-            }.padding(.horizontal,10).frame(height:35).background(Color.secondary.opacity(highlight ? 0.085:0.001),in:RoundedRectangle(cornerRadius:10))
-        }.buttonStyle(.plain).font(.system(size:14,weight:.medium))
-    }
-    func lengthButton(_ label:String,_ on:Bool,_ action:@escaping ()->Void)->some View{
-        Button(action:action){
-            Text(label).font(.system(size:13.5,weight:on ? .semibold:.regular)).lineLimit(1).minimumScaleFactor(0.83).frame(maxWidth:.infinity,minHeight:39)
-                .background(Color.ember.opacity(on ? 0.11:0.001),in:RoundedRectangle(cornerRadius:11))
-                .overlay(RoundedRectangle(cornerRadius:11).stroke(on ? Color.ember:Color.border,lineWidth:on ? 1.5:1))
-        }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected:[])
-    }
-    func dropZone(_ compact:Bool)->some View{
-        Button{if vm.items.isEmpty{vm.browse()}else{vm.panel = .files}}label:{
-            VStack(spacing:6){
-                if vm.items.isEmpty{
-                    FileStack(expanded:hovered || dropping).padding(.bottom,8)
-                    Text("Drop a video or book pages").font(.system(size:17,weight:.semibold))
-                    Text("Choose files  ·  Paste with ⌘V").foregroundStyle(.secondary)
-                }else{
-                    Image(systemName:"waveform").font(.system(size:34)).foregroundStyle(Color.ember)
-                    Text(vm.items.count==1 ? vm.items[0].label:"\(vm.items.count) files ready").font(.system(size:17,weight:.semibold)).lineLimit(1).truncationMode(.middle)
-                    Text("Review files or add more").foregroundStyle(.secondary)
+
+    private var duration: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("How much time do you have?").font(.system(size: 15, weight: .semibold))
+            HStack(spacing: 6) {
+                ForEach([5, 10, 20, 40], id: \.self) { m in
+                    lengthButton("\(m) min", vm.seconds == m * 60) { vm.seconds = m * 60 }
                 }
-            }.padding(.horizontal,15).frame(maxWidth:.infinity,minHeight:compact ? 142:168)
-                .background(.background.opacity(0.66),in:RoundedRectangle(cornerRadius:18))
-                .overlay(RoundedRectangle(cornerRadius:18).stroke(hovered || dropping ? Color.ember : Color.secondary.opacity(0.52),style:StrokeStyle(lineWidth:1.2,dash:[5,4])))
-        }.buttonStyle(.plain).onHover{hovered=$0}.help("Photos, PDFs, recordings, Word documents or text").background(Button(""){vm.paste()}.keyboardShortcut("v",modifiers:.command).opacity(0).accessibilityHidden(true).disabled(vm.panel != nil))
+                let other = ![300, 600, 1200, 2400].contains(vm.seconds)
+                lengthButton(other ? stamp(Double(vm.seconds)) : "Custom", other) { vm.panel = .time }
+            }
+        }
     }
-}
-struct WorkPage:View {
-    @ObservedObject var vm:Studio
-    var body:some View{
-        VStack(spacing:22){
-            Image(systemName:"waveform").font(.system(size:42)).foregroundStyle(Color.ember)
-            Text(vm.loading).folioTitle(30).multilineTextAlignment(.center).lineLimit(3).frame(maxWidth:640)
-            if let progress=vm.progress{ProgressView(value:progress).frame(width:300)}else{ProgressView().controlSize(.small)}
-            Text("You can use other apps while Folio works.").foregroundStyle(.secondary)
-            Button("Cancel",action:vm.stop).keyboardShortcut(.cancelAction).controlSize(.large)
-        }.padding()
+
+    private func settings(_ compact: Bool) -> some View {
+        VStack(spacing: 0) {
+            Button { vm.shows() } label: {
+                HStack(spacing: 11) {
+                    HostPair(hostA: hostA, hostB: hostB, solo: solo, size: compact ? 29 : 34)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(hosts).font(.system(size: 15, weight: .semibold))
+                        Text(vm.profile?.name ?? (compact ? "Customize hosts" : "Shape your hosts with transcripts"))
+                            .font(.system(size: 12.5)).foregroundStyle(.secondary)
+                    }.lineLimit(1)
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
+                }.padding(.horizontal, 13).frame(height: compact ? 53 : 62).contentShape(Rectangle())
+            }.buttonStyle(.plain).help("Open Host Studio to build a show from up to ten transcripts")
+            Divider().padding(.horizontal, 14)
+            Button { vm.panel = .options } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "slider.horizontal.3").foregroundStyle(accent).frame(width: 20)
+                    Text(mode).fontWeight(.medium).lineLimit(1)
+                    Spacer(minLength: 2)
+                    Text(level).foregroundStyle(.secondary).lineLimit(1)
+                    Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
+                }.padding(.horizontal, 13).frame(height: compact ? 37 : 42).contentShape(Rectangle())
+            }.buttonStyle(.plain).font(.system(size: 13.5)).help("Format, focus, listening level and script review")
+        }
+        .background(Color.ink.opacity(0.035), in: RoundedRectangle(cornerRadius: 15))
+        .overlay(RoundedRectangle(cornerRadius: 15).stroke(Color.border.opacity(0.66)))
     }
-}
-struct LibraryPage:View {
-    @ObservedObject var vm:Studio
-    var body:some View{
-        VStack(alignment:.leading,spacing:22){
-            HStack{Text("Episodes").folioTitle();Spacer();Button("New episode",action:vm.home).buttonStyle(InkButton(small:true))}
-            if vm.library.isEmpty{
-                ContentUnavailableView{Label("Your first episode starts here",systemImage:"books.vertical")}description:{Text("New audio and unfinished scripts are saved on this Mac.")}actions:{Button("Play the sample",action:vm.sample)}
-            }else{
-                ScrollView{
-                    LazyVGrid(columns:[GridItem(.adaptive(minimum:215,maximum:320),spacing:22,alignment:.top)],alignment:.leading,spacing:25){
-                        ForEach(vm.library){ep in
-                            VStack(alignment:.leading,spacing:9){
-                                Button{vm.pick(ep)}label:{
-                                    Landscape(seed:ep.key).aspectRatio(1.25,contentMode:.fit).clipShape(RoundedRectangle(cornerRadius:13))
-                                        .overlay(alignment:.bottomLeading){Text(ep.finished ? stamp(ep.duration):"Draft").font(.callout.monospacedDigit()).foregroundStyle(.white).padding(13)}
-                                }.buttonStyle(.plain).accessibilityLabel("Open "+ep.draft.title)
-                                HStack(alignment:.top){
-                                    Button(ep.draft.title){vm.pick(ep)}.buttonStyle(.plain).font(.system(size:17,weight:.semibold,design:.serif)).lineLimit(2)
-                                    Spacer()
-                                    Menu{
-                                        Button("Open"){vm.pick(ep)}
-                                        Button("Show in Finder"){NSWorkspace.shared.activateFileViewerSelecting([ep.file ?? ep.dir])}
-                                        Button("Move to Trash",role:.destructive){
-                                            if vm.check("Move this episode to the Trash?",ep.draft.title,"Move to Trash"){
-                                                do{try FileManager.default.trashItem(at:ep.dir,resultingItemURL:nil);vm.library.removeAll{$0.id==ep.id}}
-                                                catch{vm.problem=error.localizedDescription}
-                                            }
-                                        }
-                                    }label:{Image(systemName:"ellipsis")}.menuStyle(.borderlessButton).fixedSize().accessibilityLabel("Episode actions")
-                                }
-                                Text(ep.created,style:.date).font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                    }.padding(.bottom,15)
+
+    private func lengthButton(_ label: String, _ on: Bool, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(label).font(.system(size: 13.5, weight: on ? .semibold : .regular)).lineLimit(1).minimumScaleFactor(0.83)
+                .frame(maxWidth: .infinity, minHeight: 39)
+                .foregroundStyle(on ? accent : Color.ink)
+                .background(Color.ember.opacity(on ? 0.12 : 0.001), in: RoundedRectangle(cornerRadius: 11))
+                .overlay(RoundedRectangle(cornerRadius: 11).stroke(on ? accent : Color.border, lineWidth: on ? 1.5 : 1))
+        }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private func dropZone(_ compact: Bool) -> some View {
+        Button {
+            if hasMaterial { vm.panel = .files } else { vm.browse() }
+        } label: {
+            VStack(spacing: 6) {
+                if hasMaterial {
+                    Image(systemName: "checkmark.circle.fill").font(.system(size: 26, weight: .medium))
+                        .foregroundStyle(Color(red: 0.25, green: 0.61, blue: 0.53)).padding(.bottom, 4)
+                    Text(vm.items.count == 1 ? vm.items[0].label : "\(vm.items.count) sources added")
+                        .font(.system(size: 16, weight: .semibold)).lineLimit(1).truncationMode(.middle)
+                    Text("Review, reorder or add more").foregroundStyle(.secondary)
+                } else {
+                    FileStack(expanded: hovered || dropping).scaleEffect(compact ? 0.84 : 0.96).padding(.bottom, compact ? 0 : 7)
+                    Text("Drop a video or book pages").font(.system(size: compact ? 16 : 17, weight: .semibold))
+                    Text("Choose files  ·  Paste with ⌘V").foregroundStyle(.secondary)
                 }
             }
-        }.padding(32)
+            .font(.system(size: 13)).padding(.horizontal, 15).frame(maxWidth: .infinity, minHeight: compact ? 127 : 156)
+            .background(.background.opacity(0.55), in: RoundedRectangle(cornerRadius: 18))
+            .background(accent.opacity(dropping ? 0.18 : 0), in: RoundedRectangle(cornerRadius: 18))
+            .overlay(RoundedRectangle(cornerRadius: 18).stroke(hovered || dropping ? accent : Color.secondary.opacity(0.5),
+                style: StrokeStyle(lineWidth: 1.2, dash: hasMaterial ? [] : [5, 4])))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).onHover { hovered = $0 }
+        .help("Photos, PDFs, recordings, Word documents or text")
+        .background(Button("") { vm.paste() }.keyboardShortcut("v", modifiers: .command)
+            .opacity(0).accessibilityHidden(true).disabled(vm.panel != nil || editingCover))
+    }
+}
+
+struct WorkPage: View {
+    @ObservedObject var vm: Studio
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    private var importing: Bool { vm.page == .create || vm.page == .sources }
+    private var art: String { importing ? vm.jacket.key : (vm.current?.key ?? vm.jacket.key) }
+    private var title: String { importing ? vm.jacketTitle : (vm.current?.draft.title ?? "Your episode") }
+
+    var body: some View {
+        VStack(spacing: 22) {
+            Landscape(seed: art)
+                .frame(width: 209, height: 209)
+                .clipShape(RoundedRectangle(cornerRadius: 17, style: .continuous))
+                .overlay(alignment: .bottomLeading) {
+                    Text(title).font(.system(size: 22, weight: .medium, design: .serif))
+                        .lineLimit(3).minimumScaleFactor(0.63).foregroundStyle(.white)
+                        .padding(15).frame(width: 209, alignment: .leading)
+                }
+                .shadow(color: Color.black.opacity(0.16), radius: 11, y: 7)
+            Text(vm.loading).folioTitle(30).multilineTextAlignment(.center)
+                .lineLimit(3).minimumScaleFactor(0.77).frame(maxWidth: 650)
+                .contentTransition(reduced ? .identity : .opacity)
+            if let progress = vm.progress {
+                ProgressView(value: progress).frame(width: 298).animation(reduced ? nil : .smooth, value: progress)
+            } else {
+                ProgressView().controlSize(.small)
+            }
+            Text("You can use other apps while Folio works.").foregroundStyle(.secondary)
+            Button("Cancel", action: vm.stop).keyboardShortcut(.cancelAction).controlSize(.large)
+        }.padding()
     }
 }

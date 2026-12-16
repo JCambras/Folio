@@ -23,6 +23,9 @@ struct AudioFixtures {
             precondition(abs(duration - parts.reduce(0,+)) < 0.001)
             print(String(format:"MP3 test tones · %d seconds at %.2fx · %.3f seconds measured",seconds,speed,duration))
         }
+        let envelope = await FolioAudio.waveform(master, duration: try FolioAudio.duration(master))
+        precondition((380...386).contains(envelope.count) && envelope.allSatisfy { $0 > 0.07 && $0 <= 1 })
+        print("PASS sequential MP3 waveform with \(envelope.count) measured samples")
         let before = try Data(contentsOf:master)
         let invalid = root.appendingPathComponent("invalid.mp3")
         try Data([0,1,2,3,4]).write(to:invalid)

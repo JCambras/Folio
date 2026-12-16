@@ -1,0 +1,207 @@
+import AppKit
+import SwiftUI
+
+/// Exercise the actual views with synthetic projects, independent of the user's
+/// episodes and credentials. No screenshots of the Mac desktop are taken.
+@main @MainActor
+enum SceneChecks {
+    static let scenes = ["studio", "loaded", "player", "reader", "library", "options"]
+    static let tabs = ["reader":"Transcript", "guide":"Guide", "sources":"Sources", "chapters":"Chapters"]
+    static let sizes = [(1110, 738), (800, 628)]
+
+    static func main() {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.prohibited)
+        Task {
+            do {
+                try await render()
+                exit(0)
+            } catch {
+                FileHandle.standardError.write(Data(("Folio scenes failed: \(error)\n").utf8))
+                exit(1)
+            }
+        }
+        app.run()
+    }
+
+    static func render() async throws {
+        guard CommandLine.arguments.count >= 2,
+              ProcessInfo.processInfo.environment["FOLIO_TEST_ROOT"] != nil,
+              FileManager.default.fileExists(atPath:FolioPaths.root.appendingPathComponent(".isolated").path),
+              Bundle.main.bundleIdentifier != "com.cambras.folio.studio"
+        else { throw FolioError("Use Tests/Scenes/render.sh for an isolated run.") }
+
+        let out = URL(fileURLWithPath:CommandLine.arguments[1], isDirectory:true)
+        let selected = CommandLine.arguments.count > 2 ? Array(CommandLine.arguments.dropFirst(2)) : scenes
+        let allowed = scenes + ["cover", "guide", "chapters", "sources", "script", "working", "welcome"]
+        guard selected.allSatisfy(allowed.contains) else { throw FolioError("Choose from \(allowed.joined(separator:", ")).") }
+        let preferences = UserDefaults.standard
+        let domain = "FolioScenes"
+        guard ProcessInfo.processInfo.processName == domain else { throw FolioError("Expected the dedicated FolioScenes executable.") }
+        preferences.removePersistentDomain(forName:domain)
+        defer { preferences.removePersistentDomain(forName:domain) }
+        preferences.set(false,forKey:"useEleven")
+
+        print("Creating isolated studio…"); fflush(stdout)
+        let vm = Studio()
+        var demo = Episode.demo
+        demo.duration = 92
+        demo.marks = [0, 30, 62]
+        demo.position = 37
+        demo.voiceNote = "Folio Originals"
+        demo.created = Date(timeIntervalSince1970:1737460800)
+        let audio = FolioPaths.root.appendingPathComponent("Lesson.mp3")
+        let clips = (0...2).map { URL(fileURLWithPath:"Assets/demo-\($0).mp3") }
+        let lengths = try await FolioAudio.mix(clips, to: audio, speed: 1)
+        demo.duration = lengths.reduce(0,+)
+        demo.marks = [0, lengths[0], lengths[0]+lengths[1]]
+        let peaks = await FolioAudio.waveform(audio, duration: demo.duration)
+        precondition(peaks.count > 300)
+        try attachClip(audio,to:&demo)
+        try await verifyStudio(demo, out: out)
+        vm.current = demo
+        vm.script = demo.draft
+        vm.deck.duration = demo.duration
+        vm.deck.elapsed = demo.position
+        vm.deck.peaks = peaks
+        vm.deck.title = demo.draft.title
+
+        var shelf = [Episode]()
+        let titles = ["Why the sky is blue", "A pocket guide to the tides", "The clock inside a sunflower"]
+        for (index, title) in titles.enumerated() {
+            var book = demo
+            book.id = UUID(uuidString:"97D60E0\(index)-8BA0-48B4-A94F-2FAACBF3D01C")!
+            book.created = demo.created.addingTimeInterval(86400 * Double(index+1))
+            book.draft.title = title
+            book.sample = false
+            book.jacketID = "print/\(index+1)/\(book.id.uuidString)"
+            book.filename = nil
+            book.voiceNote = "Mac voices"
+            book.options.seconds = 600
+            book.duration = index == 2 ? 0 : 600
+            book.position = index == 1 ? 162 : 0
+            if index != 2 { try attachClip(audio,to:&book) }
+            shelf.append(book)
+        }
+        vm.library = shelf.reversed() + [demo]
+
+        print("Rendering scenes…"); fflush(stdout)
+        for scene in selected {
+            preferences.set(tabs[scene] != nil,forKey:"readerOpen")
+            preferences.set(tabs[scene] ?? "Transcript",forKey:"readerTab")
+            vm.items = []
+            vm.loading = ""
+            vm.library = scene == "welcome" ? [] : shelf.reversed() + [demo]
+            switch scene {
+            case "loaded", "cover":
+                vm.jacket.printID = UUID(uuidString:"2EFD90E4-AE21-4062-972C-0BEC2513D0B1")!
+                vm.jacket.palette = 1
+                vm.page = .create
+                vm.items = [InputItem(label:"The Hidden Life of Trees.pdf", url:FolioPaths.root.appendingPathComponent("The Hidden Life of Trees.pdf"))]
+            case "player", "reader", "guide", "sources", "chapters": vm.page = .play
+            case "script": vm.page = .script
+            case "library", "welcome": vm.page = .library
+            case "working": vm.page = .script; vm.loading = "Recording part 2 of 3"; vm.progress = 0.5
+            default: vm.page = .create
+            }
+            let seeds: [String]
+            switch scene {
+            case "library": seeds = vm.library.map(\.key)
+            case "loaded": seeds = [vm.jacket.key]
+            case "cover": seeds = (0..<5).map { "print/\($0)/\(vm.jacket.printID.uuidString)" }
+            case "script", "options": seeds = []
+            default: seeds = [demo.key]
+            }
+            for seed in seeds {
+                guard await FolioPrintShop.shared.cover(seed) != nil else { throw FolioError("Could not render artwork.") }
+            }
+            for (width,height) in sizes {
+                for dark in [true,false] {
+                    let name = "\(scene)-\(width)-\(dark ? "dark" : "light").png"
+                    let size = NSSize(width:width,height:height)
+                    let appearance: NSAppearance.Name = dark ? .darkAqua : .aqua
+                    NSApp.appearance = NSAppearance(named:appearance)
+                    let content: AnyView
+                    switch scene {
+                    case "options": content = AnyView(OtherPanel(vm:vm,panel:.options))
+                    case "cover": content = AnyView(JacketEditor(jacket:.constant(vm.jacket),suggestion:vm.jacketTitle))
+                    default: content = AnyView(RootView(vm:vm))
+                    }
+                    let view = content.environment(\.colorScheme,dark ? .dark : .light).frame(width:size.width,height:size.height).background(Color.paper)
+                    try await capture(view, size:size, destination:out.appendingPathComponent(name))
+                    print(name)
+                    fflush(stdout)
+                }
+            }
+        }
+    }
+
+    static func verifyStudio(_ sample: Episode, out: URL) async throws {
+        let local = Studio()
+        local.defaults.set(true,forKey:"review")
+        defer { local.defaults.set(false,forKey:"review") }
+        local.addText("# A different kind of average\n\n" + sample.pieces[0].text)
+        precondition(local.jacketTitle == "A different kind of average")
+        local.jacket.title = "  Measuring the middle  "
+        local.jacket.palette = 2
+        let originalKey = local.jacket.key
+        local.priorItems = local.items
+        local.items = []
+        local.undoMove()
+        precondition(local.jacket.key == originalKey && local.jacketTitle == "Measuring the middle")
+        local.seconds = 60
+        local.pieces = sample.pieces
+        try await local.makeScript()
+        let saved = Episode.library()
+        precondition(saved.first?.draft.title == "Measuring the middle" && saved.first?.key == originalKey)
+        precondition(local.items.isEmpty && local.jacket.customTitle.isEmpty)
+        let legacy = try JSONDecoder().decode(Episode.self,from:JSONEncoder().encode(sample))
+        precondition(legacy.key == "sample")
+        precondition(TimelineScale.time(at: -5, width: 400, duration: 100) == 0)
+        precondition(TimelineScale.time(at: 250, width: 400, duration: 100) == 62.5)
+        precondition(TimelineScale.time(at: 410, width: 400, duration: 100) == 100)
+        precondition(TimelineScale.chapter(at: 54, marks: [0,30,54]) == 2)
+        let png = out.appendingPathComponent("sample-cover.png")
+        try await CoverExport.write(sample, audio: false, to: png)
+        let dimensions = NSBitmapImageRep(data: try Data(contentsOf:png))
+        precondition(dimensions?.pixelsWide == 1200 && dimensions?.pixelsHigh == 1200)
+        let mp3 = FolioPaths.root.appendingPathComponent("Tagged.mp3")
+        try await CoverExport.write(sample, audio: true, to: mp3)
+        let data = try Data(contentsOf: mp3)
+        for tag in ["APIC", "TIT2", "TPE1"] {
+            precondition(data.range(of: Data(tag.utf8)) != nil)
+        }
+        let savedTime = try FolioAudio.duration(mp3)
+        precondition(abs(savedTime - sample.duration) < 0.2)
+        print("PASS cover selection, undo and persistence, seek math, PNG and tagged MP3 export")
+    }
+
+    /// File existence controls the draft badge. Playback is never started.
+    static func attachClip(_ source:URL, to episode:inout Episode) throws {
+        try FileManager.default.createDirectory(at:episode.dir,withIntermediateDirectories:true)
+        episode.filename = "Clip.mp3"
+        try FileManager.default.copyItem(at:source,to:episode.file!)
+    }
+
+    static func capture<Content:View>(_ content:Content, size:NSSize, destination:URL) async throws {
+        let frame = NSRect(origin:.zero,size:size)
+        let window = NSWindow(contentRect:frame, styleMask:.borderless, backing:.buffered, defer:false)
+        window.isReleasedWhenClosed = false
+        defer { window.contentView = nil; window.close() }
+        let hosted = NSHostingView(rootView:content)
+        hosted.frame = frame
+        window.contentView = hosted
+        hosted.layoutSubtreeIfNeeded()
+        // Let cached covers load and SwiftUI finish its first layout pass.
+        try await Task.sleep(for:.milliseconds(270))
+        hosted.layoutSubtreeIfNeeded()
+        guard let rep = hosted.bitmapImageRepForCachingDisplay(in:hosted.bounds) else {
+            throw FolioError("AppKit could not allocate a capture surface.")
+        }
+        hosted.cacheDisplay(in:hosted.bounds,to:rep)
+        guard let data = rep.representation(using:.png,properties:[:]), data.count > 8000 else {
+            throw FolioError("Empty frame for \(destination.lastPathComponent)")
+        }
+        try data.write(to:destination,options:.atomic)
+    }
+}

@@ -132,95 +132,331 @@ struct SceneForm:View{
         }
     }
 }
-struct PlayerPage:View{
-    @ObservedObject var vm:Studio
-    @ObservedObject var deck:Deck
-    var body:some View{
-        if let e=vm.current{
-            GeometryReader{g in
-                let w=min(430,g.size.height-84,(g.size.width-125)*0.46)
-                HStack(alignment:.center,spacing:46){
-                    VStack(spacing:18){
-                        Cover(seed:e.key,name:e.draft.title,subtitle:e.voiceNote).frame(width:w,height:w)
-                        HStack(spacing:14){
-                            Button("Transcript"){vm.panel = .transcript}
-                            Button("Edit script"){deck.pause();vm.script=e.draft;vm.section=0;vm.page = .script}
-                            if !e.sample{
-                                Menu("New cut"){
-                                    ForEach([5,10,20,40],id:\.self){n in Button("\(n) minutes"){vm.recut(n*60)}}
-                                }.fixedSize()
-                            }
-                        }.controlSize(.regular)
+
+enum ReaderTab: String, CaseIterable {
+    case transcript = "Transcript"
+    case chapters = "Chapters"
+    case sources = "Sources"
+    case guide = "Guide"
+}
+
+struct PlayerPage: View {
+    @ObservedObject var vm: Studio
+    @ObservedObject var deck: Deck
+    @AppStorage("readerOpen") private var expanded = true
+    @AppStorage("readerTab") private var tab = ReaderTab.transcript
+    @AppStorage("readerPlayerShare") private var share = 0.46
+    @FSState private var dragging: CGFloat?
+    @FSState private var hovering = false
+    @FSState private var showTiming = false
+    @FSState private var browsing: Int?
+    @Environment(\.accessibilityReduceMotion) private var reducedMotion
+
+    var body: some View {
+        if let ep = vm.current {
+            let current = ReaderIndex.chapter(at: deck.elapsed, marks: ep.marks, count: ep.draft.sections.count)
+            GeometryReader { geo in
+                if expanded {
+                    let usable = geo.size.width - 18
+                    let bounds: ClosedRange<CGFloat> = 350...max(350, usable - 368)
+                    let width = min(bounds.upperBound, max(bounds.lowerBound, dragging ?? usable * share))
+                    HStack(spacing: 0) {
+                        VStack(spacing: 0) {
+                            controls(ep, current: current, height: geo.size.height, width: width)
+                        }
+                        .frame(width: width, height: geo.size.height)
+                        divider(usable, bounds: bounds, width: width)
+                        ReaderPane(episode: ep, current: current, deck: deck, tab: $tab, browsing: $browsing,
+                                   close: { toggleReader() })
+                            .frame(width: usable - width)
                     }
-                    VStack(alignment:.leading,spacing:15){
-                        HStack{Text("Now playing").eyebrow().foregroundStyle(.secondary);Spacer();exports(e)}
-                        timeline(e)
-                        HStack{
-                            Menu{ForEach([0.8,1.0,1.1,1.25,1.5,1.75,2.0],id:\.self){s in Button("\(s.formatted())×"){deck.setSpeed(Float(s))}}}label:{Text("\(deck.speed.formatted())×")}.fixedSize()
-                            Spacer()
-                            Button{deck.skip(-15)}label:{Image(systemName:"gobackward.15")}.accessibilityLabel("Back 15 seconds")
-                            Button(action:deck.toggle){Image(systemName:deck.playing ? "pause.fill":"play.fill").foregroundStyle(Color.paper).frame(width:59,height:59).background(Color.ink,in:Circle())}.keyboardShortcut(.space,modifiers:[]).accessibilityLabel(deck.playing ? "Pause":"Play").padding(.horizontal,12)
-                            Button{deck.skip(15)}label:{Image(systemName:"goforward.15")}.accessibilityLabel("Forward 15 seconds")
-                            Spacer()
-                            Button{vm.airDrop()}label:{Image(systemName:"airplayaudio")}.help("Send via AirDrop").accessibilityLabel("AirDrop")
-                        }.buttonStyle(.plain).font(.title2)
-                        Button(action:vm.explain){Label("Explain that differently",systemImage:"arrow.triangle.2.circlepath").font(.system(size:15,weight:.medium)).frame(maxWidth:.infinity,minHeight:43).background(Color.ember.opacity(0.09),in:RoundedRectangle(cornerRadius:13)).overlay(RoundedRectangle(cornerRadius:13).stroke(Color.ember.opacity(0.28)))}.buttonStyle(.plain)
-                        if let miss=e.timeNote{Text(miss).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)}
-                        Text("Chapters").eyebrow().foregroundStyle(.secondary)
-                        ScrollView{
-                            VStack(spacing:4){
-                                ForEach(e.draft.sections.indices,id:\.self){i in
-                                    if e.marks.indices.contains(i){
-                                        let active=e.marks.lastIndex(where:{$0<=deck.elapsed})==i
-                                        HStack(spacing:6){
-                                            Button{deck.seek(e.marks[i]);deck.play()}label:{
-                                                HStack(spacing:12){
-                                                    Text(stamp(e.marks[i])).font(.caption.monospacedDigit()).foregroundStyle(.secondary).frame(width:47,alignment:.leading)
-                                                    Text(e.draft.sections[i].title).lineLimit(2).multilineTextAlignment(.leading)
-                                                    Spacer()
-                                                    if active{Image(systemName:"waveform").foregroundStyle(Color.ember)}
-                                                }.contentShape(Rectangle())
-                                            }
-                                            Button{vm.aboutSource(e.draft.sections[i])}label:{Image(systemName:"text.book.closed").foregroundStyle(.secondary).padding(5)}.help("Show the source")
-                                        }.padding(8).background(Color.secondary.opacity(active ? 0.095:0.001),in:RoundedRectangle(cornerRadius:9)).buttonStyle(.plain)
-                                    }
-                                }
-                            }
-                        }.frame(minHeight:75,maxHeight:180)
-                    }.frame(maxWidth:515)
-                }.padding(.horizontal,35).padding(.vertical,20).frame(maxWidth:.infinity,maxHeight:.infinity)
+                    .coordinateSpace(name: "folio.player")
+                } else {
+                    closed(ep, current: current, size: geo.size)
+                }
             }
+            .frame(maxWidth: 1450)
+            .onChange(of: ep.id) { browsing = nil }
         }
     }
-    func exports(_ e:Episode)->some View{
-        Menu{
-            Button("Save "+(e.file?.pathExtension.uppercased() ?? "audio")){vm.export("Audio")}
-            Button("AirDrop audio"){vm.airDrop()}
-            Button("Save transcript"){vm.export("Transcript")}
-            Button("Save listening guide"){vm.export("Listening guide")}
-            Button("Show in Finder"){if let url=e.file{NSWorkspace.shared.activateFileViewerSelecting([url])}}
-        }label:{Label("Export",systemImage:"square.and.arrow.up")}.fixedSize().controlSize(.large)
+
+    private func toggleReader(_ target: ReaderTab? = nil) {
+        browsing = nil
+        if let target { tab = target }
+        withAnimation(reducedMotion ? nil : .easeInOut(duration: 0.20)) { expanded.toggle() }
     }
-    func timeline(_ e:Episode)->some View{
-        VStack(spacing:5){
-            let d=max(0.1,deck.duration)
-            Canvas{ctx,size in
-                let n=Int(size.width/4)
-                for i in 0..<n {
-                    let x=CGFloat(i)*4.0+1.5
-                    let fraction=Double(i)/Double(max(1,n))
-                    let a:CGFloat=deck.peaks.isEmpty ? 0.05:deck.peaks[min(deck.peaks.count-1,Int(fraction*Double(deck.peaks.count)))]
-                    let h=size.height*a
-                    let bar=Path(roundedRect:CGRect(x:x,y:(size.height-h)/2,width:2.5,height:h),cornerRadius:1.2)
-                    ctx.fill(bar,with:.color(fraction<=deck.elapsed/d ? Color.ember:Color.secondary.opacity(0.34)))
+
+    private func divider(_ usable: CGFloat, bounds: ClosedRange<CGFloat>, width: CGFloat) -> some View {
+        let active = hovering || dragging != nil
+        return ZStack {
+            Rectangle().fill(Color.border).frame(width: 1)
+            Capsule().fill(active ? Color.ember : Color.secondary.opacity(0.55))
+                .frame(width: 4, height: 38)
+        }
+        .frame(width: 18)
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .overlay {
+            ReaderHandle(width: width, resize: { value, final in
+                let adjusted = min(bounds.upperBound, max(bounds.lowerBound, value))
+                if final {
+                    share = adjusted / max(1, usable)
+                    dragging = nil
+                } else {
+                    dragging = adjusted
                 }
-                for mark in e.marks.dropFirst(){
-                    let x=CGFloat(mark/d)*size.width
-                    ctx.fill(Path(CGRect(x:x,y:0,width:1,height:size.height)),with:.color(.ink))
+            }, reset: { share = 0.46; dragging = nil })
+            .accessibilityHidden(true)
+        }
+        .help("Drag to resize the reader. Double-click to reset.")
+        .accessibilityElement()
+        .accessibilityLabel("Player width")
+        .accessibilityValue(Double(width / usable).formatted(.percent.precision(.fractionLength(0))))
+        .accessibilityAdjustableAction { action in
+            share = min(bounds.upperBound, max(bounds.lowerBound, width + (action == .increment ? 28 : -28))) / usable
+        }
+    }
+
+    private func controls(_ ep: Episode, current: Int, height: CGFloat, width: CGFloat) -> some View {
+        let compact = height < 610
+        let gap: CGFloat = compact ? 9 : 13
+        let margin: CGFloat = width < 420 ? 20 : 30
+        let side = max(135, min(454, width - 2 * margin, height - (compact ? 268 : 302)))
+        return VStack(spacing: gap) {
+            actions(ep, current: current)
+            cover(ep, side: side)
+            timeline(ep, current: current)
+            transport
+            explain
+        }
+        .padding(.horizontal, margin)
+        .frame(maxWidth: 610)
+    }
+
+    private func closed(_ ep: Episode, current: Int, size: CGSize) -> some View {
+        let side = min(475, size.height - 90, (size.width - 105) * 0.455)
+        return HStack(spacing: size.width < 950 ? 32 : 55) {
+            cover(ep, side: side)
+            VStack(spacing: 14) {
+                actions(ep, current: current)
+                timeline(ep, current: current)
+                transport
+                explain
+                HStack {
+                    Text("Chapters").eyebrow().foregroundStyle(.secondary)
+                    Spacer()
+                    Button { toggleReader(.transcript) } label: {
+                        Label("Transcript", systemImage: "sidebar.right")
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 14, weight: .semibold))
+                    .help("Show transcript, sources and guide")
+                }.padding(.top, 6)
+                ChapterList(episode: ep, current: current, deck: deck) { chapter in
+                    toggleReader(.sources)
+                    if chapter != current { browsing = chapter }
                 }
-            }.frame(height:50)
-            Slider(value:Binding(get:{deck.elapsed},set:{deck.seek($0)}),in:0...d).accessibilityLabel("Playback position")
-            HStack{Text(stamp(deck.elapsed));Spacer();Text(stamp(d))}.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                .frame(maxHeight: 250)
+            }
+            .frame(maxWidth: 530)
+        }
+        .padding(.horizontal, 30)
+        .padding(.vertical, 24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func cover(_ ep: Episode, side: CGFloat) -> some View {
+        let hosts = ep.options.solo ? ep.options.hostA : ep.options.hostA + " & " + ep.options.hostB
+        return Cover(seed: ep.key, name: ep.draft.title, subtitle: hosts)
+            .frame(width: side, height: side)
+            .help(ep.draft.title + "\n" + hosts + " · " + ep.voiceNote)
+    }
+
+    private func actions(_ ep: Episode, current: Int) -> some View {
+        HStack(spacing: 12) {
+            if let note = ep.timeNote {
+                Button { showTiming.toggle() } label: {
+                    ViewThatFits(in: .horizontal) {
+                        Label("Timing", systemImage: "info.circle").font(.callout)
+                        Image(systemName: "info.circle")
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Episode timing")
+                .help(note)
+                .popover(isPresented: $showTiming) {
+                    Text(note).frame(width: 230).fixedSize(horizontal: false, vertical: true).padding(15)
+                }
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    Text("Now playing").eyebrow()
+                    Image(systemName: "waveform")
+                }
+                .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+            Button {
+                deck.pause()
+                vm.script = ep.draft
+                vm.section = current
+                vm.page = .script
+            } label: { Image(systemName: "square.and.pencil").frame(width: 26, height: 28) }
+            .buttonStyle(.plain)
+            .font(.system(size: 16))
+            .accessibilityLabel("Edit script")
+            .help("Edit this chapter in the script")
+            if !ep.sample {
+                Menu("New cut") {
+                    ForEach([5, 10, 20, 40], id: \.self) { n in
+                        Button("\(n) minutes") { vm.recut(n * 60) }
+                    }
+                }.fixedSize()
+            }
+            Menu {
+                Button("Save " + (ep.file?.pathExtension.uppercased() ?? "audio")) { vm.export("Audio") }
+                Button("AirDrop audio") { vm.airDrop() }
+                Divider()
+                Button("Save cover image") { vm.export("Cover") }
+                Button("Save transcript") { vm.export("Transcript") }
+                Button("Save listening guide") { vm.export("Listening guide") }
+                Divider()
+                Button("Show in Finder") {
+                    if let url = ep.file { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                }
+            } label: { Label("Export", systemImage: "square.and.arrow.up") }
+            .fixedSize()
+        }
+        .frame(height: 29)
+    }
+
+    private func timeline(_ ep: Episode, current: Int) -> some View {
+        VStack(spacing: 5) {
+            EpisodeWaveform(episode: ep, deck: deck).frame(height: 58)
+            HStack {
+                Text(stamp(deck.elapsed)).fixedSize()
+                Spacer(minLength: 9)
+                if ep.draft.sections.indices.contains(current) {
+                    let name = ep.draft.sections[current].title
+                    Menu {
+                        ForEach(ep.draft.sections.indices, id: \.self) { i in
+                            if ep.marks.indices.contains(i) {
+                                Button {
+                                    browsing = nil
+                                    deck.seek(ep.marks[i])
+                                    deck.play()
+                                } label: {
+                                    Text(stamp(ep.marks[i]) + "   " + ep.draft.sections[i].title)
+                                }
+                            }
+                        }
+                    } label: {
+                        Text(name.count > 23 ? "Chapter \(current + 1) of \(ep.draft.sections.count)" : name)
+                            .lineLimit(1)
+                            .font(.system(size: 13, weight: .semibold))
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .foregroundStyle(Color.ink)
+                    .help(name + "\nJump to a chapter")
+                }
+                Spacer(minLength: 9)
+                Text(stamp(deck.duration)).fixedSize()
+            }
+            .font(.system(size: 12).monospacedDigit())
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+        }
+    }
+
+    private var transport: some View {
+        HStack(spacing: 0) {
+            Menu {
+                ForEach([0.8, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0], id: \.self) { s in
+                    Button("\(s.formatted())×") { deck.setSpeed(Float(s)) }
+                }
+            } label: { Text("\(deck.speed.formatted())×").font(.system(size: 14, weight: .semibold)) }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .frame(width: 52)
+            .accessibilityLabel("Playback speed, \(deck.speed.formatted()) times")
+            .help("Playback speed")
+            Spacer(minLength: 2)
+            Button { deck.skip(-15) } label: { Image(systemName: "gobackward.15").frame(width: 45, height: 43) }
+                .accessibilityLabel("Back 15 seconds").help("Back 15 seconds")
+            Button(action: deck.toggle) {
+                Image(systemName: deck.playing ? "pause.fill" : "play.fill")
+                    .offset(x: deck.playing ? 0 : 1)
+                    .foregroundStyle(Color.paper)
+                    .frame(width: 56, height: 56)
+                    .background(Color.ink, in: Circle())
+            }
+            .padding(.horizontal, 14)
+            .keyboardShortcut(.space, modifiers: [])
+            .accessibilityLabel(deck.playing ? "Pause" : "Play")
+            .help(deck.playing ? "Pause (Space)" : "Play (Space)")
+            Button { deck.skip(15) } label: { Image(systemName: "goforward.15").frame(width: 45, height: 43) }
+                .accessibilityLabel("Forward 15 seconds").help("Forward 15 seconds")
+            Spacer(minLength: 2)
+            Button { toggleReader() } label: {
+                Image(systemName: "sidebar.right")
+                    .symbolVariant(expanded ? .fill : .none)
+                    .font(.system(size: 17))
+                    .frame(width: 52, height: 42)
+            }
+            .keyboardShortcut("r", modifiers: [.command, .shift])
+            .accessibilityLabel(expanded ? "Hide reader" : "Show reader")
+            .help(expanded ? "Hide reader (⇧⌘R)" : "Show reader (⇧⌘R)")
+        }
+        .buttonStyle(.plain)
+        .font(.system(size: 22, weight: .medium))
+    }
+
+    private var explain: some View {
+        Button(action: vm.explain) {
+            Label("Explain that differently", systemImage: "arrow.triangle.2.circlepath")
+                .font(.system(size: 15, weight: .medium))
+                .frame(maxWidth: .infinity, minHeight: 43)
+                .background(Color.ember.opacity(0.09), in: RoundedRectangle(cornerRadius: 13))
+                .overlay(RoundedRectangle(cornerRadius: 13).stroke(Color.ember.opacity(0.28)))
+        }
+        .buttonStyle(.plain)
+        .help("Hear a fresh example, then return here")
+    }
+}
+
+/// Track the drag in window coordinates, independent of the moving handle.
+private struct ReaderHandle: NSViewRepresentable {
+    var width: CGFloat
+    var resize: (CGFloat, Bool) -> Void
+    var reset: () -> Void
+
+    func makeNSView(context: Context) -> Handle {
+        let view = Handle()
+        view.input = self
+        return view
+    }
+
+    func updateNSView(_ view: Handle, context: Context) { view.input = self }
+
+    final class Handle: NSView {
+        var input: ReaderHandle?
+        private var offset: CGFloat?
+        override var mouseDownCanMoveWindow: Bool { false }
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override func resetCursorRects() {
+            addCursorRect(bounds, cursor: .columnResize)
+        }
+        override func mouseDown(with event: NSEvent) {
+            guard let input else { return }
+            if event.clickCount == 2 { offset = nil; input.reset() }
+            else { offset = input.width - event.locationInWindow.x }
+        }
+        override func mouseDragged(with event: NSEvent) {
+            if let offset { input?.resize(event.locationInWindow.x + offset, false) }
+        }
+        override func mouseUp(with event: NSEvent) {
+            if let offset { input?.resize(event.locationInWindow.x + offset, true) }
+            offset = nil
         }
     }
 }

@@ -10,6 +10,21 @@ Drop in your material, choose a duration and press Return. Folio reads the sourc
 - **Listen actively.** Jump between chapters, check the source of a claim, or choose **Explain that differently** to hear another example and come back to your place.
 - **Keep the result.** Save an MP3, a transcript or a listening guide with recall questions. Reopen drafts and make another cut from the same sources.
 
+## Inside Folio 1.1
+
+![An episode takes shape as soon as you drop in a source.](Design/Studio.png)
+
+Select **Edit cover** to choose from five landscapes and give your episode a title. Leave the title blank for an automatic one. The artwork follows the episode from Studio to the player and library. **Export → Save MP3** embeds the cover and host byline. **Save cover image** produces a 1200 × 1200 PNG.
+
+| Host Studio | Episodes |
+| --- | --- |
+| ![Two editable host cards and a short audition](Design/Hosts.png) | ![Find titles, hosts and chapters and resume playback](Design/Episodes.png) |
+| Try ten example transcripts, change either role, then choose **Hear your hosts**. Mac voices perform a short, original example at no credit cost. | Pick up where you left off or press ⌘F to search by episode, host or chapter. |
+
+![Folio’s audio player and transcript in light mode](Design/Reader.png)
+
+Drag the waveform or click a host icon to revisit a passage. Chapter starts use measured audio times. Speaker positions are estimates based on word counts. Use **Sources** to read the underlying material, or **Guide** to quiz yourself. Drag the divider to size the reader, double-click to reset, or press ⇧⌘R to hide it.
+
 ## Build and run
 
 Use an Apple silicon Mac running macOS 26 or later. Compiling requires Swift and the macOS 27 SDK for the optional image interpretation APIs. Enable Apple Intelligence for original dialogue. The app can fall back to a guided reading. English transcription may require an optional speech asset download from Apple.
@@ -30,6 +45,7 @@ Read the [quick start](Folio-Quick-Start.html) locally. To try the earlier brows
 
 ```sh
 bash Tests/check.sh
+bash Tests/Scenes/render.sh
 bash package.sh
 ```
 
@@ -43,7 +59,7 @@ Keep API keys in **Voices → ElevenLabs** inside the app. Never paste a key, pr
 
 ## Where things live
 
-- FolioApp.swift starts the app and implements the launch check. Home, Panels, Listen and Landscape implement the studio, controls, playback, original covers and script editor.
+- FolioApp.swift starts the app and implements the launch check. Home and Panels implement the studio and its controls. Jacket and Landscape draw and export the covers. Shelf handles library search and progress. Listen, Waveform, ReaderPane and ReaderIndex implement the player, reader and script editor.
 - Importer.swift handles photographs, OCR, PDFs, Word documents, captions, sampled video frames and English speech. Choose whether to download missing Apple speech assets. A subtitle track is preferred over retranscribing speech. A cropped slide, a fleeting visual, a diagram or an unfamiliar accent can produce incomplete input.
 - Personas.swift analyzes up to ten reference transcripts. It scores each separately, matches speakers within each transcript and lets the listener pick which traits to use. An optional on-device pass classifies selected excerpts. The A/B audition uses a fixed teaching example and Mac voices. Keep references is off initially. Custom directions and notes may become part of a saved writing brief.
 - Writer.swift selects evidence independently of the persona. It uses the local Apple model for dialogue and editing, with a guided reading when necessary. For many calculation-heavy passages it keeps complete statements from the source in order. Source links are at chapter level. They help with review and do not guarantee the accuracy of every generated sentence. A chapter can draw on selected passages from several pages. Recheck names, numbers, uncertain interpretations and important claims.
@@ -57,6 +73,16 @@ Keep API keys in **Voices → ElevenLabs** inside the app. Never paste a key, pr
 Tests/check.sh isolates all generated files from the user's projects, forces deterministic reading mode and simulates cloud requests with an in-memory URL protocol. It checks voice selection, dialogue and solo requests, character estimates, error handling, speaker assignment, outliers, duplicate detection, saved shows, privacy, captions, spoken calculations, cancellation and actual MP3 mixing. Run the visual suite separately from a logged-in Mac desktop, using Tests/Visual/build.command and opening the resulting FolioVisionCheck.app. It creates a log beside the test bundle and quits automatically.
 
 Tests/LongCut.swift is an additional two-stage integration test for pre-rendered speech. Compile it with Sources/Models.swift, Production.swift, Eleven.swift, Writer.swift and AudioEngine.swift. Place the locally installed FFmpeg executable beside the test binary. Set FOLIO_READING_MODE=1 and FOLIO_TEST_ROOT to a new absolute scratch directory. Run once to write two episode plans and voices.json. Render one WAV for each queued utterance at its target path or provide the assembled WAV for each indicated block. Run the same binary with --mix to assemble the two episodes. This procedure can use any offline speech renderer.
+
+### Interface checks
+
+Run `bash Tests/Scenes/render.sh` for the core screens. For the complete matrix, run the following from the project root.
+
+```sh
+bash Tests/Scenes/render.sh build/scenes studio loaded reader player library options cover guide chapters sources script working welcome
+```
+
+This renders synthetic episodes at 800 × 628 and 1110 × 738 in both color schemes without taking over your desktop. It also checks cover retention, undo, seek boundaries, printed image dimensions, MP3 tags and exported duration. The app uses SwiftUI and AppKit for these interfaces. It has no additional package manager requirement.
 
 ## Verification notes from development
 

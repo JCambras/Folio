@@ -27,6 +27,10 @@ enum Main {
         let output=root.appendingPathComponent("Original.mp3")
         let times=try await FolioAudio.mix(files,to:output,speed:1)
         demo.duration=try FolioAudio.duration(output)
+        let envelope = await FolioAudio.waveform(output, duration: demo.duration)
+        guard envelope.count > 300, (envelope.max() ?? 0) - (envelope.min() ?? 0) > 0.1 else {
+            throw FolioError("Could not read the waveform of the sample.")
+        }
         let encoder=JSONEncoder()
         let roundtrip=try JSONDecoder().decode(Episode.self,from:encoder.encode(demo))
         guard times.count==3,(87...98).contains(roundtrip.duration),roundtrip.transcript(true).contains("median") else{throw FolioError("Incomplete mix.")}
@@ -60,7 +64,7 @@ struct FolioApp:App{
                 Button("Voice Settings…"){vm.openVoices()}.keyboardShortcut(",").disabled(vm.active || vm.panel != nil)
             }
             CommandMenu("Studio"){
-                Button("Create Personas…"){vm.shows()}.keyboardShortcut("p",modifiers:[.command,.shift]).disabled(vm.active || vm.panel != nil)
+                Button("Host Studio…"){vm.shows()}.keyboardShortcut("p",modifiers:[.command,.shift]).disabled(vm.active || vm.panel != nil)
                 Button("Episode Preferences…"){vm.panel = .options}.disabled(vm.active || vm.panel != nil)
                 Button("Play Sample"){vm.sample()}.disabled(vm.active || vm.panel != nil)
             }

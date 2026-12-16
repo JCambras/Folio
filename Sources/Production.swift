@@ -33,7 +33,8 @@ struct Episode:Identifiable,Codable,Sendable {
         return older
     }
     func preserve()throws{try JSONEncoder().encode(self).write(to:archive,options:.atomic)}
-    var key:String {sample ? "sample" : id.uuidString}
+    var jacketID: String?
+    var key:String {sample ? "sample" : (jacketID ?? id.uuidString)}
     var finished:Bool { if let file {return FileManager.default.fileExists(atPath:file.path)};return false }
     var words:Int{draft.sections.reduce(0){$0+$1.lines.reduce(0){$0+$1.text.split(whereSeparator:{$0.isWhitespace}).count}}}
     var timeNote:String? {

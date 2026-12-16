@@ -14,7 +14,7 @@ STAGE="$(mktemp -d "${TMPDIR:-/tmp}/FolioStage.XXXXXXXX")"
 trap 'rm -rf "$STAGE"' EXIT
 OUT="$STAGE/Folio.app"
 mkdir -p "$OUT/Contents/MacOS" "$OUT/Contents/Resources"
-swiftc -swift-version 5 -parse-as-library -target arm64-apple-macos26.0 -module-cache-path "$CACHE" -j 4 -module-name Folio Sources/*.swift -o "$OUT/Contents/MacOS/Folio"
+swiftc -O -swift-version 5 -parse-as-library -target arm64-apple-macos26.0 -module-cache-path "$CACHE" -j 4 -module-name Folio Sources/*.swift -o "$OUT/Contents/MacOS/Folio"
 cp -X Info.plist "$OUT/Contents/"
 cp -X Assets/ffmpeg "$OUT/Contents/MacOS/ffmpeg"
 chmod 755 "$OUT/Contents/MacOS/"*

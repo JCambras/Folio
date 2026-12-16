@@ -121,6 +121,55 @@ enum FolioAudio {
         guard p.terminationStatus == 0 else { throw FolioError(failure) }
     }
 
+    /// A single sequential decode avoids repeated seeks in long variable-bitrate MP3s.
+    /// FFmpeg returns only an RMS envelope. The temporary file never contains speech.
+    static func waveform(_ url: URL, duration: Double) async -> [CGFloat] {
+        guard let tool = MediaTool.url, duration.isFinite, (0.01...86400).contains(duration),
+              let root = try? scratch() else { return [] }
+        defer { try? fm.removeItem(at: root) }
+        let stats = root.appendingPathComponent("envelope")
+        guard fm.createFile(atPath: stats.path, contents: nil),
+              let handle = try? FileHandle(forWritingTo: stats) else { return [] }
+        defer { try? handle.close() }
+        let window = Int(ceil(duration * 12000 / 384))
+        let filters = "aformat=channel_layouts=mono,aresample=12000,asetnsamples=n=\(window):p=0,"
+            + "astats=metadata=1:reset=1:measure_perchannel=none:measure_overall=RMS_level,"
+            + "ametadata=print:key=lavfi.astats.Overall.RMS_level:file=-"
+        do {
+            try await run(tool, ["-nostdin", "-v", "error", "-i", url.path, "-map", "0:a:0",
+                                 "-af", filters, "-f", "null", "-"], output: handle,
+                          timeout: max(12, duration / 60), failure: "Couldn’t analyze this recording.")
+            let data = try String(contentsOf: stats, encoding: .utf8)
+            return data.split(separator: "\n").compactMap { line -> CGFloat? in
+                guard line.hasPrefix("lavfi.astats.Overall.RMS_level=") else { return nil }
+                let number = line.split(separator: "=").last.flatMap { Double($0) } ?? -80
+                return CGFloat(min(1, max(0.065, pow(10, (number + 11) / 31))))
+            }
+        } catch { return [] }
+    }
+
+    /// Copy the audio stream unchanged. Never overwrite the local master or
+    /// replace the user's export until the complete tagged file is ready.
+    static func exportMP3(_ master: URL, title: String, hosts: String, cover: Data, to destination: URL) async throws {
+        guard let tool = MediaTool.url else { throw FolioError("The MP3 helper is missing.") }
+        guard master.resolvingSymlinksInPath() != destination.resolvingSymlinksInPath() else {
+            throw FolioError("Choose a different location so your original recording stays intact.")
+        }
+        let root = try scratch()
+        defer { try? fm.removeItem(at: root) }
+        let image = root.appendingPathComponent("Cover.jpg")
+        let tagged = root.appendingPathComponent("Episode.mp3")
+        try cover.write(to: image)
+        let args = ["-v", "error", "-nostdin", "-i", master.path, "-i", image.path,
+                    "-map", "0:a:0", "-map", "1:v:0", "-map_metadata", "-1", "-c", "copy",
+                    "-id3v2_version", "3", "-metadata", "title=" + title, "-metadata", "artist=" + hosts,
+                    "-metadata", "album=Folio", "-metadata:s:v", "comment=Cover (front)",
+                    "-disposition:v:0", "attached_pic", tagged.path]
+        try await run(tool, args, timeout: 120, failure: "Couldn’t save the MP3 with its cover. Your recording is still in Episodes.")
+        try Task.checkCancellation()
+        try Data(contentsOf: tagged, options: .mappedIfSafe).write(to: destination, options: .atomic)
+    }
+
     /// A second path for machines whose higher quality voices are only exposed
     /// through AVFoundation. The audio callback is not guaranteed a main queue.
     private final class SpeechCapture: @unchecked Sendable {
