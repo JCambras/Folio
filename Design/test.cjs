@@ -77,3 +77,45 @@ const testCtx=vm.createContext({...s,window:{speechSynthesis:fakeSynth,SpeechSyn
 vm.runInContext(src+';resetDraft();tryExamples();hearPair()',testCtx);assert.deepEqual(voiced.slice(0,4),['Alex','Samantha','Alex','Samantha']);console.log('Passed: individual contributions and simulated alternating local voices.');
 console.log('Passed: ten labeled inputs, full list, demo, missing labels, renamed duplicate, empty files, unsupported files, VTT/SRT, saved profile, independent host roles, reload, comparison, no raw content, multiple profiles and prompt integration.');
 })().catch(e=>{console.error(e);process.exitCode=1});
+
+// Load both scripts in one page. The transport should retain the same audio
+// and playback position when switching from the player to an in-progress draft.
+{
+ const studio=html.split('<script id="studioControls">')[1].split('</script>')[0];
+ for(const [,key] of studio.matchAll(/\$\s*\('([^']+)'\)/g))assert(ids.includes(key),'missing '+key);
+ const element=()=>Object.assign(control(),{
+   children:[],clientWidth:290,addEventListener(){},getAttribute(name){return this[name]},
+   append(...children){this.children.push(...children)},replaceChildren(){this.children=[]},
+   insertBefore(e){this.children.unshift(e)},removeAttribute(key){delete this[key]},toDataURL(){return 'data:image/png;base64,'}
+ });
+ const fields=Object.fromEntries(ids.map(id=>[id,element()]));
+ const doc2={...doc,documentElement:element(),getElementById(id){return fields[id]},createElement:element,createTextNode(text){return text},
+  querySelectorAll(q){return q==='#artwork button'?fields.artwork.children:[]}
+ };
+ fields.template.textContent=model;
+ for(const id of ['player','recording','dock','designer'])fields[id].hidden=true;
+ const track=Object.assign(fields.lessonAudio,{
+  paused:true,duration:30.23,currentTime:0,playbackRate:1,
+  async play(){this.paused=false;this.onplay()},pause(){this.paused=true;this.onpause()},load(){this.currentTime=0}
+ });
+ const host={addEventListener(){},matchMedia(){return {matches:true}}};
+ const context=vm.createContext({document:doc2,window:host,setTimeout(){},clearTimeout(){},URL,Blob});
+ vm.runInContext(src,context);vm.runInContext(studio,context);
+ host.refreshStudio=()=>vm.runInContext('refreshStudio()',context);
+ assert.equal(fields.artwork.children.length,5);assert.equal(fields.sample.hidden,false);
+ fields.tryPages.onclick();fields.artwork.children[2].onclick();fields.titleInput.value='A secret forest';fields.titleForm.onsubmit(e);
+ fields.question.value='How do trees exchange nutrients?';fields.question.oninput();fields.create.onclick();
+ assert.match(fields.summary.textContent,/A secret forest .* Ellis & June .*How do trees exchange nutrients/);
+ fields.tryPlayer.onclick();assert.equal(track.paused,false);assert.equal(fields.turns.children.length,4);
+ fields.turns.children[3].onclick();assert.equal(track.currentTime,21.55);
+ fields.later.onclick();assert.match(track.src,/demo-1\.mp3$/);fields.turns.children[1].onclick();
+ fields.collapse.onclick();assert.equal(fields.dock.hidden,false);assert.equal(track.currentTime,10);
+ assert.equal(fields.coverTitle.textContent,'A secret forest');assert.equal(track.paused,false);
+ fields.expand.onclick();assert.equal(track.currentTime,10);assert.equal(fields.dock.hidden,true);
+ fields.rate.onclick();assert.equal(track.playbackRate,1.25);
+ track.onended();assert.match(track.src,/demo-2\.mp3$/);
+ fields.collapse.onclick();fields.stopAudio.onclick();assert.equal(track.paused,true);assert.equal(fields.dock.hidden,true);
+ vm.runInContext("ingest([{name:'forest.pdf',size:12,type:'application/pdf',lastModified:1}])",context);
+ assert.equal(fields.fileName.textContent,'forest.pdf');
+ console.log('Passed: covers, editable title, question, host summary, line seeking, chapter changes, speed and continuous playback while editing.');
+}

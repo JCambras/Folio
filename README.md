@@ -10,7 +10,19 @@ Drop in your material, choose a duration and press Return. Folio reads the sourc
 - **Listen actively.** Jump between chapters, check the source of a claim, or choose **Explain that differently** to hear another example and come back to your place.
 - **Keep the result.** Save an MP3, a transcript or a listening guide with recall questions. Reopen drafts and make another cut from the same sources.
 
-## Inside Folio 1.2
+## Inside Folio 1.3
+
+- **Start with a question.** Drop in a PDF, picture, movie or notes. Check the thumbnail, page count, duration or word count. Type what you want to understand right under the source. For example, “Why can a higher average make most people look richer than they are?”
+- **Try five covers in place.** Click a landscape below the cover to see your title on it. Look for the lit windows on Night train and the lighthouse on Harbor. Existing episodes keep their original artwork.
+- **Keep listening.** Switch to Studio or Episodes while a recording is playing. The mini-player keeps the waveform, the chapter and your place. Click the cover to expand it again.
+
+**Try it without installing.** Open [Design/Preview.html](Design/Preview.html) from a local checkout. Click **Try a book**, give the lesson a question and switch covers. Press **Play sample** on the empty Studio screen to hear the three recorded chapters. Click any line of dialogue to hear it again. The preview uses example audio and never uploads your sources. Use the Mac app to record new episodes.
+
+To share the preview as one offline file, run `python3 Tools/preview.py`. It embeds the three clips in `build/Folio-1.3-Preview.html`.
+
+### Studio tour
+
+These reference images show the 1.2 layout. The Studio controls and illustrations have changed in 1.3.
 
 ![Folio Studio in dark mode with the sample episode.](Design/Studio.png)
 
@@ -18,7 +30,7 @@ Orange marks the main action. Blue shows the selected duration and mint confirms
 
 ![A new episode with the Fir cover and one source ready in light mode.](Design/Loaded.png)
 
-Select **Edit cover** to choose from five landscapes and give your episode a title. Version 1.2 brightens each landscape for new episodes and preserves your saved covers. Leave the title blank for an automatic one. The artwork follows the episode from Studio to the player and library. **Export → Save MP3** embeds the cover and host byline. **Save cover image** produces a 1200 × 1200 PNG.
+Select **Edit cover** to choose from five landscapes and give your episode a title. Leave the title blank for an automatic one. The artwork follows the episode from Studio to the player and library. **Export → Save MP3** embeds the cover and host byline. **Save cover image** produces a 1200 × 1200 PNG.
 
 | Host Studio | Episodes |
 | --- | --- |
@@ -31,7 +43,7 @@ Drag the waveform or click a host icon to revisit a passage. Chapter starts use 
 
 ## Build and run
 
-Use an Apple silicon Mac running macOS 26 or later. Compiling requires Swift and the macOS 27 SDK for the optional image interpretation APIs. Enable Apple Intelligence for original dialogue. The app can fall back to a guided reading. English transcription may require an optional speech asset download from Apple.
+Use an Apple silicon Mac running macOS 26 or later. Build with Swift and a macOS 26 or newer SDK. The macOS 26 build reads text in images and sampled video frames using Vision. Optional descriptions of diagrams require the macOS 27 SDK, a compatible OS and an available on-device model. Enable Apple Intelligence for original dialogue. The app can fall back to a guided reading. English transcription may require an optional speech asset download from Apple.
 
 ```sh
 git clone https://github.com/JCambras/Folio.git
@@ -43,7 +55,7 @@ open build/Folio.app
 
 The setup script downloads the [Apple silicon imageio-ffmpeg 0.6.0 wheel](https://pypi.org/project/imageio-ffmpeg/0.6.0/#files), checks its published SHA-256 digest, and extracts a standalone media helper into the ignored Assets/ffmpeg path. It checks the executable against a second pinned digest. The repository contains no FFmpeg binary. To build offline, pass an absolute path to the matching wheel or the matching original FFmpeg helper as the script's first argument.
 
-Read the [quick start](Folio-Quick-Start.html) locally. To try the earlier browser design, open [Design/Preview.html](Design/Preview.html) in a browser. The preview demonstrates the interactions with fictional samples. Use the Swift app for media conversion and recording.
+Read the [quick start](Folio-Quick-Start.html) locally. See the [Mac studio runs](https://github.com/JCambras/Folio/actions/workflows/studio.yml) for build checks. Successful runs include a disk image in the Folio-Mac archive and visual test renders in Folio-Scenes.
 
 ## Test and package
 
@@ -53,7 +65,7 @@ bash Tests/Scenes/render.sh
 bash package.sh
 ```
 
-The build verifies the app signature and mixes the original lesson. The package script creates and checks build/Folio.dmg. No paid service is required for these tests. If you have Node.js, run `node Design/test.cjs` for the earlier design prototype. See [Tools/Sample](Tools/Sample) for the optional local speech tooling.
+The build verifies the app signature and mixes the original lesson. The package script creates and checks build/Folio.dmg. No paid service is required for these tests. If you have Node.js, run `node Design/test.cjs` for the interactive preview. See [Tools/Sample](Tools/Sample) for the optional local speech tooling.
 
 Local builds use ad hoc signing and have no Apple notarization. Review signing, notarization and third-party redistribution requirements before sharing a binary. Set FOLIO_BUILD and FOLIO_CACHE to choose alternate build and Swift module cache directories. The executable accepts --verify for a smoke test that leaves the episode library untouched.
 
@@ -63,7 +75,7 @@ Keep API keys in **Voices → ElevenLabs** inside the app. Never paste a key, pr
 
 ## Where things live
 
-- FolioApp.swift starts the app and implements the launch check. Home and Panels implement the studio and its controls. Jacket and Landscape draw and export the covers. Shelf handles library search and progress. Listen, Waveform, ReaderPane and ReaderIndex implement the player, reader and script editor.
+- FolioApp.swift starts the app and implements the launch check. Home, SourceWell and Panels implement the studio and its controls. NowPlaying keeps the transport visible when you leave the player. Jacket and Landscape draw and export the covers. Shelf handles library search and progress. Listen, Waveform, ReaderPane and ReaderIndex implement the player, reader and script editor.
 - Importer.swift handles photographs, OCR, PDFs, Word documents, captions, sampled video frames and English speech. Choose whether to download missing Apple speech assets. A subtitle track is preferred over retranscribing speech. A cropped slide, a fleeting visual, a diagram or an unfamiliar accent can produce incomplete input.
 - Personas.swift analyzes up to ten reference transcripts. It scores each separately, matches speakers within each transcript and lets the listener pick which traits to use. An optional on-device pass classifies selected excerpts. The A/B audition uses a fixed teaching example and Mac voices. Keep references is off initially. Custom directions and notes may become part of a saved writing brief.
 - Writer.swift selects evidence independently of the persona. It uses the local Apple model for dialogue and editing, with a guided reading when necessary. For many calculation-heavy passages it keeps complete statements from the source in order. Source links are at chapter level. They help with review and do not guarantee the accuracy of every generated sentence. A chapter can draw on selected passages from several pages. Recheck names, numbers, uncertain interpretations and important claims.
@@ -83,10 +95,10 @@ Tests/LongCut.swift is an additional two-stage integration test for pre-rendered
 Run `bash Tests/Scenes/render.sh` for the core screens. For the complete matrix, run the following from the project root.
 
 ```sh
-bash Tests/Scenes/render.sh build/scenes studio loaded hosts host-start reader player library options cover guide chapters sources script working welcome
+bash Tests/Scenes/render.sh build/scenes studio loaded hosts host-start reader player library options cover guide chapters sources script working welcome docked browsing
 ```
 
-This renders synthetic episodes at 800 × 628 and 1110 × 738 in both color schemes without taking over your desktop. The 736 × 628 Host Studio sheet is shown before and after importing ten fictional transcripts. It also checks cover retention, undo, seek boundaries, printed image dimensions, MP3 tags and exported duration. The app uses SwiftUI and AppKit for these interfaces. It has no additional package manager requirement.
+This renders synthetic episodes at 800 × 628 and 1110 × 738 in both color schemes without taking over your desktop. The 736 × 628 Host Studio sheet is shown before and after importing ten fictional transcripts. It also checks PDF thumbnails, duration and word counts, returning to a docked player, cover retention, undo, seek boundaries, printed image dimensions, MP3 tags and exported duration. The app uses SwiftUI and AppKit for these interfaces. It has no additional package manager requirement.
 
 ## Verification notes from development
 
