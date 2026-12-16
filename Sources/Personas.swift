@@ -483,14 +483,14 @@ struct HostEmblem: View {
     var body:some View {
         GeometryReader { geometry in
             let side=min(geometry.size.width, geometry.size.height)
-            let ink=Color(red:0.065,green:0.15,blue:0.22)
+            let ink=Color.navy
             ZStack {
                 Canvas { ctx, size in
                     let w=size.width/100
                     ctx.scaleBy(x:w,y:w)
-                    let sky = first ? Color(red:1,green:0.82,blue:0.65) : Color(red:0.71,green:0.87,blue:0.84)
-                    let sun = first ? Color(red:0.94,green:0.34,blue:0.17) : Color(red:1,green:0.94,blue:0.7)
-                    let hill = first ? Color(red:0.78,green:0.30,blue:0.20) : Color(red:0.16,green:0.47,blue:0.46)
+                    let sky = first ? Color.printInk(0xFFCF6A) : Color.surf
+                    let sun = first ? Color.printInk(0xFF4E2C) : Color.printInk(0xFAFFAD)
+                    let hill = first ? Color.printInk(0xDB3425) : Color.printInk(0x145DC9)
                     ctx.fill(Path(CGRect(x:0,y:0,width:100,height:100)), with:.color(sky))
                     if !first {ctx.translateBy(x:100,y:0);ctx.scaleBy(x:-1,y:1)}
                     ctx.fill(Path(ellipseIn:CGRect(x:68,y:39,width:24,height:24)),with:.color(sun))
@@ -530,7 +530,7 @@ private extension PRole {
 }
 
 private enum PTab:String, CaseIterable {case source="Transcripts", hosts="Your hosts", audition="Compare takes"}
-private let personaRed = Color(red:0.8,green:0.275,blue:0.14)
+
 private extension View {
     func pPanel() -> some View {
         self.padding(16).frame(maxWidth:.infinity,alignment:.leading)
@@ -557,28 +557,12 @@ private struct PInlineTitle:View {
                 Button {editing=true}label:{
                     HStack(spacing:7) {
                         Text(text.pTrim.isEmpty ? label:text).lineLimit(1).truncationMode(.tail)
-                        Image(systemName:"pencil").font(.system(size:12)).foregroundStyle(.secondary)
+                        Image(systemName:"pencil").font(.system(size:12)).foregroundStyle(Color.captionInk)
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain).help("Edit "+label.lowercased())
                 .accessibilityLabel("Edit "+label.lowercased()).accessibilityValue(text)
             }
         }.font(.system(size:size,weight:.medium,design:.serif)).tracking(-0.5)
-    }
-}
-
-private struct PInkButton:ButtonStyle {
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.isEnabled) private var enabled
-    func makeBody(configuration:Configuration)->some View {
-        let dark = scheme == .dark
-        let navy=Color(red:0.078,green:0.143,blue:0.208)
-        let cream=Color(red:0.977,green:0.967,blue:0.938)
-        configuration.label
-            .font(.system(size:15,weight:.semibold))
-            .foregroundStyle(dark ? navy:cream)
-            .padding(.horizontal,18).frame(minHeight:43)
-            .background(dark ? cream:navy,in:RoundedRectangle(cornerRadius:13))
-            .opacity(enabled ? (configuration.isPressed ? 0.78:1):0.5)
     }
 }
 
@@ -670,9 +654,9 @@ struct PersonaStudio: View {
 
     private var editing:Bool {saved.contains{$0.id==recipe.id}}
     private var isBusy:Bool {!working.isEmpty}
-    private var windowColor:Color { scheme == .dark ? Color(red:0.092,green:0.102,blue:0.121):Color(red:0.975,green:0.968,blue:0.946) }
-    private var accent:Color {scheme == .dark ? Color(red:1,green:0.61,blue:0.43):personaRed}
-    private var teal:Color {scheme == .dark ? Color(red:0.47,green:0.82,blue:0.78):Color(red:0.09,green:0.39,blue:0.39)}
+    private var windowColor: Color { .paper }
+    private var accent: Color { .ember }
+    private var teal: Color { .lagoon }
     private var effective:PRecipe { showDefault && tab == .audition ? .standard:recipe }
     private var allowed:Bool {refs.isEmpty || refs.contains{$0.focus != .ignore && $0.hasIncludedTurns}}
 
@@ -700,7 +684,7 @@ struct PersonaStudio: View {
             footer.padding(.horizontal,24).padding(.vertical,14)
         }
         .frame(width:736,height:628)
-        .background(windowColor)
+        .foregroundStyle(Color.ink).background(windowColor)
         .tint(accent)
         .onAppear(perform:open)
         .onDisappear {reading?.cancel(); stop()}
@@ -717,7 +701,7 @@ struct PersonaStudio: View {
     private var header:some View {
         VStack(alignment:.leading,spacing:12) {
             HStack(spacing:12) {
-                Text("Host Studio").font(.system(size:30,weight:.medium,design:.serif)).tracking(-0.9)
+                Text("Host Studio").folioHeading(30)
                 Spacer()
                 if editing || !refs.isEmpty || tab != .source {Button("New pair"){reset()}.disabled(isBusy)}
                 Menu {
@@ -753,15 +737,15 @@ struct PersonaStudio: View {
                 Button("Cancel"){reading?.cancel()}
             } else {
                 if editing {Button("Export…"){export(PRecord(recipe:recipe))}}
-                if !allowed { Text("Include at least one transcript.").foregroundStyle(.secondary).font(.callout) }
+                if !allowed { Text("Include at least one transcript.").foregroundStyle(Color.captionInk).font(.callout) }
                 Spacer()
                 if tab == .source {
                     Button(refs.isEmpty ? "Design from scratch":"Meet my hosts"){tab = .hosts}
-                        .keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent).disabled(!allowed)
+                        .keyboardShortcut(.defaultAction).buttonStyle(InkButton(small:true, secondary:refs.isEmpty)).disabled(!allowed)
                 } else {
                     if tab == .audition { Button("Edit hosts"){tab = .hosts} }
                     Button(editing ? "Update and use":"Save and use"){save()}
-                        .buttonStyle(PInkButton()).keyboardShortcut(.defaultAction).disabled(!allowSave || !allowed)
+                        .buttonStyle(InkButton(small:true)).keyboardShortcut(.defaultAction).disabled(!allowSave || !allowed)
                 }
             }
         }.controlSize(.large)
@@ -772,7 +756,7 @@ struct PersonaStudio: View {
             VStack(spacing:8) {
                 Text("Who’s behind the mic?").font(.system(size:28,weight:.medium,design:.serif)).tracking(-0.7)
                 Text("Folio studies how your favorite hosts tell stories, ask questions and teach.")
-                    .font(.system(size:14)).foregroundStyle(.secondary)
+                    .font(.system(size:14)).foregroundStyle(Color.captionInk)
             }.frame(maxWidth:.infinity).padding(.top,21).padding(.bottom,10)
         }
         Button {chooseFiles()} label:{
@@ -780,17 +764,17 @@ struct PersonaStudio: View {
                 if refs.isEmpty && !pasting {
                     HStack(spacing:10){
                         HostEmblem(name:recipe.a,first:true).frame(width:66,height:66)
-                        Image(systemName:"waveform").font(.system(size:24,weight:.medium)).foregroundStyle(accent)
+                        Image(systemName:"waveform").font(.system(size:24,weight:.medium)).foregroundStyle(Color.lapis)
                         HostEmblem(name:recipe.b,first:false).frame(width:66,height:66)
                     }.padding(.bottom,7)
                 }
                 Text(refs.isEmpty ? "Drop up to 10 podcast transcripts":demo ? "Replace examples with your files":"\(refs.count) of 10 transcripts · Add more")
                     .font(.system(size:17,weight:.semibold))
                 Text("Choose files   ·   TXT, MD, SRT, VTT, DOCX, RTF or PDF")
-                    .font(.system(size:13)).foregroundStyle(.secondary)
+                    .font(.system(size:13,weight:.medium)).foregroundStyle(Color.lapis)
             }.frame(maxWidth:.infinity).padding(.vertical,refs.isEmpty && !pasting ? 40:16)
-                .background(hover ? accent.opacity(0.12):Color.primary.opacity(0.025),in:RoundedRectangle(cornerRadius:17))
-                .overlay(RoundedRectangle(cornerRadius:17).stroke(hover ? accent : .secondary.opacity(0.6),style:StrokeStyle(lineWidth:1.15,dash:[5,5])))
+                .background(hover ? Color.lapis.opacity(0.19):Color.blueWash,in:RoundedRectangle(cornerRadius:17))
+                .overlay(RoundedRectangle(cornerRadius:17).stroke(Color.lapis.opacity(hover ? 1 : 0.6),style:StrokeStyle(lineWidth:1.15,dash:[5,5])))
                 .contentShape(Rectangle())
         }.buttonStyle(.plain).disabled(isBusy)
             .dropDestination(for:URL.self){ urls,_ in
@@ -807,31 +791,31 @@ struct PersonaStudio: View {
         if pasting {
             TextEditor(text:$pasted).font(.body).frame(height:105).padding(5).background(.background,in:RoundedRectangle(cornerRadius:10)).accessibilityLabel("Transcript text")
             HStack {
-                Text("One transcript at a time. Speaker labels help.").font(.caption).foregroundStyle(.secondary)
+                Text("One transcript at a time. Speaker labels help.").font(.caption).foregroundStyle(Color.captionInk)
                 Spacer()
                 Button("Add transcript"){addPaste()}.disabled(pasted.pTrim.isEmpty || isBusy)
             }
         }
         if refs.isEmpty {
             Label("Analyzed on this Mac for writing style only. Your episode uses separate sources.",systemImage:"lock")
-                .font(.callout).foregroundStyle(.secondary).frame(maxWidth:.infinity).padding(.top,15)
+                .font(.callout).foregroundStyle(Color.captionInk).frame(maxWidth:.infinity).padding(.top,15)
         } else {
             if demo {Text("Ten fictional samples. Your first real transcript replaces this set.").font(.callout).foregroundStyle(accent)}
             if PNuance.available {
                 HStack(spacing:12){
                     Button("Review the chemistry"){reviewExcerpts()}.disabled(isBusy || !allowed)
-                    Text("Use Apple Intelligence on this Mac to refine how the hosts respond to each other.").font(.callout).foregroundStyle(.secondary)
+                    Text("Use Apple Intelligence on this Mac to refine how the hosts respond to each other.").font(.callout).foregroundStyle(Color.captionInk)
                 }
             }
             Text("What to borrow from each show").font(.system(size:20,weight:.medium,design:.serif))
             Text("Blend them equally or pick a favorite for each part. Expand a file to check the speakers.")
-                .font(.callout).foregroundStyle(.secondary)
+                .font(.callout).foregroundStyle(Color.captionInk)
             ForEach($refs){ $ref in
                 PReferenceRow(ref:$ref,changed:rebuild,remove:{removeRef(ref.id)},replace:{chooseFiles(replacing:ref.id)})
                     .disabled(isBusy)
             }
             Toggle("Keep local copies of the transcript text with this show",isOn:$retain)
-            Text("Off by default. The writing engine receives only the profile. Any notes you add are part of it.").font(.callout).foregroundStyle(.secondary)
+            Text("Off by default. The writing engine receives only the profile. Any notes you add are part of it.").font(.callout).foregroundStyle(Color.captionInk)
         }
     }
 
@@ -839,9 +823,9 @@ struct PersonaStudio: View {
         VStack(alignment:.leading,spacing:11){
             Text("What Folio noticed").font(.system(size:22,weight:.medium,design:.serif))
             if !recipe.evidence.isEmpty { Text(recipe.evidence).font(.system(size:14)) }
-            if !basis.isEmpty {Text(basis).font(.callout).foregroundStyle(.secondary)}
+            if !basis.isEmpty {Text(basis).font(.callout).foregroundStyle(Color.captionInk)}
             Divider()
-            Text("Roles and humor are suggestions based on writing cues. Choose speaking voices in Voice Settings.").font(.callout).foregroundStyle(.secondary)
+            Text("Roles and humor are suggestions based on writing cues. Choose speaking voices in Voice Settings.").font(.callout).foregroundStyle(Color.captionInk)
         }.padding(20).frame(width:485,alignment:.leading).fixedSize(horizontal:false,vertical:true)
     }
 
@@ -862,7 +846,7 @@ struct PersonaStudio: View {
                     Image(systemName:refs.isEmpty ? "plus":"doc.on.doc")
                     Text(sourceSummary)
                     Image(systemName:"chevron.right").font(.caption)
-                }.font(.system(size:13,weight:.medium)).foregroundStyle(.secondary)
+                }.font(.system(size:13,weight:.medium)).foregroundStyle(Color.captionInk)
             }.buttonStyle(.plain).help("See and adjust the influence of each transcript")
         }
         HStack(alignment:.top,spacing:14) {
@@ -894,7 +878,7 @@ struct PersonaStudio: View {
     private var fineTune:some View {
         VStack(alignment:.leading,spacing:12){
             Text("Fine-tune the conversation").font(.system(size:22,weight:.medium,design:.serif))
-            Text(recipe.handoff).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+            Text(recipe.handoff).foregroundStyle(Color.captionInk).fixedSize(horizontal:false,vertical:true)
             LabeledContent("Teaching"){TextField("How they teach",text:$recipe.teaching).accessibilityLabel("Teaching style")}
             LabeledContent("Closing"){TextField("How they close",text:$recipe.ending).accessibilityLabel("Closing")}
             if !recipe.notes.isEmpty {
@@ -915,7 +899,7 @@ struct PersonaStudio: View {
                 Text(label)
                 Image(systemName:expanded.wrappedValue ? "chevron.up":"chevron.down").font(.caption2)
             }.font(.system(size:12.5,weight:.medium))
-        }.buttonStyle(.plain).foregroundStyle(expanded.wrappedValue ? accent:Color.secondary)
+        }.buttonStyle(.plain).foregroundStyle(expanded.wrappedValue ? accent:Color.captionInk)
         .accessibilityValue(expanded.wrappedValue ? "Expanded":"Collapsed")
     }
 
@@ -941,8 +925,8 @@ struct PersonaStudio: View {
                 .fixedSize(horizontal:false,vertical:true)
                 .frame(maxWidth:.infinity,minHeight:36,alignment:.topLeading)
         }.frame(maxWidth:.infinity,alignment:.leading).padding(17)
-            .background(tone.opacity(active ? 0.16:0.068),in:RoundedRectangle(cornerRadius:17))
-            .overlay(RoundedRectangle(cornerRadius:17).stroke(tone.opacity(active ? 0.9:0.27),lineWidth:active ? 1.6:1))
+            .background((n == 1 ? Color.tangerine : Color.surf).opacity(active ? 0.26 : (scheme == .dark ? 0.13 : 0.17)),in:RoundedRectangle(cornerRadius:17))
+            .overlay(RoundedRectangle(cornerRadius:17).stroke(tone.opacity(active ? 1:0.38),lineWidth:active ? 1.6:1))
             .animation(reduced ? nil:.easeInOut(duration:0.2),value:active)
     }
 
@@ -953,13 +937,13 @@ struct PersonaStudio: View {
             }.pickerStyle(.inline)
         }label:{
             HStack(spacing:7){
-                Image(systemName:symbol).foregroundStyle(.secondary)
+                Image(systemName:symbol).foregroundStyle(Color.lapis)
                 Text(value.wrappedValue.rawValue).lineLimit(1).minimumScaleFactor(0.85)
                 Spacer(minLength:0)
-                Image(systemName:"chevron.down").font(.caption).foregroundStyle(.secondary)
+                Image(systemName:"chevron.down").font(.caption).foregroundStyle(Color.captionInk)
             }.font(.system(size:13.5,weight:.medium))
                 .padding(.horizontal,13).frame(maxWidth:.infinity,minHeight:37)
-                .background(Color.primary.opacity(0.045),in:RoundedRectangle(cornerRadius:11))
+                .background(Color.panelInk,in:RoundedRectangle(cornerRadius:11))
                 .overlay(RoundedRectangle(cornerRadius:11).stroke(Color.secondary.opacity(0.24)))
                 .contentShape(Rectangle())
         }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
@@ -1015,7 +999,7 @@ struct PersonaStudio: View {
                     Text("≈ 30 sec  ·  Mac voices  ·  No credits").font(.system(size:13.5,weight:.medium))
                 }
             }.padding(.vertical,15).contentShape(Rectangle())
-        }.buttonStyle(PInkButton())
+        }.buttonStyle(InkButton(secondary:true))
         .help("Hear how the selected roles, opening, pace and humor shape the same bicycle puzzle")
     }
     @ViewBuilder private var audition:some View {
@@ -1028,7 +1012,7 @@ struct PersonaStudio: View {
             }.pickerStyle(.segmented).labelsHidden().frame(width:240)
         }
         Text("Same puzzle, same Mac voices. Listen for how roles, pace and humor change the conversation.")
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Color.captionInk)
         playButton
         VStack(alignment:.leading,spacing:11){
             ForEach(Array(auditionLines.enumerated()),id:\.offset){i,line in
@@ -1045,7 +1029,7 @@ struct PersonaStudio: View {
             Button("Try another take"){stop();variant += 1}
             directionEditor
             Text("The sample recognizes cues such as “drier,” “harder” and “shorter.” Your full direction goes to the episode writer.")
-                .font(.callout).foregroundStyle(.secondary)
+                .font(.callout).foregroundStyle(Color.captionInk)
         }
         DisclosureGroup("Show writing brief"){
             Text(recipe.profile.instructions).font(.callout).textSelection(.enabled).padding(.top,8)
@@ -1256,12 +1240,12 @@ private struct PReferenceRow:View {
             DisclosureGroup {
                 VStack(alignment:.leading,spacing:10){
                     if !ref.speakers.isEmpty {
-                        Text("Review each episode separately. Map aliases to the same role.").font(.caption).foregroundStyle(.secondary)
+                        Text("Review each episode separately. Map aliases to the same role.").font(.caption).foregroundStyle(Color.captionInk)
                         ForEach($ref.speakers){ $speaker in
                             HStack{
                                 Text(speaker.name).lineLimit(1)
                                 Spacer()
-                                Text("\(speaker.turns.count) turns · \(Int(speaker.questions*100))% with questions").font(.callout).foregroundStyle(.secondary)
+                                Text("\(speaker.turns.count) turns · \(Int(speaker.questions*100))% with questions").font(.callout).foregroundStyle(Color.captionInk)
                                 Picker(speaker.name,selection:$speaker.assigned){
                                     ForEach(PSlot.allCases,id:\.self){Text($0.rawValue).tag($0)}
                                 }.labelsHidden().frame(width:106).onChange(of:speaker.assigned){_,_ in changed()}
@@ -1269,7 +1253,7 @@ private struct PReferenceRow:View {
                         }
                     }
                     if !ref.paired { Text("Two recurring speakers couldn’t be paired. Only overall patterns apply.").font(.callout) }
-                    Text(ref.exampleLine).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+                    Text(ref.exampleLine).font(.callout).foregroundStyle(Color.captionInk).textSelection(.enabled)
                     if ref.removed>0 || ref.crossTalk>0 {
                         Text("\(ref.removed) likely ad lines excluded · \(ref.crossTalk) overlap or inaudible cues").font(.caption)
                     }
@@ -1281,7 +1265,7 @@ private struct PReferenceRow:View {
                 HStack {
                     Text(ref.file).lineLimit(1).truncationMode(.middle)
                     Spacer()
-                    Text("\(ref.words) words").font(.caption).foregroundStyle(.secondary)
+                    Text("\(ref.words) words").font(.caption).foregroundStyle(Color.captionInk)
                     Picker("Use for",selection:$ref.focus){
                         ForEach(PFocus.allCases,id:\.self){ Text($0.rawValue).tag($0) }
                     }.labelsHidden().frame(width:130).onChange(of:ref.focus){_,_ in changed()}

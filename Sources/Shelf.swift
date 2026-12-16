@@ -6,7 +6,6 @@ struct LibraryPage: View {
     @FSState private var search = ""
     @FocusState private var filtering: Bool
     @AppStorage("lastPlayed") private var lastPlayed = ""
-    @Environment(\.colorScheme) private var scheme
     private var query: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var matches: [Episode] {
         guard !query.isEmpty else { return vm.library }
@@ -30,11 +29,11 @@ struct LibraryPage: View {
             let rest = matches.filter { $0.id != hero?.id }
             VStack(alignment: .leading, spacing: compact ? 15 : 23) {
                 HStack(spacing: 16) {
-                    Text("Episodes").folioTitle(compact ? 34 : 41)
+                    Text("Episodes").folioHeading(compact ? 34 : 41)
                     Spacer()
                     if !vm.library.isEmpty { searchField.frame(width: compact ? 206 : 253) }
                     Button(action: vm.home) { Label("New episode", systemImage: "plus") }
-                        .buttonStyle(InkButton(small: true))
+                        .buttonStyle(InkButton(small: true, secondary: true))
                 }
                 if vm.library.isEmpty {
                     welcome(compact)
@@ -48,7 +47,7 @@ struct LibraryPage: View {
                             }
                             if !rest.isEmpty {
                                 Text(hero == nil ? "Search results" : "More episodes")
-                                    .eyebrow().foregroundStyle(.secondary).padding(.top, 4)
+                                    .eyebrow().foregroundStyle(Color.captionInk).padding(.top, 4)
                                 LazyVGrid(columns: [GridItem(.adaptive(minimum: compact ? 199 : 213), spacing: 20, alignment: .top)],
                                           alignment: .leading, spacing: 24) {
                                     ForEach(rest) { ep in card(ep, compact: compact) }
@@ -66,7 +65,7 @@ struct LibraryPage: View {
 
     private var searchField: some View {
         HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            Image(systemName: "magnifyingglass").foregroundStyle(Color.captionInk)
             TextField("Search episodes", text: $search)
                 .help("Find a title, a host or a chapter (⌘F)")
                 .textFieldStyle(.plain).focused($filtering)
@@ -77,7 +76,7 @@ struct LibraryPage: View {
             }
         }
         .padding(.horizontal, 13).frame(height: 39)
-        .background(Color.ink.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
+        .background(Color.panelInk, in: RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(filtering ? .ember : .clear))
         .background(Button("") { filtering = true }.keyboardShortcut("f").opacity(0).accessibilityHidden(true))
     }
@@ -88,7 +87,7 @@ struct LibraryPage: View {
             Cover(seed: "sample", name: Episode.demo.draft.title, subtitle: "·  1:32", action: vm.sample)
                 .frame(width: width, height: width)
             VStack(alignment: .leading, spacing: 15) {
-                Text("Your library").eyebrow().foregroundStyle(.secondary)
+                Text("Your library").eyebrow().foregroundStyle(Color.captionInk)
                 Text("Start with a listen.").folioTitle(compact ? 31 : 39)
                 Text("Try a 92-second story about six lunch bills and one very expensive order of oysters. Your own drafts and recordings will appear here.")
                     .font(.system(size: 16)).lineSpacing(4).foregroundStyle(Color.ink.opacity(0.76))
@@ -110,7 +109,7 @@ struct LibraryPage: View {
                     .shadow(color: .black.opacity(0.13), radius: 7, y: 4)
             }.buttonStyle(.plain).accessibilityLabel("Open " + ep.draft.title)
             VStack(alignment: .leading, spacing: compact ? 8 : 12) {
-                Text(label).eyebrow().foregroundStyle(scheme == .dark ? Color(red: 1, green: 0.55, blue: 0.37) : .ember)
+                Text(label).eyebrow().foregroundStyle(Color.lapis)
                 Button { vm.pick(ep) } label: {
                     Text(ep.draft.title).folioTitle(compact ? 29 : 36).lineLimit(2)
                         .minimumScaleFactor(0.73).multilineTextAlignment(.leading)
@@ -118,17 +117,17 @@ struct LibraryPage: View {
                 HStack(spacing: 8) {
                     HostPair(hostA: ep.options.hostA, hostB: ep.options.hostB, solo: ep.options.solo, size: 24)
                     Text(names(ep)).lineLimit(1)
-                    Text("·").foregroundStyle(.secondary)
-                    Text(ep.finished ? stamp(ep.duration) : "\(ep.words) words").foregroundStyle(.secondary)
+                    Text("·").foregroundStyle(Color.captionInk)
+                    Text(ep.finished ? stamp(ep.duration) : "\(ep.words) words").foregroundStyle(Color.captionInk)
                 }.font(.system(size: 13.5, weight: .medium))
                 if inProgress {
                     HStack(spacing: 11) {
                         GeometryReader { proxy in
                             Capsule().fill(Color.ink.opacity(0.14)).overlay(alignment: .leading) {
-                                Capsule().fill(Color.ember).frame(width: proxy.size.width * min(1, ep.position / max(1, ep.duration)))
+                                Capsule().fill(Color.played).frame(width: proxy.size.width * min(1, ep.position / max(1, ep.duration)))
                             }
                         }.frame(height: 5)
-                        Text(stamp(ep.duration - ep.position) + " left").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        Text(stamp(ep.duration - ep.position) + " left").font(.caption.monospacedDigit()).foregroundStyle(Color.captionInk)
                     }.frame(maxWidth: 435)
                 }
             }
@@ -145,7 +144,7 @@ struct LibraryPage: View {
             }.frame(height: side - 8)
         }
         .padding(compact ? 15 : 20)
-        .background(Color.ink.opacity(0.046), in: RoundedRectangle(cornerRadius: 20))
+        .background(Color.blueWash, in: RoundedRectangle(cornerRadius: 20))
         .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.border.opacity(0.52)))
     }
 
@@ -174,7 +173,7 @@ struct LibraryPage: View {
                 Text(names(ep)).lineLimit(1)
                 Text("·")
                 Text(ep.created, format: .dateTime.month(.abbreviated).day()).fixedSize()
-            }.font(.system(size: 12)).foregroundStyle(.secondary)
+            }.font(.system(size: 12)).foregroundStyle(Color.captionInk)
         }
     }
 

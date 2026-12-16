@@ -17,10 +17,9 @@ struct EpisodeWaveform: View {
     @ObservedObject var deck: Deck
     @FSState private var hover: CGFloat?
     @FSState private var dragging: CGFloat?
-    @Environment(\.colorScheme) private var scheme
     @FocusState private var focused: Bool
 
-    private var accent: Color { scheme == .dark ? Color(red: 1, green: 0.51, blue: 0.33) : .ember }
+    private var accent: Color { .played }
     private var duration: Double { max(0.01, deck.duration) }
 
     var body: some View {

@@ -8,7 +8,7 @@ struct SourcePage:View {
     var body:some View{
         VStack(alignment:.leading,spacing:16){
             HStack{
-                Text("Check your sources").folioTitle(34)
+                Text("Check your sources").folioHeading(34)
                 Spacer()
                 Button("Back",action:vm.home)
                 if vm.pieces.count>1 && vm.pieces.allSatisfy({$0.scanNumber != nil}) {
@@ -28,7 +28,7 @@ struct SourcePage:View {
                                     Text(p.label).lineLimit(2).truncationMode(.middle)
                                     Spacer()
                                     if !p.warning.isEmpty || p.text.isEmpty{Image(systemName:"exclamationmark.circle.fill").foregroundStyle(.orange)}
-                                }.padding(10).contentShape(Rectangle()).background(Color.ember.opacity(i==index ? 0.13:0),in:RoundedRectangle(cornerRadius:8))
+                                }.padding(10).contentShape(Rectangle()).background(i == index ? Color.blueWash : Color.clear,in:RoundedRectangle(cornerRadius:8))
                             }.buttonStyle(.plain)
                         }
                     }
@@ -76,7 +76,7 @@ struct ScriptPage:View{
                                         Text(String(format:"%02d",i+1)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                                         Text(vm.script.sections[i].title).lineLimit(2).multilineTextAlignment(.leading)
                                         Spacer()
-                                    }.padding(11).contentShape(Rectangle()).background(Color.ember.opacity(i==vm.section ? 0.12:0.001),in:RoundedRectangle(cornerRadius:10))
+                                    }.padding(11).contentShape(Rectangle()).background(i == vm.section ? Color.blueWash : Color.clear,in:RoundedRectangle(cornerRadius:10))
                                 }.buttonStyle(.plain)
                             }
                         }
@@ -169,6 +169,7 @@ struct PlayerPage: View {
                         ReaderPane(episode: ep, current: current, deck: deck, tab: $tab, browsing: $browsing,
                                    close: { toggleReader() })
                             .frame(width: usable - width)
+                            .background(Color.panelInk)
                     }
                     .coordinateSpace(name: "folio.player")
                 } else {
@@ -386,9 +387,9 @@ struct PlayerPage: View {
             Button(action: deck.toggle) {
                 Image(systemName: deck.playing ? "pause.fill" : "play.fill")
                     .offset(x: deck.playing ? 0 : 1)
-                    .foregroundStyle(Color.paper)
+                    .foregroundStyle(Color.navy)
                     .frame(width: 56, height: 56)
-                    .background(Color.ink, in: Circle())
+                    .background(Color.tangerine, in: Circle())
             }
             .padding(.horizontal, 14)
             .keyboardShortcut(.space, modifiers: [])
@@ -416,8 +417,9 @@ struct PlayerPage: View {
             Label("Explain that differently", systemImage: "arrow.triangle.2.circlepath")
                 .font(.system(size: 15, weight: .medium))
                 .frame(maxWidth: .infinity, minHeight: 43)
-                .background(Color.ember.opacity(0.09), in: RoundedRectangle(cornerRadius: 13))
-                .overlay(RoundedRectangle(cornerRadius: 13).stroke(Color.ember.opacity(0.28)))
+                .foregroundStyle(Color.lapis)
+                .background(Color.blueWash, in: RoundedRectangle(cornerRadius: 13))
+                .overlay(RoundedRectangle(cornerRadius: 13).stroke(Color.lapis.opacity(0.2)))
         }
         .buttonStyle(.plain)
         .help("Hear a fresh example, then return here")

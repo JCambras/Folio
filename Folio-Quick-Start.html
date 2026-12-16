@@ -1,15 +1,20 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Folio · Make your first podcast</title>
 <style>
-:root{font:16px/1.52 -apple-system,BlinkMacSystemFont,sans-serif;color:#152b3d;background:#e9e6de;--rust:#ad371c}
-*{box-sizing:border-box}body{margin:0}main{max-width:840px;margin:36px auto;background:#fcfaf4;padding:48px 60px;box-shadow:0 9px 55px #14263812}header,footer{display:flex;align-items:center;justify-content:space-between;gap:16px}
-.brand{font:34px Georgia,serif;letter-spacing:-1px;display:flex;align-items:center;gap:12px}.mark{height:35px;width:34px;display:flex;gap:3px;align-items:center}.mark i{width:3px;height:15px;border-radius:2px;background:var(--rust)}.mark i:nth-child(2),.mark i:nth-child(6){height:25px}.mark i:nth-child(3),.mark i:nth-child(5){height:31px}.mark i:nth-child(4){height:21px}
-small,footer{font-size:11.5px;letter-spacing:1.6px;text-transform:uppercase;font-weight:650;color:#52606a}h1,h2{font:normal 46px/1.06 Georgia,serif;letter-spacing:-1.65px;margin:34px 0 12px}h1 em{color:var(--rust)}p{margin:6px 0 0}h2{font-size:24px;letter-spacing:-.55px;margin:0}.intro{font-size:17px;color:#4d5c65;margin:4px 0 23px}
-section{display:grid;grid-template-columns:38px 1fr;border-top:1px solid #d8d7cb;padding:17px 0}strong{font-weight:620}aside{background:#f2ede3;border-radius:12px;padding:18px 23px;margin-top:12px;font-size:14px}aside p+p{margin-top:9px}b{font-size:14px;color:var(--rust);margin-top:3px}kbd{font:500 13px -apple-system,sans-serif;background:#f1eee5;border:1px solid #d8d7cb;border-radius:4px;padding:1px 4px;white-space:nowrap}footer{margin-top:23px;font-size:10px}
+:root{font:16px/1.52 -apple-system,BlinkMacSystemFont,sans-serif;color:var(--ink);background:var(--paper);
+  --ink:#121837;--caption:#525f7a;--paper:#f7f9ff;--panel:#fff;--line:#d1d9eb;
+  --ember:#ba3611;--lapis:#254acd;--lagoon:#006f66;--wash:#e6edff}
+@media screen and (prefers-color-scheme:dark){
+  :root{color-scheme:dark;--ink:#f9faff;--caption:#b4bfdb;--paper:#101429;--panel:#191f39;--line:#333e5b;
+    --ember:#ff9565;--lapis:#97b6ff;--lagoon:#52e5ce;--wash:#1a2953}}
+*{box-sizing:border-box}body{margin:0}main{max-width:840px;margin:36px auto;background:var(--panel);padding:48px 60px;box-shadow:0 9px 55px #10152d12}header,footer{display:flex;align-items:center;justify-content:space-between;gap:16px}
+.brand{font:34px Georgia,serif;letter-spacing:-1px;display:flex;align-items:center;gap:12px}.mark{height:35px;width:34px;display:flex;gap:3px;align-items:center}.mark i{width:3px;height:15px;border-radius:2px;background:#e84915}.mark i:nth-child(2),.mark i:nth-child(6){height:25px;background:#ff7847}.mark i:nth-child(3),.mark i:nth-child(5){height:31px;background:#ffab43}.mark i:nth-child(4){height:21px;background:#ffcf57}
+small,footer{font-size:11.5px;letter-spacing:1.6px;text-transform:uppercase;font-weight:650;color:var(--caption)}h1,h2{font:normal 46px/1.06 Georgia,serif;letter-spacing:-1.65px;margin:34px 0 12px}h1 em{color:var(--ember)}p{margin:6px 0 0}h2{font-size:24px;letter-spacing:-.55px;margin:0}.intro{font-size:17px;color:var(--caption);margin:4px 0 23px}
+section{display:grid;grid-template-columns:38px 1fr;border-top:1px solid var(--line);padding:17px 0}strong{font-weight:620}aside{background:var(--wash);border-radius:12px;padding:18px 23px;margin-top:12px;font-size:14px}aside p strong:first-child{color:var(--lagoon)}aside p+p{margin-top:9px}b{font-size:14px;color:var(--lapis);margin-top:3px}kbd{font:500 13px -apple-system,sans-serif;background:var(--paper);border:1px solid var(--line);border-radius:4px;padding:1px 4px;white-space:nowrap}footer{margin-top:23px;font-size:10px}
 @media(max-width:700px){main{padding:26px 22px;margin:0}small{font-size:10px;letter-spacing:.6px;text-align:right}h1{font-size:37px}section{grid-template-columns:30px 1fr}}
 @page{size:letter;margin:.45in}
-@media print{body{background:white}main{margin:0;padding:0;box-shadow:none}header{margin-bottom:12px}:root{font-size:10.5pt;line-height:1.36}h1{font-size:30pt;margin:24px 0 8px}.intro{font-size:11.5pt;margin-bottom:18px}h2{font-size:15.5pt}section{padding:13px 0;break-inside:avoid}aside{font-size:9.5pt}footer{margin-top:20px}}
+@media print{html,body,main,aside,kbd{background:white}main{margin:0;padding:0;box-shadow:none}header{margin-bottom:12px}:root{font-size:10.5pt;line-height:1.36}h1{font-size:30pt;margin:24px 0 8px}.intro{font-size:11.5pt;margin-bottom:18px}h2{font-size:15.5pt}section{padding:13px 0;break-inside:avoid}aside{font-size:9.5pt}footer{margin-top:20px}}
 </style></head><body><main>
-<header><div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>Folio</div><small>Quick start &nbsp; / &nbsp; Mac 1.1</small></header>
+<header><div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>Folio</div><small>Quick start &nbsp; / &nbsp; Mac 1.2</small></header>
 <h1>What can you learn <em>on the way?</em></h1>
 <p class="intro">Quit any earlier version, open the disk image, drag Folio into Applications and open the app. Choose <strong>Play sample</strong> for a 92-second lesson about six lunch bills and a very expensive order of oysters.</p>
 <section><b>01</b><div><h2>Give the hosts something to teach.</h2>

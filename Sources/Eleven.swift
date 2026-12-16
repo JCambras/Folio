@@ -269,21 +269,18 @@ struct VoiceSettings: View {
     @ElevenState private var player: AVAudioPlayer?
     @ElevenState private var allowance = ""
 
-    private var vermilion: Color { scheme == .dark ? Color(red:1,green:0.57,blue:0.4) : Color(red:0.72,green:0.24,blue:0.11) }
-    private var paper: Color { scheme == .dark ? Color(red:0.115,green:0.13,blue:0.16) : Color(red:0.982,green:0.974,blue:0.951) }
-    private var ink: Color { scheme == .dark ? .white : Color(red:0.09,green:0.15,blue:0.22) }
+    private var vermilion: Color { .ember }
+    private var paper: Color { .paper }
+    private var ink: Color { .ink }
     private var candidate: String { typedKey.trimmingCharacters(in:.whitespacesAndNewlines) }
 
     var body: some View {
         VStack(alignment:.leading, spacing:18) {
             HStack(alignment:.center) {
-                VStack(alignment:.leading,spacing:4) {
-                    Text("FOLIO     /     SOUND").font(.system(size:10, weight:.bold)).tracking(1.7).foregroundStyle(vermilion)
-                    Text("Voice settings").font(.system(size:33,weight:.medium,design:.serif)).tracking(-0.8)
-                }
+                Text("Voice settings").folioHeading(32)
                 Spacer()
                 Button("Done") { dismiss() }
-                    .keyboardShortcut(.defaultAction).buttonStyle(.bordered).controlSize(.large)
+                    .keyboardShortcut(.defaultAction).buttonStyle(InkButton(small: true))
                     .disabled(testing || (cloudTab && !candidate.isEmpty))
             }
             Picker("Voice provider", selection:Binding(get:{cloudTab},set:{ selectProvider($0) })) {

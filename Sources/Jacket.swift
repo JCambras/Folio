@@ -8,7 +8,7 @@ struct Jacket {
     var title = ""
     var palette = Int.random(in: 1...4)
 
-    var key: String { "print/\(palette)/\(printID.uuidString)" }
+    var key: String { "color/\(palette)/\(printID.uuidString)" }
     var customTitle: String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     static func suggestion(_ items: [InputItem]) -> String {
@@ -59,7 +59,7 @@ struct JacketEditor: View {
     private let labels = ["Canyon", "Fir", "Plum", "Harbor", "Ochre"]
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Your cover").folioTitle(26)
+            Text("Your cover").folioHeading(26)
             TextField(suggestion, text: $jacket.title)
                 .textFieldStyle(.roundedBorder).controlSize(.large).focused($editing)
                 .accessibilityLabel("Episode title")
@@ -74,11 +74,11 @@ struct JacketEditor: View {
                         jacket.palette = i
                     } label: {
                         VStack(spacing: 6) {
-                            Landscape(seed: "print/\(i)/\(jacket.printID.uuidString)")
+                            Landscape(seed: "color/\(i)/\(jacket.printID.uuidString)")
                                 .frame(width: 54, height: 53)
                                 .clipShape(RoundedRectangle(cornerRadius: 9))
                                 .overlay {
-                                    RoundedRectangle(cornerRadius: 11).stroke(jacket.palette == i ? Color.ember : .clear, lineWidth: 2).padding(-3)
+                                    RoundedRectangle(cornerRadius: 11).stroke(jacket.palette == i ? Color.lapis : .clear, lineWidth: 2).padding(-3)
                                 }
                             Text(labels[i]).font(.caption).foregroundStyle(jacket.palette == i ? Color.ink : .secondary)
                         }

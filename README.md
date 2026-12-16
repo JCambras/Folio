@@ -10,11 +10,15 @@ Drop in your material, choose a duration and press Return. Folio reads the sourc
 - **Listen actively.** Jump between chapters, check the source of a claim, or choose **Explain that differently** to hear another example and come back to your place.
 - **Keep the result.** Save an MP3, a transcript or a listening guide with recall questions. Reopen drafts and make another cut from the same sources.
 
-## Inside Folio 1.1
+## Inside Folio 1.2
 
-![An episode takes shape as soon as you drop in a source.](Design/Studio.png)
+![Folio Studio in dark mode with the sample episode.](Design/Studio.png)
 
-Select **Edit cover** to choose from five landscapes and give your episode a title. Leave the title blank for an automatic one. The artwork follows the episode from Studio to the player and library. **Export → Save MP3** embeds the cover and host byline. **Save cover image** produces a 1200 × 1200 PNG.
+Orange marks the main action. Blue shows the selected duration and mint confirms that your material is ready. Ellis and June each have their own color in Host Studio and the transcript.
+
+![A new episode with the Fir cover and one source ready in light mode.](Design/Loaded.png)
+
+Select **Edit cover** to choose from five landscapes and give your episode a title. Version 1.2 brightens each landscape for new episodes and preserves your saved covers. Leave the title blank for an automatic one. The artwork follows the episode from Studio to the player and library. **Export → Save MP3** embeds the cover and host byline. **Save cover image** produces a 1200 × 1200 PNG.
 
 | Host Studio | Episodes |
 | --- | --- |
@@ -79,10 +83,10 @@ Tests/LongCut.swift is an additional two-stage integration test for pre-rendered
 Run `bash Tests/Scenes/render.sh` for the core screens. For the complete matrix, run the following from the project root.
 
 ```sh
-bash Tests/Scenes/render.sh build/scenes studio loaded reader player library options cover guide chapters sources script working welcome
+bash Tests/Scenes/render.sh build/scenes studio loaded hosts host-start reader player library options cover guide chapters sources script working welcome
 ```
 
-This renders synthetic episodes at 800 × 628 and 1110 × 738 in both color schemes without taking over your desktop. It also checks cover retention, undo, seek boundaries, printed image dimensions, MP3 tags and exported duration. The app uses SwiftUI and AppKit for these interfaces. It has no additional package manager requirement.
+This renders synthetic episodes at 800 × 628 and 1110 × 738 in both color schemes without taking over your desktop. The 736 × 628 Host Studio sheet is shown before and after importing ten fictional transcripts. It also checks cover retention, undo, seek boundaries, printed image dimensions, MP3 tags and exported duration. The app uses SwiftUI and AppKit for these interfaces. It has no additional package manager requirement.
 
 ## Verification notes from development
 

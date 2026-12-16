@@ -5,7 +5,7 @@ import SwiftUI
 /// episodes and credentials. No screenshots of the Mac desktop are taken.
 @main @MainActor
 enum SceneChecks {
-    static let scenes = ["studio", "loaded", "player", "reader", "library", "options"]
+    static let scenes = ["studio", "loaded", "hosts", "player", "reader", "library", "options"]
     static let tabs = ["reader":"Transcript", "guide":"Guide", "sources":"Sources", "chapters":"Chapters"]
     static let sizes = [(1110, 738), (800, 628)]
 
@@ -33,7 +33,7 @@ enum SceneChecks {
 
         let out = URL(fileURLWithPath:CommandLine.arguments[1], isDirectory:true)
         let selected = CommandLine.arguments.count > 2 ? Array(CommandLine.arguments.dropFirst(2)) : scenes
-        let allowed = scenes + ["cover", "guide", "chapters", "sources", "script", "working", "welcome"]
+        let allowed = scenes + ["host-start", "cover", "guide", "chapters", "sources", "script", "working", "welcome"]
         guard selected.allSatisfy(allowed.contains) else { throw FolioError("Choose from \(allowed.joined(separator:", ")).") }
         let preferences = UserDefaults.standard
         let domain = "FolioScenes"
@@ -74,7 +74,7 @@ enum SceneChecks {
             book.created = demo.created.addingTimeInterval(86400 * Double(index+1))
             book.draft.title = title
             book.sample = false
-            book.jacketID = "print/\(index+1)/\(book.id.uuidString)"
+            book.jacketID = "color/\(index+1)/\(book.id.uuidString)"
             book.filename = nil
             book.voiceNote = "Mac voices"
             book.options.seconds = 600
@@ -86,6 +86,7 @@ enum SceneChecks {
         vm.library = shelf.reversed() + [demo]
 
         print("Rendering scenes…"); fflush(stdout)
+        let references = selected.contains("hosts") ? try hostTranscripts() : []
         for scene in selected {
             preferences.set(tabs[scene] != nil,forKey:"readerOpen")
             preferences.set(tabs[scene] ?? "Transcript",forKey:"readerTab")
@@ -108,14 +109,15 @@ enum SceneChecks {
             switch scene {
             case "library": seeds = vm.library.map(\.key)
             case "loaded": seeds = [vm.jacket.key]
-            case "cover": seeds = (0..<5).map { "print/\($0)/\(vm.jacket.printID.uuidString)" }
-            case "script", "options": seeds = []
+            case "cover": seeds = (0..<5).map { "color/\($0)/\(vm.jacket.printID.uuidString)" }
+            case "script", "options", "hosts", "host-start": seeds = []
             default: seeds = [demo.key]
             }
             for seed in seeds {
                 guard await FolioPrintShop.shared.cover(seed) != nil else { throw FolioError("Could not render artwork.") }
             }
-            for (width,height) in sizes {
+            let sheet = scene == "hosts" || scene == "host-start"
+            for (width,height) in (sheet ? [(736, 628)] : sizes) {
                 for dark in [true,false] {
                     let name = "\(scene)-\(width)-\(dark ? "dark" : "light").png"
                     let size = NSSize(width:width,height:height)
@@ -123,16 +125,42 @@ enum SceneChecks {
                     NSApp.appearance = NSAppearance(named:appearance)
                     let content: AnyView
                     switch scene {
+                    case "hosts", "host-start":
+                        content = AnyView(PersonaStudio(selected: .constant(nil), initialFiles: scene == "hosts" ? references : []))
                     case "options": content = AnyView(OtherPanel(vm:vm,panel:.options))
                     case "cover": content = AnyView(JacketEditor(jacket:.constant(vm.jacket),suggestion:vm.jacketTitle))
                     default: content = AnyView(RootView(vm:vm))
                     }
                     let view = content.environment(\.colorScheme,dark ? .dark : .light).frame(width:size.width,height:size.height).background(Color.paper)
-                    try await capture(view, size:size, destination:out.appendingPathComponent(name))
+                    try await capture(view, size:size, destination:out.appendingPathComponent(name),
+                                      settle: scene == "hosts" ? .milliseconds(900) : .milliseconds(270))
                     print(name)
                     fflush(stdout)
                 }
             }
+        }
+    }
+
+    /// Exercise the live file import and speaker analysis in the isolated test directory.
+    static func hostTranscripts() throws -> [URL] {
+        let subjects = [
+            "a train timetable", "a shelf of library books", "a school garden", "a crowded bus",
+            "a pair of running shoes", "a bowl of cherries", "a weather balloon", "a pocket watch",
+            "a roll of film", "a chessboard"
+        ]
+        precondition(subjects.count == 10 && Set(subjects).count == 10)
+        return try subjects.enumerated().map { i, subject in
+            let file = FolioPaths.root.appendingPathComponent("Reference-\(i + 1).txt")
+            let dialogue = """
+            Host: What can \(subject) teach us about measuring change?
+            Guest: First we decide what to count. A surprising result can disappear when we measure the right thing.
+            Host: Which numbers would change your mind?
+            Guest: Imagine running the experiment twice, changing only one detail.
+            Host: What should we try tomorrow?
+            Guest: For example, predict the result, then look at the data. See how close you came.
+            """
+            try dialogue.write(to: file, atomically: true, encoding: .utf8)
+            return file
         }
     }
 
@@ -145,6 +173,12 @@ enum SceneChecks {
         local.jacket.title = "  Measuring the middle  "
         local.jacket.palette = 2
         let originalKey = local.jacket.key
+        precondition(originalKey.hasPrefix("color/2/"))
+        var classic = sample
+        classic.sample = false
+        classic.jacketID = "print/2/\(local.jacket.printID.uuidString)"
+        let decoded = try JSONDecoder().decode(Episode.self, from: JSONEncoder().encode(classic))
+        precondition(decoded.key == classic.jacketID)
         local.priorItems = local.items
         local.items = []
         local.undoMove()
@@ -183,7 +217,7 @@ enum SceneChecks {
         try FileManager.default.copyItem(at:source,to:episode.file!)
     }
 
-    static func capture<Content:View>(_ content:Content, size:NSSize, destination:URL) async throws {
+    static func capture<Content:View>(_ content:Content, size:NSSize, destination:URL, settle:Duration) async throws {
         let frame = NSRect(origin:.zero,size:size)
         let window = NSWindow(contentRect:frame, styleMask:.borderless, backing:.buffered, defer:false)
         window.isReleasedWhenClosed = false
@@ -192,8 +226,8 @@ enum SceneChecks {
         hosted.frame = frame
         window.contentView = hosted
         hosted.layoutSubtreeIfNeeded()
-        // Let cached covers load and SwiftUI finish its first layout pass.
-        try await Task.sleep(for:.milliseconds(270))
+        // Host Studio also parses ten files and transitions to the host cards.
+        try await Task.sleep(for: settle)
         hosted.layoutSubtreeIfNeeded()
         guard let rep = hosted.bitmapImageRepForCachingDisplay(in:hosted.bounds) else {
             throw FolioError("AppKit could not allocate a capture surface.")

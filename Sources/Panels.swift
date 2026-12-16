@@ -28,7 +28,7 @@ struct OtherPanel:View {
     var body:some View{
         VStack(alignment:.leading,spacing:19){
             HStack{
-                Text(heading).folioTitle(30)
+                Text(heading).folioHeading(30)
                 Spacer()
                 Button{vm.panel=nil}label:{Image(systemName:"xmark.circle.fill").font(.title2).foregroundStyle(.secondary)}.buttonStyle(.plain).keyboardShortcut(.cancelAction).accessibilityLabel("Close")
             }

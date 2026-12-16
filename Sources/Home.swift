@@ -2,42 +2,26 @@ import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
 
-extension Color {
-    static let ember=Color(red:0.80,green:0.275,blue:0.14)
-    static let navy=Color(red:0.078,green:0.143,blue:0.208)
-    static let cream=Color(red:0.977,green:0.967,blue:0.938)
-    static let border=Color.secondary.opacity(0.22)
-    static var paper:Color{Color(nsColor:NSColor(name:nil){ app in app.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua ? NSColor(srgbRed:0.092,green:0.105,blue:0.132,alpha:1): NSColor(srgbRed:0.977,green:0.967,blue:0.942,alpha:1)})}
-    static var ink:Color{Color(nsColor:NSColor(name:nil){ app in app.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua ? NSColor(srgbRed:0.968,green:0.948,blue:0.91,alpha:1) : NSColor(srgbRed:0.085,green:0.145,blue:0.205,alpha:1)})}
-}
 extension View {
     func folioTitle(_ size:CGFloat=40)->some View{self.font(.system(size:size,weight:.medium,design:.serif)).tracking(-size*0.038)}
     func eyebrow()->some View{self.font(.system(size:10.5,weight:.bold)).tracking(1.5).textCase(.uppercase)}
-    func insetCard(_ pad:CGFloat=16)->some View{self.padding(pad).background(.background.opacity(0.62),in:RoundedRectangle(cornerRadius:15)).overlay(RoundedRectangle(cornerRadius:15).stroke(Color.border))}
-}
-struct InkButton:ButtonStyle{
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.isEnabled) private var enabled
-    var small=false
-    func makeBody(configuration:Configuration)->some View{
-        configuration.label.font(.system(size:small ? 14:17,weight:.semibold)).foregroundStyle(scheme == .dark ? Color.navy:Color.white)
-            .padding(.horizontal,small ? 17:22).frame(maxWidth:small ? nil:.infinity,minHeight:small ? 41:55)
-            .background(scheme == .dark ? Color.cream : Color.navy,in:RoundedRectangle(cornerRadius:small ? 12:16))
-            .opacity(enabled ? (configuration.isPressed ? 0.76:1):0.42)
-    }
+    func insetCard(_ pad:CGFloat=16)->some View{self.padding(pad).background(Color.panelInk,in:RoundedRectangle(cornerRadius:15)).overlay(RoundedRectangle(cornerRadius:15).stroke(Color.border))}
 }
 struct BookMark:View {
     var body:some View{
         Canvas{ctx,size in
-            var path=Path()
-            for i in 0...6{
-                let j=abs(i-3)
-                let x=CGFloat(i)*size.width/7+size.width/14
-                let top=CGFloat([12,8,5,8][j])/34.0
-                let end=CGFloat([31,28,25,23][j])/34.0
-                path.move(to:.init(x:x,y:size.height*top));path.addLine(to:.init(x:x,y:size.height*end))
+            let bars: [Color] = [.printInk(0xFB5038), .printInk(0xFF633D), .tangerine,
+                                 .printInk(0xFFA526), .tangerine, .printInk(0xFF633D), .printInk(0xFB5038)]
+            for (i, bar) in bars.enumerated() {
+                let j = abs(i - 3)
+                let x = (CGFloat(i) + 0.5) * size.width / 7
+                let y = CGFloat([12, 8, 5, 8][j]) * size.height / 34
+                let end = CGFloat([31, 28, 25, 23][j]) * size.height / 34
+                var line = Path()
+                line.move(to: CGPoint(x: x, y: y))
+                line.addLine(to: CGPoint(x: x, y: end))
+                ctx.stroke(line, with: .color(bar), style: .init(lineWidth: size.width * 0.092, lineCap: .round))
             }
-            ctx.stroke(path,with:.color(.ember),style:.init(lineWidth:size.width*0.087,lineCap:.round))
         }.frame(width:39,height:34).accessibilityHidden(true)
     }
 }
@@ -68,7 +52,7 @@ struct Cover:View{
                             if let action {
                                 Button(action:action){
                                     HStack(spacing:11) {
-                                        Image(systemName:"play.fill").font(.system(size:15)).foregroundStyle(Color.navy).frame(width:42,height:42).background(.white,in:Circle())
+                                        Image(systemName:"play.fill").font(.system(size:15)).foregroundStyle(Color.navy).frame(width:42,height:42).background(Color.sun,in:Circle())
                                         Text("Play sample").font(.system(size:15,weight:.semibold))
                                         Text(subtitle).foregroundStyle(.white.opacity(0.74)).font(.system(size:13))
                                     }
@@ -84,7 +68,6 @@ struct Cover:View{
 struct RootView:View{
     @ObservedObject var vm:Studio
     @FSState private var dropping=false
-    @Environment(\.colorScheme) var scheme
     var body:some View{
         VStack(spacing:0){
             header
@@ -103,8 +86,8 @@ struct RootView:View{
             }.frame(maxWidth:.infinity,maxHeight:.infinity)
         }.frame(minWidth:800,minHeight:628)
         .background(Color.paper.ignoresSafeArea()).foregroundStyle(Color.ink)
-        .tint(scheme == .dark ? .orange:.ember)
-        .overlay{if dropping{RoundedRectangle(cornerRadius:22).stroke(Color.ember,lineWidth:3).padding(8).allowsHitTesting(false)}}
+        .tint(Color.lapis)
+        .overlay{if dropping{RoundedRectangle(cornerRadius:22).stroke(Color.lapis,lineWidth:3).padding(8).allowsHitTesting(false)}}
         .dropDestination(for:URL.self){urls,_ in guard !vm.active,vm.panel==nil,!urls.isEmpty else{return false};vm.accept(urls);return true}isTargeted:{dropping=$0}
         .onReceive(NotificationCenter.default.publisher(for:NSApplication.willTerminateNotification)){_ in vm.shutdown()}
         .sheet(item:$vm.panel,onDismiss:{vm.closeAside()}){p in
@@ -128,33 +111,64 @@ struct RootView:View{
             nav("Host Studio","person.2",vm.panel == .shows){vm.shows()}
             nav("Episodes","books.vertical",vm.page == .library || vm.page == .play || vm.page == .script){vm.openEpisodes()}
             Divider().frame(height:22)
-            Button(action:{vm.openVoices()}){Label("Voices",systemImage:"waveform").padding(.horizontal,14).frame(height:35).background(.background.opacity(0.6),in:Capsule()).overlay(Capsule().strokeBorder(Color.border))}
+            Button(action:{vm.openVoices()}){Label("Voices",systemImage:"waveform").padding(.horizontal,14).frame(height:35).background(Color.panelInk,in:RoundedRectangle(cornerRadius:10)).overlay(RoundedRectangle(cornerRadius:10).strokeBorder(Color.border))}
                 .buttonStyle(.plain).help("Local voices or ElevenLabs")
         }.font(.system(size:14,weight:.medium)).padding(.horizontal,34).frame(height:73).disabled(vm.active)
     }
     func nav(_ label:String,_ image:String,_ selected:Bool,_ action:@escaping ()->Void)->some View{
         Button(action:action){
             Label(label,systemImage:image)
-                .foregroundStyle(selected ? Color.ink:Color.ink.opacity(0.72))
+                .foregroundStyle(selected ? Color.lapis : Color.captionInk)
                 .fontWeight(selected ? .semibold : .medium)
                 .padding(.vertical, 9).padding(.horizontal, 12)
-                .background(Color.ink.opacity(selected ? 0.075 : 0.001), in: Capsule())
+                .background(selected ? Color.blueWash : Color.clear, in: RoundedRectangle(cornerRadius: 10))
+                .contentShape(Rectangle())
         }
             .buttonStyle(.plain)
     }
 }
-struct FileStack:View{
-    var expanded:Bool
-    @Environment(\.accessibilityReduceMotion) var reduced
-    var body:some View{
-        HStack(spacing:-20){
-            tile(.init(red:1,green:0.81,blue:0.66),"photo.fill",.ember).rotationEffect(.degrees(expanded ? -23:-15)).offset(x:expanded ? -6:0,y:5)
-            tile(.cream,"text.alignleft",.navy).zIndex(1).offset(y:-4)
-            tile(.navy,"play.rectangle.fill",.white).rotationEffect(.degrees(expanded ? 23:15)).offset(x:expanded ? 6:0,y:5)
-        }.accessibilityHidden(true).animation(reduced ? nil:.easeInOut(duration:0.19),value:expanded)
-    }
-    func tile(_ color:Color,_ glyph:String,_ ink:Color)->some View{
-        Image(systemName:glyph).font(.system(size:22,weight:.medium)).foregroundStyle(ink).frame(width:46,height:56).background(color,in:RoundedRectangle(cornerRadius:7)).overlay(RoundedRectangle(cornerRadius:7).stroke(.white,lineWidth:2)).shadow(color:.black.opacity(0.17),radius:3,y:3)
+struct FileStack: View {
+    var expanded: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    private var fan: CGFloat { expanded ? 7 : 0 }
+
+    var body: some View {
+        let tile = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        ZStack {
+            // Carry the same sun and mountain silhouette into the small photo.
+            ZStack(alignment: .topLeading) {
+                Color.tangerine
+                Circle().fill(Color.sun).frame(width: 19).offset(x: 6, y: 8)
+                Path { path in
+                    path.move(to: .init(x: 0, y: 37))
+                    path.addLine(to: .init(x: 13, y: 26))
+                    path.addLine(to: .init(x: 22, y: 34))
+                    path.addLine(to: .init(x: 37, y: 17))
+                    path.addLine(to: .init(x: 48, y: 28))
+                    path.addLine(to: .init(x: 48, y: 56))
+                    path.addLine(to: .init(x: 0, y: 56))
+                    path.closeSubpath()
+                }.fill(Color.navy)
+            }
+            .frame(width: 46, height: 54).clipShape(tile).overlay(tile.strokeBorder(.white, lineWidth: 2))
+            .rotationEffect(.degrees(-17 - fan)).offset(x: -32 - fan, y: 3)
+            Image(systemName: "play.fill").font(.system(size: 20, weight: .bold))
+                .foregroundStyle(.white).offset(x: 3).frame(width: 46, height: 54)
+                .background(Color.cobalt, in: tile).overlay(tile.strokeBorder(.white, lineWidth: 2))
+                .rotationEffect(.degrees(17 + fan)).offset(x: 32 + fan, y: 3)
+            VStack(alignment: .leading, spacing: 4) {
+                Rectangle().fill(Color.tangerine).frame(width: 17, height: 5).padding(.bottom, 2)
+                ForEach(0..<4, id: \.self) { i in
+                    Capsule().fill(Color.navy).frame(width: i == 3 ? 18 : 28, height: 2)
+                }
+            }
+            .frame(width: 46, height: 55).background(.white, in: tile)
+            .shadow(color: Color.navy.opacity(0.15), radius: 3, y: 1).offset(y: -3 - fan * 0.45)
+        }
+        .frame(width: 118, height: 56)
+        .shadow(color: Color.navy.opacity(0.16), radius: 4, y: 3)
+        .accessibilityHidden(true)
+        .animation(reduced ? nil : .easeInOut(duration: 0.19), value: expanded)
     }
 }
 struct CreatePage: View {
@@ -163,7 +177,6 @@ struct CreatePage: View {
     @FSState private var hovered = false
     @FSState private var editingCover = false
     @Environment(\.accessibilityReduceMotion) private var reduced
-    @Environment(\.colorScheme) private var scheme
     @AppStorage("useEleven") private var online = false
     @AppStorage("style") private var mode = "Conversation"
     @AppStorage("solo") private var solo = false
@@ -173,7 +186,7 @@ struct CreatePage: View {
     private var hostA: String { vm.profile?.hostA ?? "Ellis" }
     private var hostB: String { vm.profile?.hostB ?? "June" }
     private var hosts: String { solo ? hostA : hostA + " & " + hostB }
-    private var accent: Color { scheme == .dark ? .init(red: 1, green: 0.55, blue: 0.37) : .ember }
+    private var dropAccent: Color { hasMaterial ? .lagoon : .lapis }
     private var time: String { vm.seconds % 60 == 0 ? "\(vm.seconds / 60) min" : stamp(Double(vm.seconds)) }
 
     var body: some View {
@@ -210,7 +223,7 @@ struct CreatePage: View {
                 .frame(width: w, height: w)
                 .animation(reduced ? nil : .smooth(duration: 0.43), value: hasMaterial)
                 VStack(alignment: .leading, spacing: compact ? 13 : 19) {
-                    Text("Make a podcast").folioTitle(compact ? 40 : 49)
+                    Text("Make a podcast").folioHeading(compact ? 38 : 48)
                         .lineLimit(1).minimumScaleFactor(0.76)
                     dropZone(compact)
                     duration
@@ -221,10 +234,10 @@ struct CreatePage: View {
                                 .lineLimit(1).minimumScaleFactor(0.73)
                         }.buttonStyle(InkButton()).keyboardShortcut(.defaultAction)
                         if !vm.note.isEmpty {
-                            Text(vm.note).font(.callout).foregroundStyle(.secondary).lineLimit(2)
+                            Text(vm.note).font(.callout).foregroundStyle(Color.captionInk).lineLimit(2)
                         } else {
                             Label(online ? "ElevenLabs · Your credit allowance applies" : "On this Mac · No credits needed", systemImage: online ? "waveform" : "lock")
-                                .font(.system(size: 12)).foregroundStyle(.secondary)
+                                .font(.system(size: 12)).foregroundStyle(Color.captionInk)
                         }
                     }
                 }.frame(width: min(467, available - w))
@@ -253,34 +266,34 @@ struct CreatePage: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(hosts).font(.system(size: 15, weight: .semibold))
                         Text(vm.profile?.name ?? (compact ? "Customize hosts" : "Shape your hosts with transcripts"))
-                            .font(.system(size: 12.5)).foregroundStyle(.secondary)
+                            .font(.system(size: 12.5)).foregroundStyle(Color.captionInk)
                     }.lineLimit(1)
                     Spacer(minLength: 4)
-                    Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
+                    Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(Color.captionInk)
                 }.padding(.horizontal, 13).frame(height: compact ? 53 : 62).contentShape(Rectangle())
             }.buttonStyle(.plain).help("Open Host Studio to build a show from up to ten transcripts")
             Divider().padding(.horizontal, 14)
             Button { vm.panel = .options } label: {
                 HStack(spacing: 10) {
-                    Image(systemName: "slider.horizontal.3").foregroundStyle(accent).frame(width: 20)
+                    Image(systemName: "slider.horizontal.3").foregroundStyle(Color.lapis).frame(width: 20)
                     Text(mode).fontWeight(.medium).lineLimit(1)
                     Spacer(minLength: 2)
-                    Text(level).foregroundStyle(.secondary).lineLimit(1)
-                    Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
+                    Text(level).foregroundStyle(Color.captionInk).lineLimit(1)
+                    Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(Color.captionInk)
                 }.padding(.horizontal, 13).frame(height: compact ? 37 : 42).contentShape(Rectangle())
             }.buttonStyle(.plain).font(.system(size: 13.5)).help("Format, focus, listening level and script review")
         }
-        .background(Color.ink.opacity(0.035), in: RoundedRectangle(cornerRadius: 15))
-        .overlay(RoundedRectangle(cornerRadius: 15).stroke(Color.border.opacity(0.66)))
+        .background(Color.panelInk, in: RoundedRectangle(cornerRadius: 15))
+        .overlay(RoundedRectangle(cornerRadius: 15).stroke(Color.border))
     }
 
     private func lengthButton(_ label: String, _ on: Bool, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(label).font(.system(size: 13.5, weight: on ? .semibold : .regular)).lineLimit(1).minimumScaleFactor(0.83)
+            Text(label).font(.system(size: 13.5, weight: on ? .bold : .medium)).lineLimit(1).minimumScaleFactor(0.83)
                 .frame(maxWidth: .infinity, minHeight: 39)
-                .foregroundStyle(on ? accent : Color.ink)
-                .background(Color.ember.opacity(on ? 0.12 : 0.001), in: RoundedRectangle(cornerRadius: 11))
-                .overlay(RoundedRectangle(cornerRadius: 11).stroke(on ? accent : Color.border, lineWidth: on ? 1.5 : 1))
+                .foregroundStyle(on ? Color.white : Color.ink)
+                .background(on ? Color.cobalt : Color.panelInk, in: RoundedRectangle(cornerRadius: 11))
+                .overlay(RoundedRectangle(cornerRadius: 11).stroke(on ? Color.cobalt : Color.border))
         }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
     }
 
@@ -291,21 +304,21 @@ struct CreatePage: View {
             VStack(spacing: 6) {
                 if hasMaterial {
                     Image(systemName: "checkmark.circle.fill").font(.system(size: 26, weight: .medium))
-                        .foregroundStyle(Color(red: 0.25, green: 0.61, blue: 0.53)).padding(.bottom, 4)
+                        .foregroundStyle(Color.lagoon).padding(.bottom, 4)
                     Text(vm.items.count == 1 ? vm.items[0].label : "\(vm.items.count) sources added")
                         .font(.system(size: 16, weight: .semibold)).lineLimit(1).truncationMode(.middle)
-                    Text("Review, reorder or add more").foregroundStyle(.secondary)
+                    Text("Review, reorder or add more").foregroundStyle(Color.lagoon)
                 } else {
                     FileStack(expanded: hovered || dropping).scaleEffect(compact ? 0.84 : 0.96).padding(.bottom, compact ? 0 : 7)
                     Text("Drop a video or book pages").font(.system(size: compact ? 16 : 17, weight: .semibold))
-                    Text("Choose files  ·  Paste with ⌘V").foregroundStyle(.secondary)
+                    Text("Choose files  ·  Paste with ⌘V").foregroundStyle(Color.lapis).fontWeight(.medium)
                 }
             }
             .font(.system(size: 13)).padding(.horizontal, 15).frame(maxWidth: .infinity, minHeight: compact ? 127 : 156)
-            .background(.background.opacity(0.55), in: RoundedRectangle(cornerRadius: 18))
-            .background(accent.opacity(dropping ? 0.18 : 0), in: RoundedRectangle(cornerRadius: 18))
-            .overlay(RoundedRectangle(cornerRadius: 18).stroke(hovered || dropping ? accent : Color.secondary.opacity(0.5),
-                style: StrokeStyle(lineWidth: 1.2, dash: hasMaterial ? [] : [5, 4])))
+            .background(hasMaterial ? Color.mintWash : Color.blueWash, in: RoundedRectangle(cornerRadius: 18))
+            .overlay(dropAccent.opacity(dropping ? 0.12 : 0), in: RoundedRectangle(cornerRadius: 18))
+            .overlay(RoundedRectangle(cornerRadius: 18).stroke(dropAccent.opacity(hovered || dropping ? 1 : hasMaterial ? 0.25 : 0.55),
+                style: StrokeStyle(lineWidth: hovered || dropping ? 1.7 : 1.15, dash: hasMaterial ? [] : [6, 4])))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain).onHover { hovered = $0 }
@@ -333,7 +346,7 @@ struct WorkPage: View {
                         .padding(15).frame(width: 209, alignment: .leading)
                 }
                 .shadow(color: Color.black.opacity(0.16), radius: 11, y: 7)
-            Text(vm.loading).folioTitle(30).multilineTextAlignment(.center)
+            Text(vm.loading).folioHeading(30).multilineTextAlignment(.center)
                 .lineLimit(3).minimumScaleFactor(0.77).frame(maxWidth: 650)
                 .contentTransition(reduced ? .identity : .opacity)
             if let progress = vm.progress {
@@ -341,7 +354,7 @@ struct WorkPage: View {
             } else {
                 ProgressView().controlSize(.small)
             }
-            Text("You can use other apps while Folio works.").foregroundStyle(.secondary)
+            Text("You can use other apps while Folio works.").foregroundStyle(Color.captionInk)
             Button("Cancel", action: vm.stop).keyboardShortcut(.cancelAction).controlSize(.large)
         }.padding()
     }

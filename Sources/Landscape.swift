@@ -75,6 +75,25 @@ enum FolioArtwork {
             terrain:[0xe7824c,0xd26037,0xb24437,0x883244,0x612d44,0x442638,0x302239,0x211e2d],
             water:[0xffc66d,0xe38553,0x88394b],reflection:0xffeb9f,contour:0xffb583)
     ]
+    // The prefix is part of the saved episode. Keep the original plates above
+    // for existing covers and use the brighter series for new episodes.
+    private static let colorInks = [
+        Ink(sky:[0xffdf8b,0xffc36a,0xff9261,0xff6358], sun:[0xff5428,0xff311e,0xf51e3c],
+            terrain:[0xff7955,0xe9514d,0xb53160,0x67359b,0x363094,0x222271,0x172161,0x10193e],
+            water:[0xffb955,0xff7063,0x493188],reflection:0xffed99,contour:0xdcacff),
+        Ink(sky:[0xa3f0ef,0xffed96,0xffbe60,0xfa8755], sun:[0xff752b,0xff4828,0xff2534],
+            terrain:[0xffab64,0x54cec1,0x0ba9a1,0x087782,0x005877,0x093e61,0x072c51,0x081d37],
+            water:[0xffdb68,0x19d4bb,0x046385],reflection:0xfff69f,contour:0x8ef8dd),
+        Ink(sky:[0xcdbeff,0xa58aea,0xff80b5,0xff9858], sun:[0xff875d,0xee4941,0xe9413a],
+            terrain:[0xff7b90,0xdb5698,0xac46ac,0x7036bd,0x552694,0x381b75,0x251956,0x171444],
+            water:[0xffbb70,0xf2569c,0x5132bb],reflection:0xffdbaf,contour:0xffb5f1),
+        Ink(sky:[0x8dd1ff,0x65cbff,0x7fe5fa,0xffebac], sun:[0xfffa8b,0xffca32,0xff721b],
+            terrain:[0x60ccff,0x2ea7ff,0x326bf7,0x2b4bcc,0x2233a6,0x142e82,0x141e59,0x0a1540],
+            water:[0xffe38b,0x38d4ff,0x394de4],reflection:0xfff7ca,contour:0x85eaff),
+        Ink(sky:[0xffef9f,0xffd034,0xff9b33,0xff6541], sun:[0xfffee4,0xffef8a,0xffc951],
+            terrain:[0xff853c,0xfa5726,0xea3740,0xba214f,0x81204f,0x501b50,0x311846,0x211338],
+            water:[0xffff8a,0xff7934,0x9e2653],reflection:0xffffad,contour:0xffb783)
+    ]
     static let space = CGColorSpace(name: CGColorSpace.sRGB)!
     static func color(_ rgb: Int, _ alpha: Double = 1) -> CGColor {
         CGColor(srgbRed: Double(rgb>>16&255)/255, green: Double(rgb>>8&255)/255,
@@ -211,17 +230,19 @@ enum FolioArtwork {
         guard let c = bitmap(size:width) else { return nil }
         let isSample = seed == "sample" || seed == "" || icon
         var rng = Random(n:isSample ? 28477 : seed.utf8.reduce(UInt32(2166136261)){ ($0 ^ UInt32($1)) &* 16777619 })
-        let choice = seed.hasPrefix("print/") ? Int(seed.split(separator: "/").dropFirst().first ?? "") : nil
+        let colorful = !icon && (seed == "sample" || seed.hasPrefix("color/"))
+        let series = colorful ? colorInks : inks
+        let choice = (seed.hasPrefix("print/") || seed.hasPrefix("color/")) ? Int(seed.split(separator: "/").dropFirst().first ?? "") : nil
         var detail = rng
-        let base = isSample ? 0 : Int(rng.next() * Double(inks.count))
-        let ink = inks[choice.flatMap { inks.indices.contains($0) ? $0 : nil } ?? base]
+        let base = isSample ? 0 : Int(rng.next() * Double(series.count))
+        let ink = series[choice.flatMap { series.indices.contains($0) ? $0 : nil } ?? base]
         let sunX = icon ? 808.0 : (isSample ? 782 : 765+rng.jitter(126))
         let sunY = icon ? 222.0 : (isSample ? 345 : 335+rng.jitter(42))
         let radius = icon ? 136.0 : (isSample ? 162 : 154+rng.jitter(22))
         let terrainShift = isSample ? 0 : rng.jitter(28)
         let bend = isSample ? 0 : rng.jitter(45)
         let all = CGRect(x:0,y:0,width:1200,height:1200)
-        let sky = choice == 2 ? [0xddd4de, 0xa194bb, 0xc88aa3, 0xffb885] : ink.sky
+        let sky = choice == 2 && !colorful ? [0xddd4de, 0xa194bb, 0xc88aa3, 0xffb885] : ink.sky
         gradient(c,0,560,sky.map { color($0) })
         let center=CGPoint(x:sunX,y:sunY)
         if let glow=CGGradient(colorsSpace:space, colors:[color(ink.reflection,choice == 2 ? 0.25 : 0.6),color(ink.reflection,0)] as CFArray,locations:nil){

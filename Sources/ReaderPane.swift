@@ -1,16 +1,5 @@
 import SwiftUI
 
-private enum ReaderTint {
-    static func speaker(_ host: Int, _ scheme: ColorScheme) -> Color {
-        if host == 1 {
-            return scheme == .dark ? Color(red: 0.53, green: 0.83, blue: 0.80)
-                                   : Color(red: 0.11, green: 0.40, blue: 0.42)
-        }
-        return scheme == .dark ? Color(red: 1, green: 0.56, blue: 0.38)
-                               : Color(red: 0.70, green: 0.22, blue: 0.10)
-    }
-}
-
 struct ReaderPane: View {
     let episode: Episode
     let current: Int
@@ -18,7 +7,6 @@ struct ReaderPane: View {
     @Binding var tab: ReaderTab
     @Binding var browsing: Int?
     let close: () -> Void
-    @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reducedMotion
     @AppStorage("readerSize") private var textSize = 17.0
 
@@ -78,13 +66,13 @@ struct ReaderPane: View {
                 } label: {
                     Text(item.rawValue)
                         .font(.system(size: narrow ? 13 : 14, weight: .semibold))
-                        .foregroundStyle(item == tab ? Color.ink : Color.ink.opacity(0.64))
+                        .foregroundStyle(item == tab ? Color.lapis : Color.captionInk)
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
                         .frame(height: 40)
                         .contentShape(Rectangle())
                         .overlay(alignment: .bottom) {
-                            if item == tab { Capsule().fill(ReaderTint.speaker(0, scheme)).frame(height: 2) }
+                            if item == tab { Capsule().fill(Color.lapis).frame(height: 2) }
                         }
                 }
                 .buttonStyle(.plain)
@@ -108,7 +96,7 @@ struct ReaderPane: View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 7) {
                 Text("Chapter \(chapter + 1) of \(episode.draft.sections.count)").eyebrow()
-                    .foregroundStyle(ReaderTint.speaker(0, scheme))
+                    .foregroundStyle(Color.lapis)
                 Spacer()
                 if episode.marks.indices.contains(chapter) {
                     Button {
@@ -157,7 +145,7 @@ struct ReaderPane: View {
                 } label: {
                     Label(browsing == nil ? "Following audio" : "Follow audio",
                           systemImage: browsing == nil ? "waveform" : "arrow.uturn.backward")
-                        .foregroundStyle(browsing == nil ? Color.ink.opacity(0.74) : ReaderTint.speaker(0, scheme))
+                        .foregroundStyle(browsing == nil ? Color.ink.opacity(0.74) : Color.lapis)
                 }
                 .help(browsing == nil ? "Pause automatic scrolling" : "Return to the audio and follow along")
                 .accessibilityAddTraits(browsing == nil ? .isSelected : [])
@@ -193,7 +181,6 @@ private struct ReaderTranscript: View {
     let current: Int
     let showSource: () -> Void
     @FSState private var turns = [Double]()
-    @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reducedMotion
 
     var body: some View {
@@ -230,7 +217,7 @@ private struct ReaderTranscript: View {
     private func turn(_ row: Int, active: Bool) -> some View {
         let line = section.lines[row]
         let name = line.host == 1 ? options.hostB : options.hostA
-        let color = ReaderTint.speaker(line.host, scheme)
+        let color = line.host == 1 ? Color.lagoon : Color.ember
         return HStack(alignment: .top, spacing: 13) {
             Button {
                 guard turns.indices.contains(row) else { return }
@@ -266,7 +253,6 @@ struct ChapterList: View {
     let current: Int
     let deck: Deck
     let showSource: (Int) -> Void
-    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -288,7 +274,7 @@ struct ChapterList: View {
                                             .fixedSize(horizontal: false, vertical: true)
                                         Spacer()
                                         if current == i {
-                                            Image(systemName: "waveform").foregroundStyle(ReaderTint.speaker(0, scheme))
+                                            Image(systemName: "waveform").foregroundStyle(Color.lapis)
                                         }
                                     }
                                     .padding(.vertical, 12)
@@ -301,7 +287,7 @@ struct ChapterList: View {
                             }
                             .buttonStyle(.plain)
                             .padding(.horizontal, 11)
-                            .background(Color.ember.opacity(i == current ? 0.11 : 0), in: RoundedRectangle(cornerRadius: 10))
+                            .background(i == current ? Color.blueWash : Color.clear, in: RoundedRectangle(cornerRadius: 10))
                             .id(i)
                         }
                     }
