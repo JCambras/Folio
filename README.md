@@ -4,6 +4,8 @@
 
 Turn book pages, a lecture or a stack of notes into a podcast that fits the time you have.
 
+![Folio Studio in dark mode with the sample episode.](Design/Studio.png)
+
 Drop in your material, choose a duration and press Return. Folio reads the sources, drafts a conversation or solo lesson, and records it with Mac voices or your ElevenLabs account. Start with **Play sample** to hear a 92-second lesson about six lunch bills and one very expensive order of oysters.
 
 - **Make the hosts your own.** Give Host Studio up to ten podcast transcripts. Choose what you like about each one and audition two original hosts. Your episode gets its facts from separate material.
@@ -22,11 +24,7 @@ To share the preview as one offline file, run `python3 Tools/preview.py`. It emb
 
 ### Studio tour
 
-These reference images show the 1.2 layout. The Studio controls and illustrations have changed in 1.3.
-
-![Folio Studio in dark mode with the sample episode.](Design/Studio.png)
-
-Orange marks the main action. Blue shows the selected duration and mint confirms that your material is ready. Ellis and June each have their own color in Host Studio and the transcript.
+Once a file is ready, its thumbnail appears next to the title. Click the mint panel to review your sources or the plus button to add another.
 
 ![A new episode with the Fir cover and one source ready in light mode.](Design/Loaded.png)
 
@@ -34,14 +32,16 @@ Select **Edit cover** to choose from five landscapes and give your episode a tit
 
 | Host Studio | Episodes |
 | --- | --- |
-| ![Two editable host cards and a short audition](Design/Hosts.png) | ![Find titles, hosts and chapters and resume playback](Design/Episodes.png) |
+| ![Two editable host cards and a short audition](Design/Hosts.png) | ![Browse illustrated episodes with the mini-player open](Design/Episodes.png) |
 | Try ten example transcripts, change either role, then choose **Hear your hosts**. Mac voices perform a short, original example at no credit cost. | Pick up where you left off or press ⌘F to search by episode, host or chapter. |
 
 ![Folio’s audio player and transcript in light mode](Design/Reader.png)
 
 Drag the waveform or click a host icon to revisit a passage. Chapter starts use measured audio times. Speaker positions are estimates based on word counts. Use **Sources** to read the underlying material, or **Guide** to quiz yourself. Drag the divider to size the reader, double-click to reset, or press ⇧⌘R to hide it.
 
-## Build and run
+## Install or build
+
+**Try the Mac build.** Sign in to GitHub and open a [successful Mac studio run](https://github.com/JCambras/Folio/actions/workflows/studio.yml?query=is%3Asuccess). Under **Artifacts**, download **Folio-Mac**. Unzip it, open the disk image and drag Folio to Applications. These builds are ad hoc signed and Apple has not notarized them. macOS may ask for approval or block them. You can also build locally with the steps below.
 
 Use an Apple silicon Mac running macOS 26 or later. Build with Swift and a macOS 26 or newer SDK. The macOS 26 build reads text in images and sampled video frames using Vision. Optional descriptions of diagrams require the macOS 27 SDK, a compatible OS and an available on-device model. Enable Apple Intelligence for original dialogue. The app can fall back to a guided reading. English transcription may require an optional speech asset download from Apple.
 
@@ -55,7 +55,7 @@ open build/Folio.app
 
 The setup script downloads the [Apple silicon imageio-ffmpeg 0.6.0 wheel](https://pypi.org/project/imageio-ffmpeg/0.6.0/#files), checks its published SHA-256 digest, and extracts a standalone media helper into the ignored Assets/ffmpeg path. It checks the executable against a second pinned digest. The repository contains no FFmpeg binary. To build offline, pass an absolute path to the matching wheel or the matching original FFmpeg helper as the script's first argument.
 
-Read the [quick start](Folio-Quick-Start.html) locally. See the [Mac studio runs](https://github.com/JCambras/Folio/actions/workflows/studio.yml) for build checks. Successful runs include a disk image in the Folio-Mac archive and visual test renders in Folio-Scenes.
+Read the [quick start](Folio-Quick-Start.html) locally. To inspect the interface tests, open the Folio-Scenes archive from a successful Mac studio run.
 
 ## Test and package
 
