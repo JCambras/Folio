@@ -78,7 +78,7 @@ struct LibraryPage: View {
         }
         .padding(.horizontal, 13).frame(height: 39)
         .background(Color.panelInk, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(filtering ? .ember : .clear))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(filtering ? Color.ember : Color.clear))
         .background(Button("") { filtering = true }.keyboardShortcut("f").opacity(0).accessibilityHidden(true))
     }
 
