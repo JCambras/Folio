@@ -231,7 +231,7 @@ enum SceneChecks {
 
     static func verifyStudio(_ sample: Episode, out: URL) async throws {
         let local = Studio()
-        local.defaults.set(true,forKey:"review")
+        local.defaults.set(false,forKey:"review")
         defer { local.defaults.set(false,forKey:"review") }
         guard local.page == .create else { throw FolioError("Folio should open in Studio") }
         local.seconds = 300
@@ -255,7 +255,7 @@ enum SceneChecks {
         local.plan(question:"  Why do averages mislead?  ")
         local.flexible = true
         guard local.page == .create, local.target.focus == "Why do averages mislead?",
-              local.target.limit == 360, local.selectedBook == book, local.items.isEmpty else {
+              local.target.limit == 360, local.selectedBook == book, local.items.isEmpty, local.reviewPlan else {
             throw FolioError("Ask Folio must keep the chosen book and time without treating the question as evidence")
         }
         print("PASS Studio → Bookshelf → Studio retains the clock without making up a source")
@@ -285,6 +285,9 @@ enum SceneChecks {
         guard local.library.isEmpty, local.pieces.last == missing else { throw FolioError("Review must preserve the gap and pause writing") }
         try await local.makeScript(confirmOmission: { $0 == 1 })
         let saved = Episode.library()
+        guard local.page == .script, !local.reviewPlan, local.current?.finished == false else {
+            throw FolioError("An Ask Folio plan pauses at the outline before recording and leaves the next plan alone")
+        }
         guard let first = saved.first, first.pieces == sample.pieces,
               first.transcript().contains(missing.label), first.transcript(true).contains(missing.label) else {
             throw FolioError("A skipped page must be disclosed, never cited as evidence")
@@ -303,6 +306,30 @@ enum SceneChecks {
         precondition(TimelineScale.time(at: 250, width: 400, duration: 100) == 62.5)
         precondition(TimelineScale.time(at: 410, width: 400, duration: 100) == 100)
         precondition(TimelineScale.chapter(at: 54, marks: [0,30,54]) == 2)
+        var original = sample
+        original.sample = false
+        original.bookID = book.id
+        original.options.focus = "Why do averages mislead?"
+        try local.retain(original)
+        local.script = original.draft
+        local.section = 1
+        local.removeChapter()
+        let shorter = try local.applyEdits()
+        guard shorter.draft.sections == [sample.draft.sections[0], sample.draft.sections[2]],
+              !shorter.draft.takeaways.contains(sample.draft.takeaways[1]),
+              !shorter.draft.quiz.contains(sample.draft.quiz[1]),
+              !shorter.finished, shorter.previous()?.finished == true,
+              shorter.previous()?.draft == original.draft else { throw FolioError("Edits damaged the prior recording or guide") }
+        local.undoScript()
+        guard local.current?.finished == true, local.script == original.draft else { throw FolioError("Undo must restore the recording") }
+        local.recut(60)
+        await local.task?.value
+        guard let cut = local.current, cut.id != original.id, cut.bookID == book.id,
+              cut.options.focus == original.options.focus, cut.options.seconds == 60,
+              Episode.library().contains(where:{ $0.id == original.id && $0.finished }) else {
+            throw FolioError("Creating a shorter edition must keep the original available")
+        }
+        print("PASS chapter removal updates the guide, Undo restores audio, and a new cut preserves the original")
         let png = out.appendingPathComponent("sample-cover.png")
         try await CoverExport.write(sample, audio: false, to: png)
         let dimensions = NSBitmapImageRep(data: try Data(contentsOf:png))
