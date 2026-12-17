@@ -14,7 +14,19 @@ Drop in book pages, a lecture or your notes, choose a duration and press Return.
 
 Have an idea for Folio? Join the conversation in [Backlog ideas](https://github.com/JCambras/Folio/issues/1).
 
-## Inside Folio 1.3
+## Three ways to start in the 1.4 beta
+
+**Studio** opens first. Drop in a photo, page-turn video, PDF, recording or notes and choose a length. Direct import and shelf scanning sit beside the clock so neither route requires a setup wizard.
+
+**Bookshelf** is a local library. Drop a shelf photo there or choose **Scan shelf** in Studio. Check the suggested titles and authors before saving. If a spine is missing, use **Add book**. Choose a book to see its episodes or start a new one. A title identifies the book. Supply the pages, a video or your notes for the hosts to use.
+
+**Ask Folio** is optional. Begin with a question, then bring it into Studio with your book, host choices and target time. Review the chapter list before recording. Remove a chapter to shorten the script, or audition the opening. A new cut keeps the previous episode.
+
+**Source review.** Hold each page still for a few seconds when filming. Folio samples the video and flags unreadable intervals it detects. Check the sequence and replace or type missing material. Skipped intervals appear in Sources, the transcript and listening guide. The scanner can miss a page turned between samples.
+
+**Timing.** Fit my time checks the encoded audio and keeps an overlong mix as a draft. Take your time permits up to 20% extra, capped at three minutes. A short source can yield a shorter lesson. Review a pending ElevenLabs request in your account before trying again.
+
+### Studio features and the 1.3 preview
 
 - **Start with a question.** Drop in a PDF, picture, movie or notes. Check the thumbnail, page count, duration or word count. Type what you want to understand right under the source. For example, “Why can a higher average make most people look richer than they are?”
 - **Try five covers in place.** Click a landscape below the cover to see your title on it. Look for the lit windows on Night train and the lighthouse on Harbor. Existing episodes keep their original artwork.
@@ -63,6 +75,8 @@ Read the [quick start](Folio-Quick-Start.html) locally. To inspect the interface
 
 ```sh
 bash Tests/check.sh
+bash Tests/creation.sh
+bash Tests/captures.sh
 bash Tests/Scenes/render.sh
 bash package.sh
 ```
@@ -88,6 +102,8 @@ Keep API keys in **Voices → ElevenLabs** inside the app. Never paste a key, pr
 
 ## Test coverage
 
+Tests/creation.sh checks encoded time limits, page identity, saved books and interrupted recording requests. Tests/captures.sh uses a generated bookshelf image and a silent movie to check Vision and page review without a camera.
+
 Tests/check.sh isolates all generated files from the user's projects, forces deterministic reading mode and simulates cloud requests with an in-memory URL protocol. It checks voice selection, dialogue and solo requests, character estimates, error handling, speaker assignment, outliers, duplicate detection, saved shows, privacy, captions, spoken calculations, cancellation and actual MP3 mixing. Run the visual suite separately from a logged-in Mac desktop, using Tests/Visual/build.command and opening the resulting FolioVisionCheck.app. It creates a log beside the test bundle and quits automatically.
 
 Tests/LongCut.swift is an additional two-stage integration test for pre-rendered speech. Compile it with Sources/Models.swift, Production.swift, Eleven.swift, Writer.swift and AudioEngine.swift. Place the locally installed FFmpeg executable beside the test binary. Set FOLIO_READING_MODE=1 and FOLIO_TEST_ROOT to a new absolute scratch directory. Run once to write two episode plans and voices.json. Render one WAV for each queued utterance at its target path or provide the assembled WAV for each indicated block. Run the same binary with --mix to assemble the two episodes. This procedure can use any offline speech renderer.
@@ -97,7 +113,7 @@ Tests/LongCut.swift is an additional two-stage integration test for pre-rendered
 Run `bash Tests/Scenes/render.sh` for the core screens. For the complete matrix, run the following from the project root.
 
 ```sh
-bash Tests/Scenes/render.sh build/scenes studio loaded hosts host-start reader player library options cover guide chapters sources script working welcome docked browsing
+bash Tests/Scenes/render.sh build/scenes studio ask bookshelf loaded hosts host-start reader player library options cover guide chapters sources script working welcome docked browsing
 ```
 
 This renders synthetic episodes at 800 × 628 and 1110 × 738 in both color schemes without taking over your desktop. The 736 × 628 Host Studio sheet is shown before and after importing ten fictional transcripts. It also checks PDF thumbnails, duration and word counts, returning to a docked player, cover retention, undo, seek boundaries, printed image dimensions, MP3 tags and exported duration. The app uses SwiftUI and AppKit for these interfaces. It has no additional package manager requirement.

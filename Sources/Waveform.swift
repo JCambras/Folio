@@ -53,7 +53,8 @@ struct EpisodeWaveform: View {
         .onKeyPress(.leftArrow) { deck.skip(-5); return .handled }
         .onKeyPress(.rightArrow) { deck.skip(5); return .handled }
         .accessibilityRepresentation {
-            Slider(value: Binding(get: { deck.elapsed }, set: { deck.seek($0) }), in: 0...duration, step: 1)
+            Slider(value: Binding(get: { deck.elapsed }, set: { deck.seek($0) }), in: 0...duration, step: min(1, duration))
+                .disabled(deck.duration <= 0)
                 .accessibilityLabel("Playback position")
                 .accessibilityValue(stamp(deck.elapsed) + " of " + stamp(duration))
         }
