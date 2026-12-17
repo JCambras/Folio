@@ -5,7 +5,7 @@ import SwiftUI
 /// episodes and credentials. No screenshots of the Mac desktop are taken.
 @main @MainActor
 enum SceneChecks {
-    static let scenes = ["studio", "loaded", "hosts", "player", "reader", "library", "options"]
+    static let scenes = ["studio", "ask", "bookshelf", "loaded", "hosts", "player", "reader", "library", "options"]
     static let tabs = ["reader":"Transcript", "guide":"Guide", "sources":"Sources", "chapters":"Chapters"]
     static let sizes = [(1110, 738), (800, 628)]
 
@@ -126,12 +126,19 @@ enum SceneChecks {
                 }
             case "player", "reader", "guide", "sources", "chapters": vm.page = .play
             case "script": vm.page = .script
+            case "ask": vm.openQuestion()
+            case "bookshelf":
+                for name in ["The Time Machine","The Great Gatsby","The Art of Noticing","A Room of One’s Own","The Hidden Life of Trees"] {
+                    try vm.confirmBook(title:name,author:"Sample book")
+                }
+                vm.openBookshelf()
             case "library", "welcome": vm.page = .library
             case "working": vm.page = .script; vm.loading = "Recording part 2 of 3"; vm.progress = 0.5
             default: vm.page = .create
             }
             let seeds: [String]
             switch scene {
+            case "ask": seeds = ["press/1/ask"]
             case "browsing", "library": seeds = vm.library.map(\.key)
             case "loaded", "cover", "docked": seeds = Jacket.labels.indices.map { vm.jacket.key(for: $0) }
             case "script", "options", "hosts", "host-start": seeds = []
@@ -213,6 +220,25 @@ enum SceneChecks {
         let local = Studio()
         local.defaults.set(true,forKey:"review")
         defer { local.defaults.set(false,forKey:"review") }
+        guard local.page == .create else { throw FolioError("Folio should open in Studio") }
+        local.seconds = 300
+        local.openBookshelf()
+        guard local.page == .bookshelf else { throw FolioError("Missing Bookshelf") }
+        let book = try local.confirmBook(title:"The Time Machine", author:"H. G. Wells")
+        local.plan(book:book)
+        guard local.page == .create, local.items.isEmpty, local.library.isEmpty,
+              local.selectedBook?.id == book.id, local.target.seconds == 300 else {
+            throw FolioError("A title alone should open a plan and never supply evidence")
+        }
+        local.openQuestion()
+        guard local.page == .ask else { throw FolioError("Ask Folio should be optional") }
+        local.plan(question:"  Why do averages mislead?  ")
+        local.flexible = true
+        guard local.page == .create, local.target.focus == "Why do averages mislead?",
+              local.target.limit == 360, local.selectedBook == book, local.items.isEmpty else {
+            throw FolioError("Ask Folio must keep the chosen book and time without treating the question as evidence")
+        }
+        print("PASS Studio → Bookshelf → Studio retains the clock without making up a source")
         local.addText("# A different kind of average\n\n" + sample.pieces[0].text)
         precondition(local.jacketTitle == "A different kind of average")
         local.jacket.title = "  Measuring the middle  "
@@ -236,6 +262,11 @@ enum SceneChecks {
         local.pieces = sample.pieces
         try await local.makeScript()
         let saved = Episode.library()
+        guard saved.first?.bookID == book.id, saved.first?.options.focus == "Why do averages mislead?",
+              saved.first?.options.flexible == true, local.selectedBook == nil, local.target.focus.isEmpty else {
+            throw FolioError("The question and book belong to the saved episode, not the next one")
+        }
+        print("PASS Ask Folio and Bookshelf feed a single saved brief in Studio")
         precondition(saved.first?.draft.title == "Measuring the middle" && saved.first?.key == originalKey)
         precondition(local.items.isEmpty && local.jacket.customTitle.isEmpty)
         let legacy = try JSONDecoder().decode(Episode.self,from:JSONEncoder().encode(sample))

@@ -81,6 +81,8 @@ struct RootView:View{
                     case .play: PlayerPage(vm:vm,deck:vm.deck)
                     case .script: ScriptPage(vm:vm,deck:vm.deck)
                     case .sources: SourcePage(vm:vm)
+                    case .ask: AskFolioPage(vm:vm)
+                    case .bookshelf: BookshelfPage(vm:vm)
                     case .library: LibraryPage(vm:vm)
                     }
                 }
@@ -92,10 +94,16 @@ struct RootView:View{
         .background(Color.paper.ignoresSafeArea()).foregroundStyle(Color.ink)
         .tint(Color.lapis)
         .overlay{if dropping{RoundedRectangle(cornerRadius:22).stroke(Color.lapis,lineWidth:3).padding(8).allowsHitTesting(false)}}
-        .dropDestination(for:URL.self){urls,_ in guard !vm.active,vm.panel==nil,!urls.isEmpty else{return false};vm.accept(urls);return true}isTargeted:{dropping=$0}
+        .dropDestination(for:URL.self){urls,_ in guard !vm.active,vm.panel==nil,!urls.isEmpty else{return false};if vm.page == .bookshelf, urls.count == 1, let photo = urls.first,
+                UTType(filenameExtension:photo.pathExtension)?.conforms(to:.image) == true {
+                vm.scanShelf(at:photo)
+            } else { vm.accept(urls) }
+            return true
+        }isTargeted:{dropping=$0}
         .onReceive(NotificationCenter.default.publisher(for:NSApplication.willTerminateNotification)){_ in vm.shutdown()}
         .sheet(item:$vm.panel,onDismiss:{vm.closeAside()}){p in
             switch p{
+            case .shelfReview: BookReview(vm:vm)
             case .voices:VoiceSettings()
             case .shows:PersonaStudio(selected:$vm.profile,initialFiles:vm.selections)
             default:OtherPanel(vm:vm,panel:p)
@@ -112,8 +120,9 @@ struct RootView:View{
             }.buttonStyle(.plain).help("Back to the studio")
             Spacer()
             nav("Studio","plus",vm.page == .create || vm.page == .sources){vm.home()}
-            nav("Host Studio","person.2",vm.panel == .shows){vm.shows()}
-            nav("Episodes","books.vertical",vm.page == .library || vm.page == .play || vm.page == .script){vm.openEpisodes()}
+            nav("Bookshelf","books.vertical",vm.page == .bookshelf){vm.openBookshelf()}
+            nav("Ask Folio","questionmark.bubble",vm.page == .ask){vm.openQuestion()}
+            nav("Episodes","play.rectangle",vm.page == .library || vm.page == .play || vm.page == .script){vm.openEpisodes()}
             Divider().frame(height:22)
             Button(action:{vm.openVoices()}){Label("Voices",systemImage:"waveform").padding(.horizontal,14).frame(height:35).background(Color.panelInk,in:RoundedRectangle(cornerRadius:10)).overlay(RoundedRectangle(cornerRadius:10).strokeBorder(Color.border))}
                 .buttonStyle(.plain).help("Local voices or ElevenLabs")
@@ -124,7 +133,7 @@ struct RootView:View{
             Label(label,systemImage:image)
                 .foregroundStyle(selected ? Color.lapis : Color.captionInk)
                 .fontWeight(selected ? .semibold : .medium)
-                .padding(.vertical, 9).padding(.horizontal, 12)
+                .padding(.vertical, 9).padding(.horizontal, 9)
                 .background(selected ? Color.blueWash : Color.clear, in: RoundedRectangle(cornerRadius: 10))
                 .contentShape(Rectangle())
         }
@@ -222,10 +231,27 @@ struct CreatePage: View {
                 jacket(size: w, compact: compact)
                     .frame(width: w)
                     .animation(reduced ? nil : .smooth(duration: 0.32), value: hasMaterial)
-                VStack(alignment: .leading, spacing: compact ? 12 : 19) {
-                    Text("Make a podcast").folioHeading(compact ? 38 : 48)
+                VStack(alignment: .leading, spacing: compact ? 10 : 16) {
+                    VStack(alignment:.leading, spacing:3) {
+                        Text("Make a podcast").folioTitle(compact ? 37 : 48)
+                        Text("Anything you want to learn. In the time you have.")
+                            .font(.system(size:compact ? 13 : 15)).foregroundStyle(Color.captionInk)
+                    }
                         .lineLimit(1).minimumScaleFactor(0.76)
+                    if let book = vm.selectedBook {
+                        HStack {
+                            Label(book.title, systemImage:"book.closed.fill").lineLimit(1).fontWeight(.semibold)
+                            Spacer()
+                            Button { vm.plan(book:nil) } label: { Image(systemName:"xmark.circle.fill") }
+                                .buttonStyle(.plain).accessibilityLabel("Clear selected book")
+                        }.foregroundStyle(Color.lagoon).font(.system(size:14))
+                    }
                     material(compact)
+                    if !hasMaterial && !vm.question.isEmpty {
+                        Button { vm.openQuestion() } label: {
+                            Label(vm.question,systemImage:"questionmark.bubble").lineLimit(1)
+                        }.buttonStyle(.plain).foregroundStyle(Color.lapis).font(.callout)
+                    }
                     duration
                     settings(compact)
                     VStack(spacing: 9) {
@@ -279,7 +305,18 @@ struct CreatePage: View {
 
     private var duration: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Listening time").font(.system(size: 15, weight: .semibold))
+            HStack {
+                Text("Listening time").font(.system(size: 15, weight: .semibold))
+                Spacer()
+                Menu {
+                    Button("Fit my time") { vm.flexible = false }
+                    Button("Take your time") { vm.flexible = true }
+                } label: {
+                    Text(vm.flexible ? "Up to " + stamp(vm.target.limit) : "Fit my time")
+                        .font(.system(size:13, weight:.semibold)).foregroundStyle(Color.lagoon)
+                }.menuStyle(.borderlessButton).fixedSize()
+                .help("Take your time allows 20% extra, up to three more minutes.")
+            }
             HStack(spacing: 2) {
                 ForEach([5, 10, 20, 40], id: \.self) { m in
                     lengthButton("\(m) min", vm.seconds == m * 60) { vm.seconds = m * 60 }
@@ -348,7 +385,7 @@ struct CreatePage: View {
                         VStack(spacing: compact ? 7 : 13) {
                             FileStack(expanded: hovered || dropping)
                                 .scaleEffect(compact ? 0.79 : 0.96)
-                            Text(dropping ? "Release to add your material" : "Drop a video or book pages")
+                            Text(dropping ? "Release to add your material" : vm.selectedBook == nil ? "Drop a video or book pages" : "Add pages, video or notes to teach from")
                                 .font(.system(size: compact ? 16 : 17, weight: .semibold))
                         }.frame(maxWidth: .infinity).contentShape(Rectangle())
                     }.help("Add photos, PDFs, recordings, Word documents or text")
@@ -356,6 +393,8 @@ struct CreatePage: View {
                         Button("Choose files", action: vm.browse)
                         Text("·").foregroundStyle(Color.captionInk)
                         Button("Paste ⌘V", action: vm.paste)
+                        Text("·").foregroundStyle(Color.captionInk)
+                        Button("Scan shelf", action: vm.scanShelf)
                     }
                     .foregroundStyle(Color.lapis)
                     .font(.system(size: 13, weight: .semibold))

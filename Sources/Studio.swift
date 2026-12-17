@@ -6,8 +6,8 @@ import MediaPlayer
 import CryptoKit
 
 typealias FSState<T> = SwiftUI.State<T>
-enum Page {case create, library, sources, script, play}
-enum Panel:String,Identifiable {case voices, shows, options, paste, time, transcript, explanation, prompt, files, source;var id:String{rawValue}}
+enum Page {case create, bookshelf, ask, library, sources, script, play}
+enum Panel:String,Identifiable {case shelfReview, voices, shows, options, paste, time, transcript, explanation, prompt, files, source;var id:String{rawValue}}
 struct InputItem: Identifiable, Sendable {
     var id=UUID()
     var label:String
@@ -110,6 +110,9 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
     @Published var pieces=[SourcePiece]()
     @Published var profile:ShowProfile? {didSet{if let p=profile,let d=try? JSONEncoder().encode(p){defaults.set(d,forKey:"pair")}else{defaults.removeObject(forKey:"pair")}}}
     @Published var selections:[URL]=[]
+    @Published var bookMatches = [BookMatch]()
+    @Published private(set) var shelf: Bookshelf?
+    @Published private(set) var selectedBook: ShelfBook?
     @Published var library:[Episode]=[]
     @Published var current:Episode?
     @Published var script:Draft=Episode.demo.draft
@@ -119,6 +122,8 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
     @Published var note=""
     @Published var explanation=""
     @Published var originalSource=""
+    @Published var question = ""
+    @Published var flexible = false
     @Published var seconds:Int=600 {didSet{defaults.set(seconds,forKey:"seconds")}}
     @Published var isExcerpt=false
     @Published private(set) var docked = false
@@ -143,12 +148,14 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
     var titleTime:String{seconds%60==0 ? "\(seconds/60)-minute" : stamp(Double(seconds))}
     var target:WriteOptions{
         let solo=defaults.bool(forKey:"solo")
-        return WriteOptions(seconds:seconds,focus:defaults.string(forKey:"focus") ?? "",style:defaults.string(forKey:"style") ?? "Conversation",level:defaults.string(forKey:"level") ?? "Everyday",solo:solo,hostA:profile?.hostA ?? "Ellis",hostB:profile?.hostB ?? "June",persona:profile?.instructions ?? "")
+        return WriteOptions(seconds:seconds,focus:question.trimmingCharacters(in:.whitespacesAndNewlines),style:defaults.string(forKey:"style") ?? "Conversation",level:defaults.string(forKey:"level") ?? "Everyday",solo:solo,hostA:profile?.hostA ?? "Ellis",hostB:profile?.hostB ?? "June",persona:profile?.instructions ?? "",flexible:flexible)
     }
     init(){
         if let d=defaults.data(forKey:"pair"){profile=try? JSONDecoder().decode(ShowProfile.self,from:d)}
         if defaults.integer(forKey:"seconds")>0{seconds=defaults.integer(forKey:"seconds")}
         library=Episode.library()
+        do { shelf = try Bookshelf() }
+        catch { problem = "The bookshelf could not be opened. Your saved file is unchanged. " + error.localizedDescription }
         for i in library.indices {
             let key = "pos." + library[i].id.uuidString
             if let saved = defaults.object(forKey: key) as? Double {
@@ -238,6 +245,55 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         narration.stopSpeaking(at: .immediate)
         page = destination
         note = ""
+    }
+    func openQuestion() { navigate(to:.ask) }
+    func plan(question: String) {
+        home()
+        guard page == .create, !active else { return }
+        self.question = String(question.trimmingCharacters(in:.whitespacesAndNewlines).prefix(240))
+    }
+    func scanShelf() {
+        let photo = NSOpenPanel()
+        photo.allowedContentTypes = [.image]
+        photo.prompt = "Read titles"
+        photo.message = "Choose a bookshelf or cover photo. Check the suggested titles before saving."
+        guard photo.runModal() == .OK, let url = photo.url else { return }
+        scanShelf(at:url)
+    }
+    func scanShelf(at url: URL) {
+        guard !active, keepDraft() else { return }
+        start("Reading book titles on this Mac…") { [self] in
+            let found = try await Importer.shelfCandidates(url)
+            try Task.checkCancellation()
+            bookMatches = found
+            panel = .shelfReview
+        }
+    }
+    func saveMatches() {
+        do {
+            for match in bookMatches where match.include {
+                try confirmBook(title:match.title,author:match.author)
+            }
+            panel = nil
+            bookMatches = []
+            openBookshelf()
+        } catch {
+            panel = nil
+            problem = error.localizedDescription
+        }
+    }
+    func openBookshelf() { navigate(to: .bookshelf) }
+    @discardableResult
+    func confirmBook(title: String, author: String) throws -> ShelfBook {
+        guard var collection = shelf else { throw FolioError("The bookshelf could not be opened.") }
+        let book = try collection.confirm(title:title,author:author)
+        shelf = collection
+        return book
+    }
+    func plan(book: ShelfBook?) {
+        home()
+        guard page == .create, !active else { return }
+        selectedBook = book
     }
     func openEpisodes() { navigate(to: .library) }
     func home() { navigate(to: .create) }
@@ -346,8 +402,12 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         try Task.checkCancellation()
         if !jacket.customTitle.isEmpty { draft.title = jacket.customTitle }
         var ep = Episode(pieces: valid, options: options, draft: draft)
+        ep.bookID = selectedBook?.id
         ep.jacketID = jacket.key
-        try retain(ep);items=[];priorItems=nil;priorPieces=nil;prior=nil;script=draft;section=0;page = .script
+        try retain(ep)
+        selectedBook = nil
+        question = ""
+        items=[];priorItems=nil;priorPieces=nil;prior=nil;script=draft;section=0;page = .script
         if !defaults.bool(forKey:"review") && draft.notice.isEmpty{try await produce(ep,preview:false)}
     }
     func sample(){
@@ -424,11 +484,11 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         if ep.finished {try ep.preserve();prior=ep}
         var finalBlocks=blocks
         if !cfg.paid && !ep.sample {
-            let seconds=Double(ep.options.seconds)
+            let seconds=ep.options.limit
             let natural=blocks.reduce(0.0){$0+((try? FolioAudio.duration($1.file)) ?? 0)}
             let ratio=natural/max(1,seconds)
             let plausible=Double(ep.words)*60/max(1,seconds)
-            if (0.75...1.32).contains(ratio) && (105...175).contains(plausible) && (ratio<0.915 || ratio>1.085) {
+            if (0.75...1.32).contains(ratio) && (105...175).contains(plausible) && ratio>1.075 {
                 let rate=min(1.16,max(0.84,ratio))
                 var retimed=[Block]()
                 for (index,b) in blocks.enumerated(){
@@ -462,13 +522,13 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         let s=script.sections[section]
         start("Writing a new take…"){[self] in
             var opt=e.options
-            let chosen=e.pieces.filter{s.source.components(separatedBy:" | ").contains($0.label)}
+            let chosen=s.references(in:e.pieces)
             opt.seconds=max(15,Int(Double(s.lines.reduce(0){$0+$1.text.split(separator:" ").count})/2.42))
             opt.focus=opt.focus+" Revisit this idea with a fresh example: "+s.title
             let d=try await Writer.write(sources:chosen.isEmpty ? e.pieces:chosen,options:opt,progress:reports())
             guard let first=d.sections.first else{return}
             var old=e;old.draft=script;if old.draft.sections != e.draft.sections{old.filename=nil;old.marks=[];old.duration=0};prior=old
-            script.sections[section]=SectionDraft(title:first.title,lines:d.sections.flatMap(\.lines),source:s.source)
+            script.sections[section]=SectionDraft(title:first.title,lines:d.sections.flatMap(\.lines),source:s.source,passageIDs:s.passageIDs)
             note="New take ready. Use Undo to compare with the previous version."
         }
     }
@@ -478,13 +538,14 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
             var o=e.options;o.seconds=seconds
             let data=try await Writer.write(sources:e.pieces,options:o,progress:reports())
             var copy=Episode(pieces:e.pieces,options:o,draft:data)
+            copy.bookID = e.bookID
             copy.jacketID = e.jacketID
             try retain(copy);pick(copy)
         }
     }
     func aboutSource(_ s:SectionDraft){
         guard let e=current else{return}
-        let hits=e.pieces.filter{s.source.components(separatedBy:" | ").contains($0.label)}
+        let hits=s.references(in:e.pieces)
         originalSource=(hits.isEmpty ? e.pieces:hits).map{$0.label+"\n\n"+$0.text}.joined(separator:"\n\n————\n\n")
         panel = .source
     }

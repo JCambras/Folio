@@ -11,6 +11,7 @@ enum Writer {
     }
 
     private struct Passage {
+        let passageID: UUID?
         let label: String
         let text: String
         let words: Int
@@ -67,7 +68,7 @@ enum Writer {
                     let matching = priority.isEmpty ? 0 : priority.intersection(terms(block + " " + source.label)).count
                     let reason = ["because ", " means ", " example", " instead ", " why ", " if ", " unlike ", " so that ", " but "].contains(where: { low.contains($0) })
                     let score = Double(matching)*8.0 + (reason ? 2 : 0) + (idx == 0 ? 1.2 : 0) + ((6...38).contains(parts.count) ? 1.5 : 0)
-                    passages.append(Passage(label: source.label, text: block, words: min(78,parts.count-start), score: score))
+                    passages.append(Passage(passageID: source.passageID, label: source.label, text: block, words: min(78,parts.count-start), score: score))
                 }
             }
         }
@@ -106,6 +107,11 @@ enum Writer {
             if remaining <= 0 { break }
         }
         return selected.isEmpty ? Array(input.prefix(1)) : selected.sorted().map { input[$0] }
+    }
+    private static func ids(_ passages: [Passage]) -> [UUID]? {
+        var seen = Set<UUID>()
+        guard passages.allSatisfy({ $0.passageID != nil }) else { return nil }
+        return passages.compactMap { $0.passageID }.filter { seen.insert($0).inserted }
     }
     private static func labels(_ ps: [Passage]) -> String {
         var used = Set<String>()
@@ -208,7 +214,7 @@ enum Writer {
         if let blank = key.range(of:quizSubject, options:.caseInsensitive) {
             recall = "Fill the gap. " + key.replacingCharacters(in:blank,with:"_____") + "\nAnswer — " + quizSubject
         } else { recall = question + "\nAnswer — " + key }
-        return Scene(section:SectionDraft(title:capital,lines:lines,source:labels(selected)),key:key,question:recall)
+        return Scene(section:SectionDraft(title:capital,lines:lines,source:labels(selected),passageIDs:ids(selected)),key:key,question:recall)
     }
 
     // A number can occur in the source and still belong to the wrong step.
@@ -277,7 +283,7 @@ enum Writer {
             say(host,p.text)
         }
         if !o.solo && Set(lines.map(\.host)).count<2{return nil}
-        return Scene(section:SectionDraft(title:String(titles[index%3]),lines:lines,source:labels(chosen)),key:key.text,question:question+"\nAnswer — "+key.text)
+        return Scene(section:SectionDraft(title:String(titles[index%3]),lines:lines,source:labels(chosen),passageIDs:ids(chosen)),key:key.text,question:question+"\nAnswer — "+key.text)
     }
 
     private static let system = """
@@ -310,7 +316,7 @@ enum Writer {
         return !shared.isEmpty && shared.count >= min(3, words.count) && numbers(text).isSubset(of:numbers(evidence))
     }
 
-    private static func parse(_ raw: String, evidence: String, source: String, solo: Bool) -> Scene? {
+    private static func parse(_ raw: String, evidence: String, source: [Passage], solo: Bool) -> Scene? {
         var title="",key="",ask="",lines=[SpokenLine]()
         var seen = Set<String>()
         for rawLine in raw.components(separatedBy:.newlines) {
@@ -336,7 +342,7 @@ enum Writer {
         if key.isEmpty || !supported(key, by:evidence) { key = sentences(spoken).first(where: { !$0.hasSuffix("?") && supported($0,by:evidence) }) ?? "" }
         guard !key.isEmpty else {return nil}
         if !ask.hasSuffix("?") || !numbers(ask).isSubset(of:numbers(evidence)) { ask = "What do you remember about “\(title)”?" }
-        return Scene(section:SectionDraft(title:title,lines:lines,source:source),key:key,question:ask+"\nAnswer — "+key)
+        return Scene(section:SectionDraft(title:title,lines:lines,source:labels(source),passageIDs:ids(source)),key:key,question:ask+"\nAnswer — "+key)
     }
 
     private static func compose(_ ps: [Passage], index: Int, total: Int, target: Int, previous: [Scene], options o: WriteOptions, progress: @escaping @Sendable (String)->Void) async throws -> Scene? {
@@ -377,7 +383,7 @@ enum Writer {
         """
         let maxTokens = min(920,180+3*target)
         let raw = try await request(system,input,budget:maxTokens,temperature:0.55)
-        let result = parse(raw,evidence:evidence,source:labels(ps),solo:o.solo)
+        let result = parse(raw,evidence:evidence,source:ps,solo:o.solo)
         let produced = result.map { length($0.section.lines) } ?? 0
         let audibleQuestions=result?.section.lines.filter{$0.text.contains("?")}.count ?? 0
         let dialogueOK=o.solo || target < 34 || audibleQuestions >= (target>92 ? 2:1)
@@ -396,7 +402,7 @@ enum Writer {
         """
         let revision = try await request(system, editor, budget: maxTokens, temperature:0.18)
         if cleaned(revision).uppercased().hasPrefix("PASS"), onTime { return result }
-        guard let revised = parse(revision,evidence:evidence,source:labels(ps),solo:o.solo) else { return nil }
+        guard let revised = parse(revision,evidence:evidence,source:ps,solo:o.solo) else { return nil }
         let words = length(revised.section.lines)
         if abs(words-target) <= max(6,target/13) && (o.solo || revised.section.lines.contains(where:{$0.text.contains("?")})) { return revised }
         // A complete but mistimed exchange deserves one more edit. No synthetic
@@ -413,7 +419,7 @@ enum Writer {
         \(revision.prefix(2400))
         """
         let candidate = try await request(system, timing, budget:maxTokens, temperature:0.23)
-        if let next = parse(candidate,evidence:evidence,source:labels(ps),solo:o.solo),
+        if let next = parse(candidate,evidence:evidence,source:ps,solo:o.solo),
            abs(length(next.section.lines)-target) < abs(words-target) { return next }
         guard (max(6,target*6/10)...max(12,target*14/10)).contains(words) else {return nil}
         return revised
@@ -529,8 +535,7 @@ enum Writer {
     static func alternative(section: SectionDraft, sources: [SourcePiece], options: WriteOptions) async throws -> String {
         try Task.checkCancellation()
         let spoken = section.lines.map(\.text).joined(separator:" ")
-        let tags=Set(section.source.components(separatedBy:" | "))
-        let input = sources.filter { tags.contains($0.label) || $0.label==section.source }
+        let input = section.references(in: sources)
         var evidence = spoken
         var nearby = [Passage]()
         if let candidates = try? prepare(input,focus:section.title+" "+String(spoken.prefix(200))) {

@@ -7,7 +7,6 @@ struct OtherPanel:View {
     @FSState var input=""
     @FSState var alternate=false
     @AppStorage("solo") var solo=false
-    @AppStorage("focus") var focus=""
     @AppStorage("style") var style="Conversation"
     @AppStorage("level") var level="Everyday"
     @AppStorage("review") var review=false
@@ -69,7 +68,7 @@ struct OtherPanel:View {
                 ForEach(["Conversation","Explain it simply","Deep dive","Close reading","Executive briefing","Challenge my understanding"],id:\.self){Text($0)}
             }
             Picker("Listening level",selection:$level){ForEach(["Everyday","Curious 14-year-old","Professional","Advanced"],id:\.self){Text($0)}}
-            TextField("Optional focus, e.g. Why does the chart on page 54 matter?",text:$focus,axis:.vertical).lineLimit(1...3).textFieldStyle(.roundedBorder)
+            TextField("Optional focus, e.g. Why does the chart on page 54 matter?",text:$vm.question,axis:.vertical).lineLimit(1...3).textFieldStyle(.roundedBorder)
             DisclosureGroup("Pronunciation guide"){
                 Text("One correction per line, such as Euler = OY-ler. Only the audio changes.").foregroundStyle(.secondary).font(.caption).frame(maxWidth:.infinity,alignment:.leading)
                 TextEditor(text:$pronounce).scrollContentBackground(.hidden).frame(height:65).insetCard(9)

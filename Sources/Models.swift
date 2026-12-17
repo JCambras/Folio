@@ -6,10 +6,18 @@ struct FolioError: LocalizedError, Sendable {
     init(_ message: String) { self.message = message }
     var errorDescription: String? { message }
 }
+struct BookMatch: Identifiable, Sendable {
+    let id = UUID()
+    var title: String
+    var author = ""
+    var confidence: Double
+    var include = false
+}
 struct SourcePiece: Codable, Hashable, Sendable {
     var label: String
     var text: String
     var warning: String = ""
+    var passageID: UUID? = UUID()
     var scanNumber:Int? {
         guard label.contains(" · p. ") else{return nil}
         return Int(label.components(separatedBy:" · p. ").last ?? "")
@@ -24,6 +32,8 @@ struct WriteOptions: Codable, Hashable, Sendable {
     var hostA: String
     var hostB: String
     var persona: String
+    var flexible: Bool? = nil  // Older drafts default to Fit my time.
+    var limit: Double { Double(seconds) + (flexible == true ? min(Double(seconds) / 5, 180) : 0) }
 }
 struct Draft: Codable, Hashable, Sendable {
     var title: String
@@ -36,6 +46,16 @@ struct SectionDraft: Codable, Hashable, Sendable {
     var title: String
     var lines: [SpokenLine]
     var source: String
+    var passageIDs: [UUID]? = nil
+
+    func references(in pieces: [SourcePiece]) -> [SourcePiece] {
+        if let passageIDs {
+            let ids = Set(passageIDs)
+            return pieces.filter { $0.passageID.map(ids.contains) == true }
+        }
+        let labels = Set(source.components(separatedBy:" | "))
+        return pieces.filter { labels.contains($0.label) || source == $0.label }
+    }
 }
 struct SpokenLine: Codable, Hashable, Sendable {
     var host: Int

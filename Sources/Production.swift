@@ -33,6 +33,7 @@ struct Episode:Identifiable,Codable,Sendable {
         return older
     }
     func preserve()throws{try JSONEncoder().encode(self).write(to:archive,options:.atomic)}
+    var bookID: UUID?
     var jacketID: String?
     var key:String {sample ? "sample" : (jacketID ?? id.uuidString)}
     var finished:Bool { if let file {return FileManager.default.fileExists(atPath:file.path)};return false }
@@ -194,13 +195,19 @@ enum Producer {
         let urls=blocks.map(\.file)
         let ext=config.paid ? "mp3" : FolioAudio.preferredExtension
         let audio=ep.dir.appendingPathComponent(UUID().uuidString+"."+ext)
+        var accepted = false
+        defer { if !accepted { try? FileManager.default.removeItem(at: audio) } }
         let estimated=urls.reduce(0){$0+((try? FolioAudio.duration($1)) ?? 0)}
-        let diff=estimated/Double(max(1,ep.options.seconds))
-        let speed=(ep.sample || estimated==0 || diff<0.82 || diff>1.18) ? 1.0 : min(1.08,max(0.92,diff))
+        // Leave room for MP3 frame padding, then measure the actual output.
+        let diff=estimated/max(0.5, ep.options.limit - 0.35)
+        let speed = ep.sample ? 1.0 : min(1.08, max(1.0, diff))
         let lengths=try await FolioAudio.mix(urls,to:audio,speed:speed,music:!ep.sample && UserDefaults.standard.bool(forKey:"music"))
         guard lengths.count==blocks.count else{throw FolioError("Audio chapters didn’t align. Please try mixing again.")}
-        let seconds=(try? FolioAudio.duration(audio)) ?? lengths.reduce(0,+)
+        let seconds=try FolioAudio.duration(audio)
         guard seconds>0 else{throw FolioError("The mixed episode was empty. Your sections are saved.")}
+        if !ep.sample && seconds > ep.options.limit {
+            throw FolioError("The mix exceeds " + stamp(ep.options.limit) + ". Shorten the script or choose a longer cut. Your sections are saved.")
+        }
         let scale=seconds/max(lengths.reduce(0,+),0.1)
         var marks=[Double](),pos=0.0
         for (b,l) in zip(blocks,lengths){
@@ -208,6 +215,8 @@ enum Producer {
             pos += l*scale
         }
         out.marks=marks;out.duration=seconds;out.filename=audio.lastPathComponent;out.position=0;out.voiceNote=config.name
+        try Task.checkCancellation()
+        accepted = true
         return out
     }
 }

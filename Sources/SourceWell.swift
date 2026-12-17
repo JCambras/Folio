@@ -33,6 +33,11 @@ struct SourcePreview: Sendable {
             bitmap.drawPDFPage(page)
             return .init(detail: label, image: bitmap.makeImage())
         }
+        // The player and file preview must agree, including when media metadata services are offline.
+        if ["mp3","wav","m4a","aac","caf","aiff","flac"].contains(ext.lowercased()),
+           let seconds = try? FolioAudio.duration(url) {
+            return .init(detail:stamp(seconds), image:nil)
+        }
         if let type = UTType(filenameExtension: ext) {
             if type.conforms(to: .image), let image = CGImageSourceCreateWithURL(url as CFURL, nil) {
                 let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -63,7 +68,6 @@ struct SourceWell: View {
     let compact: Bool
     let focusing: FocusState<Bool>.Binding
     @FSState private var preview: SourcePreview?
-    @AppStorage("focus") private var focus = ""
     private var multiple: Bool { vm.items.count > 1 }
     private var title: String {
         if multiple { return "\(vm.items.count) sources" }
@@ -103,12 +107,12 @@ struct SourceWell: View {
             .background(Color.mintWash)
             HStack(spacing: 10) {
                 Image(systemName: "scope").foregroundStyle(Color.lapis)
-                TextField("What do you want to understand?", text: $focus)
+                TextField("What do you want to understand?", text: $vm.question)
                     .font(.system(size: 14)).textFieldStyle(.plain).focused(focusing)
                     .accessibilityLabel("Optional episode focus").help("Optional focus for the script")
                     .onSubmit { focusing.wrappedValue = false }
-                if !focus.isEmpty {
-                    Button { focus = "" } label: {
+                if !vm.question.isEmpty {
+                    Button { vm.question = "" } label: {
                         Image(systemName: "xmark.circle.fill").foregroundStyle(Color.captionInk)
                     }.accessibilityLabel("Clear focus")
                 }

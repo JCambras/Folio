@@ -18,6 +18,36 @@ enum Importer {
     private static let photos = ["heic", "heif", "jpg", "jpeg", "png", "tif", "tiff", "webp", "gif", "bmp", "avif"]
     private static let trim = CharacterSet.whitespacesAndNewlines
 
+    /// A shelf scan proposes labels. Only a listener can turn a match into a book.
+    static func shelfCandidates(_ url: URL) async throws -> [BookMatch] {
+        guard url.isFileURL else { throw FolioError("Choose a local photo.") }
+        let authorized = url.startAccessingSecurityScopedResource()
+        defer { if authorized { url.stopAccessingSecurityScopedResource() } }
+        guard let image = downsample(url) else { throw FolioError("Choose a clear image of the cover or spines.") }
+        var best = [Line]()
+        var lastFailure: Error?
+        for rotation in [CGImagePropertyOrientation.up, .left, .right, .down] {
+            try Task.checkCancellation()
+            do {
+                let lines = try autoreleasepool { try recognize(image,rotation) }
+                if score(lines) > score(best) { best = lines }
+            } catch { lastFailure = error }
+        }
+        try Task.checkCancellation()
+        if best.isEmpty, let lastFailure { throw lastFailure }
+        var seen = Set<String>()
+        let matches = best.sorted { $0.box.midY > $1.box.midY }.compactMap { line -> BookMatch? in
+            let text = line.text.trimmingCharacters(in:trim)
+            guard text.filter(\.isLetter).count >= 3, text.count <= 180,
+                  seen.insert(text.lowercased()).inserted else { return nil }
+            let parts = text.components(separatedBy:" — ")
+            return BookMatch(title:parts[0],author:parts.count == 2 ? parts[1] : "",
+                             confidence:line.confidence,include:line.confidence >= 0.85)
+        }
+        guard !matches.isEmpty else { throw FolioError("No clear spines found. Try a closer photo, or add a title by hand.") }
+        return Array(matches.prefix(80))
+    }
+
     static func read(_ url: URL, progress: @escaping @Sendable (String) -> Void) async throws -> [SourcePiece] {
         try Task.checkCancellation()
         guard url.isFileURL else { throw FolioError("Please choose a file saved on this Mac.") }
