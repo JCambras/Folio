@@ -124,7 +124,20 @@ enum SceneChecks {
                     if scene == "browsing" { vm.openEpisodes() }
                     vm.deck.peaks = peaks
                 }
-            case "player", "reader", "guide", "sources", "chapters": vm.page = .play
+            case "player", "reader", "guide", "sources", "chapters":
+                if scene == "player" {
+                    // The accessibility slider can update while the player is being unloaded.
+                    vm.closePlayer()
+                    vm.page = .play
+                    let empty = RootView(vm:vm).frame(width:800,height:628)
+                    try await capture(empty, size:NSSize(width:800,height:628),
+                                      destination:out.appendingPathComponent("stopped.png"), settle:.milliseconds(120))
+                    print("PASS stopped player tolerates a zero-duration timeline")
+                }
+                vm.pick(demo)
+                guard vm.page == .play, vm.deck.duration > 0 else { throw FolioError("Could not reopen recording") }
+                vm.deck.seek(37)
+                vm.deck.peaks = peaks
             case "script": vm.page = .script
             case "ask": vm.openQuestion()
             case "bookshelf":
@@ -224,7 +237,14 @@ enum SceneChecks {
         local.seconds = 300
         local.openBookshelf()
         guard local.page == .bookshelf else { throw FolioError("Missing Bookshelf") }
-        let book = try local.confirmBook(title:"The Time Machine", author:"H. G. Wells")
+        local.bookMatches = [
+            BookMatch(title:"The Time Machine",author:"H. G. Wells",confidence:0.96,include:true),
+            BookMatch(title:"Unknown spine",confidence:0.3,include:false)
+        ]
+        local.saveMatches()
+        guard let book = try Bookshelf().books.first, local.shelf?.books == [book],
+              book.title == "The Time Machine" else { throw FolioError("Only confirmed titles belong on a shelf") }
+        print("PASS confirmed books persist and skipped titles stay off the shelf")
         local.plan(book:book)
         guard local.page == .create, local.items.isEmpty, local.library.isEmpty,
               local.selectedBook?.id == book.id, local.target.seconds == 300 else {
@@ -259,9 +279,17 @@ enum SceneChecks {
         local.undoMove()
         precondition(local.jacket.key == originalKey && local.jacketTitle == "Measuring the middle")
         local.seconds = 60
-        local.pieces = sample.pieces
-        try await local.makeScript()
+        let missing = SourcePiece(label:"pages.mp4 · 00:02",text:"",warning:"Unreadable frame")
+        local.pieces = sample.pieces + [missing]
+        try await local.makeScript(confirmOmission: { _ in false })
+        guard local.library.isEmpty, local.pieces.last == missing else { throw FolioError("Review must preserve the gap and pause writing") }
+        try await local.makeScript(confirmOmission: { $0 == 1 })
         let saved = Episode.library()
+        guard let first = saved.first, first.pieces == sample.pieces,
+              first.transcript().contains(missing.label), first.transcript(true).contains(missing.label) else {
+            throw FolioError("A skipped page must be disclosed, never cited as evidence")
+        }
+        print("PASS approved gaps persist in the transcript and guide, outside the evidence")
         guard saved.first?.bookID == book.id, saved.first?.options.focus == "Why do averages mislead?",
               saved.first?.options.flexible == true, local.selectedBook == nil, local.target.focus.isEmpty else {
             throw FolioError("The question and book belong to the saved episode, not the next one")
