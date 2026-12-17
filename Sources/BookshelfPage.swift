@@ -65,7 +65,17 @@ struct BookshelfPage: View {
                                 Text("Bring pages, a recording or your own notes.").foregroundStyle(Color.captionInk)
                             }
                             Spacer()
-                            if let episode = vm.library.first(where:{ $0.bookID == book.id }) {
+                            let editions = vm.library.filter { $0.bookID == book.id }
+                            if editions.count > 1 {
+                                Menu {
+                                    ForEach(editions) { episode in
+                                        let time = episode.finished ? stamp(episode.duration) : stamp(Double(episode.options.seconds)) + " draft"
+                                        Button(time + " · " + episode.draft.title) { vm.pick(episode) }
+                                    }
+                                } label: {
+                                    Label(String(editions.count) + " editions",systemImage:"rectangle.stack")
+                                }.fixedSize()
+                            } else if let episode = editions.first {
                                 Button { vm.pick(episode) } label: {
                                     Label(episode.finished ? "Listen · " + stamp(episode.duration) : "Open draft",systemImage:episode.finished ? "play.fill" : "pencil")
                                 }.buttonStyle(InkButton(small:true,secondary:true))

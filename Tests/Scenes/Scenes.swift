@@ -144,6 +144,10 @@ enum SceneChecks {
                 for name in ["The Time Machine","The Great Gatsby","The Art of Noticing","A Room of One’s Own","The Hidden Life of Trees"] {
                     try vm.confirmBook(title:name,author:"Sample book")
                 }
+                if let book = vm.shelf?.books.first {
+                    vm.library[0].bookID = book.id
+                    vm.library[1].bookID = book.id
+                }
                 vm.openBookshelf()
             case "library", "welcome": vm.page = .library
             case "working": vm.page = .script; vm.loading = "Recording part 2 of 3"; vm.progress = 0.5

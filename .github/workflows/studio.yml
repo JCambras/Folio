@@ -13,7 +13,7 @@ on:
       - '.github/workflows/studio.yml'
   workflow_dispatch:
 concurrency:
-  group: folio-roundtrip-${{ github.ref }}
+  group: folio-studio-${{ github.ref }}
   cancel-in-progress: true
 permissions:
   contents: read
@@ -33,5 +33,31 @@ jobs:
           xcodebuild -version
           xcrun --sdk macosx --show-sdk-version
           bash Tools/setup-ffmpeg.sh
-      - name: Verify roundtrip
-        run: bash Tests/check.sh && bash Tests/Scenes/render.sh build/scenes studio ask bookshelf player script docked browsing && bash Tests/creation.sh
+      - name: Offline tests
+        run: |
+          bash Tests/check.sh
+          bash Tests/creation.sh
+      - name: Bookshelf and silent page capture
+        run: bash Tests/captures.sh
+      - name: Light and dark interface checks
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: bash Tests/Scenes/render.sh build/scenes studio ask bookshelf loaded hosts host-start player reader library options cover guide chapters sources script working welcome docked browsing
+      - name: Build, smoke test and verify disk image
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        id: package
+        run: |
+          bash build.sh
+          bash package.sh
+          shasum -a 256 build/Folio.dmg
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+        with:
+          name: Folio-Mac
+          path: build/Folio.dmg
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: Folio-Scenes
+          path: build/scenes/*.png
+          if-no-files-found: ignore

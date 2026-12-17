@@ -121,12 +121,13 @@ struct Block:Sendable {
     var lines:[SpokenLine]
     var file:URL
     var estimate:Int
+    var reviewPriorRequest = false
     var marker:URL {file.appendingPathExtension("pending")}
     var cached:Bool {
         guard ((try? file.resourceValues(forKeys:[.fileSizeKey]).fileSize) ?? 0)>100 else{return false}
         return ((try? FolioAudio.duration(file)) ?? 0)>0.04
     }
-    var uncertain:Bool { !cached && (FileManager.default.fileExists(atPath:marker.path) || FileManager.default.fileExists(atPath:file.path)) }
+    var uncertain:Bool { !cached && (reviewPriorRequest || FileManager.default.fileExists(atPath:marker.path) || FileManager.default.fileExists(atPath:file.path)) }
 }
 enum Producer {
     static func chunks(_ lines:[SpokenLine],limit:Int=1640)->[[SpokenLine]]{
@@ -168,7 +169,22 @@ enum Producer {
             }
             result += make(lines,i,folder,ep.options.solo,config)
         }
+        // Editing a line or switching voices gives the next request a new hash.
+        // Account for unresolved responses from the previous plan in this episode.
+        if config.paid && needsBillingReview(in:folder) {
+            for i in result.indices { result[i].reviewPriorRequest = true }
+        }
         return result
+    }
+    private static func needsBillingReview(in folder:URL) -> Bool {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath:folder.path) else { return false }
+        guard let files = try? fm.contentsOfDirectory(at:folder,includingPropertiesForKeys:nil) else { return true }
+        return files.contains { url in
+            guard url.lastPathComponent.hasSuffix(".mp3.pending") else { return false }
+            let prior = Block(section:0, lines:[], file:url.deletingPathExtension(), estimate:0)
+            return !prior.cached
+        }
     }
     private static func make(_ lines:[SpokenLine],_ index:Int,_ folder:URL,_ solo:Bool,_ config:RenderSettings)->[Block]{
         chunks(lines).map{ group in
