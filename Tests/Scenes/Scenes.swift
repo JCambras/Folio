@@ -319,6 +319,27 @@ enum SceneChecks {
         original.options.focus = "Why do averages mislead?"
         try local.retain(original)
         local.script = original.draft
+        local.script.sections[0].lines[0].text = "Keep my edited opening."
+        var expected = local.script
+        local.section = 1
+        local.regenerate()
+        await local.task?.value
+        guard local.script.sections[1] != expected.sections[1] else {
+            throw FolioError(local.problem ?? "New take did not replace the second chapter")
+        }
+        local.section = 2
+        local.script.sections[2].title = "Keep my edited closing."
+        expected.sections[2].title = local.script.sections[2].title
+        local.undoScript()
+        guard local.script == expected, local.section == 1, local.current?.draft == original.draft,
+              local.current?.finished == true else {
+            throw FolioError("Undoing a new take must preserve other edits and the saved mix")
+        }
+        local.undoScript()
+        guard local.script == original.draft, !local.canUndoScript else {
+            throw FolioError("The next Undo must return to the saved draft without stale history")
+        }
+        print("PASS Undo reverts just the new take before reverting unsaved edits")
         local.section = 1
         local.removeChapter()
         let shorter = try local.applyEdits()

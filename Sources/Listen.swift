@@ -99,7 +99,7 @@ struct ScriptPage:View{
             Divider()
             if !vm.note.isEmpty{Text(vm.note).font(.caption).foregroundStyle(.secondary)}
             HStack(spacing:12){
-                Button("Undo"){vm.undoScript()}.disabled(vm.prior==nil && vm.current?.draft==vm.script)
+                Button("Undo"){vm.undoScript()}.disabled(!vm.canUndoScript)
                 Button("New take",action:vm.regenerate).help("Rewrite this chapter using its source")
                 Button("Preview opening"){vm.render(preview:true)}
                 if vm.isExcerpt{Button{deck.toggle()}label:{Image(systemName:deck.playing ? "pause.fill":"play.fill")}}

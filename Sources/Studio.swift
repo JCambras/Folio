@@ -117,6 +117,9 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
     @Published var current:Episode?
     @Published var script:Draft=Episode.demo.draft
     @Published var prior:Episode?
+    // A new take changes one chapter in the editor. Keep saved episode history separate.
+    private var previousTake: (index: Int, chapter: SectionDraft)?
+    var canUndoScript: Bool { previousTake != nil || prior != nil || current?.draft != script }
     @Published var section=0
     @Published var loading=""
     @Published var note=""
@@ -322,6 +325,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
             return
         }
         closePlayer()
+        previousTake = nil
         prior=ep.previous();current=ep;script=ep.draft;section=0;note=""
         guard ep.finished,let file=ep.file else{page = .script;return}
         do {
@@ -420,6 +424,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         let shouldReview = reviewPlan || defaults.bool(forKey:"review")
         selectedBook = nil
         question = ""
+        previousTake = nil
         items=[];priorItems=nil;priorPieces=nil;prior=nil;script=draft;section=0;page = .script
         if !shouldReview && draft.notice.isEmpty{try await produce(ep,preview:false)}
     }
@@ -428,6 +433,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         if let e=library.first(where:{$0.sample && $0.finished}){pick(e,auto:true);return}
         closePlayer()
         let ep=library.first(where:{$0.sample}) ?? Episode.demo
+        previousTake = nil
         current=ep;script=ep.draft;page = .script;prior=nil;section=0
         start("Preparing the free sample…"){[self] in
             try retain(ep)
@@ -448,6 +454,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
             ep.draft=script
         }
         try retain(ep)
+        previousTake = nil
         return ep
     }
     func render(preview:Bool=false){
@@ -528,6 +535,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
     func removeChapter() {
         guard !active, script.sections.count > 1, script.sections.indices.contains(section) else { return }
         if isExcerpt { closePlayer() }
+        previousTake = nil
         var next = script
         next.removeChapter(at:section)
         section = min(section, next.sections.count - 1)
@@ -535,6 +543,13 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         note = "Chapter removed. Undo restores the saved script."
     }
     func undoScript(){
+        if let take = previousTake, script.sections.indices.contains(take.index) {
+            previousTake = nil
+            script.sections[take.index] = take.chapter
+            section = take.index
+            note = ""
+            return
+        }
         if let current, script != current.draft {
             script = current.draft
             section = 0
@@ -547,16 +562,21 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
     }
     func regenerate(){
         guard let e=current,script.sections.indices.contains(section)else{return}
-        let s=script.sections[section]
+        let index = section
+        let s=script.sections[index]
         start("Writing a new take…"){[self] in
             var opt=e.options
             let chosen=s.references(in:e.pieces)
             opt.seconds=max(15,Int(Double(s.lines.reduce(0){$0+$1.text.split(separator:" ").count})/2.42))
             opt.focus=opt.focus+" Revisit this idea with a fresh example: "+s.title
             let d=try await Writer.write(sources:chosen.isEmpty ? e.pieces:chosen,options:opt,progress:reports())
-            guard let first=d.sections.first else{return}
-            var old=e;old.draft=script;if old.draft.sections != e.draft.sections{old.filename=nil;old.marks=[];old.duration=0};prior=old
-            script.sections[section]=SectionDraft(title:first.title,lines:d.sections.flatMap(\.lines),source:s.source,passageIDs:s.passageIDs)
+            try Task.checkCancellation()
+            guard let first = d.sections.first, current?.id == e.id,
+                  script.sections.indices.contains(index), script.sections[index] == s else { return }
+            let take = SectionDraft(title:first.title,lines:d.sections.flatMap(\.lines),source:s.source,passageIDs:s.passageIDs)
+            guard take != s else { note = "This take matches the current chapter."; return }
+            previousTake = (index, s)
+            script.sections[index] = take
             note="New take ready. Use Undo to compare with the previous version."
         }
     }
