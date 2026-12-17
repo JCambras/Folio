@@ -14,10 +14,34 @@ import Foundation
             UserDefaults.standard.set(false,forKey:"useEleven")
             try await timing()
             try await duplicatePages()
+            try interruptedRequest()
         } catch {
             FileHandle.standardError.write(Data("FAIL \(error.localizedDescription)\n".utf8))
             exit(1)
         }
+    }
+    static func interruptedRequest() throws {
+        let defaults = UserDefaults.standard
+        defaults.set(true,forKey:"useEleven")
+        defer { defaults.set(false,forKey:"useEleven") }
+        var episode = Episode.demo
+        episode.id = UUID()
+        episode.sample = false
+        let paid = RenderSettings()
+        let first = Producer.plan(episode,paid)[0]
+        try FileManager.default.createDirectory(at:first.file.deletingLastPathComponent(),withIntermediateDirectories:true)
+        try Data("Simulated lost response".utf8).write(to:first.marker)
+        try require(Producer.plan(episode,paid)[0].uncertain,"An interrupted paid request needs a billing check")
+        episode.draft.sections[0].lines[0].text = "Here is a different opening."
+        let revised = Producer.plan(episode,paid)[0]
+        try require(first.file != revised.file && revised.uncertain,
+                    "Changing the script cannot bypass an unresolved charge")
+        var unrelated = episode
+        unrelated.id = UUID()
+        try require(!Producer.plan(unrelated,paid)[0].uncertain && !Producer.plan(episode,RenderSettings(sample:true))[0].uncertain,
+                    "Billing checks stay within the affected project and provider")
+        try FileManager.default.copyItem(at:URL(fileURLWithPath:"Assets/demo-0.mp3"),to:first.file)
+        try require(!Producer.plan(episode,paid)[0].uncertain,"Valid saved audio resolves an interrupted file move")
     }
     static func duplicatePages() async throws {
         let first = SourcePiece(label:"page.jpg", text:String(repeating:"A whale uses echolocation to estimate the distance to moving prey by timing an echo in deep ocean water while hunting in the dark. ", count:6))
