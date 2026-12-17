@@ -392,10 +392,17 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         }
     }
     func write(){start("Planning the lesson…"){[self] in try await makeScript()}}
-    func makeScript()async throws {
+    func makeScript(confirmOmission: ((Int) -> Bool)? = nil) async throws {
         let valid=pieces.filter{!$0.text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty}
         guard !valid.isEmpty else{throw FolioError("No readable source yet. Replace a page or paste text.")}
-        if pieces.count>valid.count && !check("Omit \(pieces.count-valid.count) unreadable item(s)?","Only the readable material will be used.","Write with readable material",negative:"Review"){return}
+        let missing = pieces.filter { $0.text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty }.map(\.label)
+        if !missing.isEmpty {
+            let proceed = confirmOmission?(missing.count) ?? check(
+                "Skip \(missing.count) unreadable item(s)?",
+                "You can replace them now or write from the readable material. Skipped items will appear in Sources.",
+                "Use readable material", negative:"Review")
+            guard proceed else { return }
+        }
         let options=target
         loading="Planning the lesson…"
         var draft=try await Writer.write(sources:valid,options:options,progress:reports())
@@ -403,6 +410,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         if !jacket.customTitle.isEmpty { draft.title = jacket.customTitle }
         var ep = Episode(pieces: valid, options: options, draft: draft)
         ep.bookID = selectedBook?.id
+        ep.omissions = missing.isEmpty ? nil : missing
         ep.jacketID = jacket.key
         try retain(ep)
         selectedBook = nil
@@ -539,6 +547,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
             let data=try await Writer.write(sources:e.pieces,options:o,progress:reports())
             var copy=Episode(pieces:e.pieces,options:o,draft:data)
             copy.bookID = e.bookID
+            copy.omissions = e.omissions
             copy.jacketID = e.jacketID
             try retain(copy);pick(copy)
         }

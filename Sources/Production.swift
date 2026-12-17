@@ -34,6 +34,11 @@ struct Episode:Identifiable,Codable,Sendable {
     }
     func preserve()throws{try JSONEncoder().encode(self).write(to:archive,options:.atomic)}
     var bookID: UUID?
+    var omissions: [String]?
+    var coverageNote: String? {
+        guard let omissions, !omissions.isEmpty else { return nil }
+        return "Partial source. Skipped " + omissions.joined(separator:", ") + "."
+    }
     var jacketID: String?
     var key:String {sample ? "sample" : (jacketID ?? id.uuidString)}
     var finished:Bool { if let file {return FileManager.default.fileExists(atPath:file.path)};return false }
@@ -44,6 +49,7 @@ struct Episode:Identifiable,Codable,Sendable {
     }
     func transcript(_ guide:Bool=false)->String{
         var lines=["# "+draft.title,"",finished ? stamp(duration)+" · "+voiceNote : "Draft · "+String(words)+" words",""]
+        if let coverageNote { lines += [coverageNote, ""] }
         if guide{
             lines += ["## What to remember"]+draft.takeaways.map{"- "+$0}+["","## Check yourself"]+draft.quiz+["","## Listening map"]
         }
