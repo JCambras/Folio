@@ -122,7 +122,10 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
     @Published var note=""
     @Published var explanation=""
     @Published var originalSource=""
-    @Published var question = ""
+    @Published var question = "" {
+        didSet { if question.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty { reviewPlan = false } }
+    }
+    @Published private(set) var reviewPlan = false
     @Published var flexible = false
     @Published var seconds:Int=600 {didSet{defaults.set(seconds,forKey:"seconds")}}
     @Published var isExcerpt=false
@@ -251,6 +254,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         home()
         guard page == .create, !active else { return }
         self.question = String(question.trimmingCharacters(in:.whitespacesAndNewlines).prefix(240))
+        reviewPlan = !self.question.isEmpty
     }
     func scanShelf() {
         let photo = NSOpenPanel()
@@ -413,10 +417,11 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         ep.omissions = missing.isEmpty ? nil : missing
         ep.jacketID = jacket.key
         try retain(ep)
+        let shouldReview = reviewPlan || defaults.bool(forKey:"review")
         selectedBook = nil
         question = ""
         items=[];priorItems=nil;priorPieces=nil;prior=nil;script=draft;section=0;page = .script
-        if !defaults.bool(forKey:"review") && draft.notice.isEmpty{try await produce(ep,preview:false)}
+        if !shouldReview && draft.notice.isEmpty{try await produce(ep,preview:false)}
     }
     func sample(){
         guard keepDraft() else{return}
@@ -520,7 +525,22 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         defaults.removeObject(forKey:"pos."+ep.id.uuidString)
         let before=prior;pick(updated,auto:true);prior=before
     }
+    func removeChapter() {
+        guard !active, script.sections.count > 1, script.sections.indices.contains(section) else { return }
+        if isExcerpt { closePlayer() }
+        var next = script
+        next.removeChapter(at:section)
+        section = min(section, next.sections.count - 1)
+        script = next
+        note = "Chapter removed. Undo restores the saved script."
+    }
     func undoScript(){
+        if let current, script != current.draft {
+            script = current.draft
+            section = 0
+            note = ""
+            return
+        }
         guard let old=prior else{if let ep=current{script=ep.draft};return}
         var prev=old;prev.spent=max(old.spent,current?.spent ?? 0);let other=current
         do{try other?.preserve();try retain(prev);script=prev.draft;section=0;prior=other}catch{problem=error.localizedDescription}

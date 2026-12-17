@@ -81,6 +81,11 @@ struct ScriptPage:View{
                             }
                         }
                     }
+                    if vm.script.sections.count > 1 {
+                        Button(action:vm.removeChapter) {
+                            Label("Remove chapter",systemImage:"minus.circle")
+                        }.buttonStyle(.plain).font(.callout).foregroundStyle(Color.captionInk)
+                    }
                     if let ep=vm.current {
                         Text(ep.options.solo ? ep.options.hostA : ep.options.hostA+" & "+ep.options.hostB).font(.headline)
                         Text(ep.options.style+" · "+stamp(Double(ep.options.seconds))+" target").font(.caption).foregroundStyle(.secondary)

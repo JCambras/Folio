@@ -283,7 +283,10 @@ enum SceneChecks {
         local.pieces = sample.pieces + [missing]
         try await local.makeScript(confirmOmission: { _ in false })
         guard local.library.isEmpty, local.pieces.last == missing else { throw FolioError("Review must preserve the gap and pause writing") }
-        try await local.makeScript(confirmOmission: { $0 == 1 })
+        local.start("Writing from approved pages") {
+            try await local.makeScript(confirmOmission: { $0 == 1 })
+        }
+        await local.task?.value
         let saved = Episode.library()
         guard local.page == .script, !local.reviewPlan, local.current?.finished == false else {
             throw FolioError("An Ask Folio plan pauses at the outline before recording and leaves the next plan alone")

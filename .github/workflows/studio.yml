@@ -13,7 +13,7 @@ on:
       - '.github/workflows/studio.yml'
   workflow_dispatch:
 concurrency:
-  group: folio-outline-${{ github.ref }}
+  group: folio-roundtrip-${{ github.ref }}
   cancel-in-progress: true
 permissions:
   contents: read
@@ -33,5 +33,5 @@ jobs:
           xcodebuild -version
           xcrun --sdk macosx --show-sdk-version
           bash Tools/setup-ffmpeg.sh
-      - name: Verify outline
-        run: bash Tests/Scenes/render.sh build/scenes ask script
+      - name: Verify roundtrip
+        run: bash Tests/check.sh && bash Tests/Scenes/render.sh build/scenes studio ask bookshelf player script docked browsing && bash Tests/creation.sh

@@ -256,7 +256,7 @@ struct CreatePage: View {
                     settings(compact)
                     VStack(spacing: 9) {
                         Button(action: vm.create) {
-                            Label(review ? "Write \(vm.titleTime) script" : "Create \(vm.titleTime) podcast", systemImage: review ? "text.alignleft" : "waveform")
+                            Label(review || vm.reviewPlan ? "Write \(vm.titleTime) script" : "Create \(vm.titleTime) podcast", systemImage: review || vm.reviewPlan ? "text.alignleft" : "waveform")
                                 .lineLimit(1).minimumScaleFactor(0.73)
                         }.buttonStyle(InkButton()).keyboardShortcut(focusing ? nil : .defaultAction)
                         if !vm.note.isEmpty {

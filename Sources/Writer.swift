@@ -529,7 +529,13 @@ enum Writer {
                 quiz.append("Complete the thought. "+clue.replacingCharacters(in:range,with:"_____")+"\nAnswer — "+noun)
             }
         }
-        return Draft(title:first.section.title, sections:scenes.map(\.section), takeaways:takeaways, quiz:quiz, notice:notice.joined(separator:" "))
+        let chapters = scenes.map { scene in
+            var chapter = scene.section
+            chapter.keyIdea = scene.key
+            chapter.recall = scene.question
+            return chapter
+        }
+        return Draft(title:first.section.title, sections:chapters, takeaways:takeaways, quiz:quiz, notice:notice.joined(separator:" "))
     }
 
     static func alternative(section: SectionDraft, sources: [SourcePiece], options: WriteOptions) async throws -> String {

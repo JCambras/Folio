@@ -44,7 +44,7 @@ struct AskFolioPage: View {
                         Button(action:vm.openBookshelf) { Label("Bookshelf",systemImage:"books.vertical") }
                         Button { vm.panel = .time } label: { Label(stamp(Double(vm.seconds)),systemImage:"clock") }
                     }.buttonStyle(.plain).font(.system(size:15,weight:.semibold))
-                    Text(vm.items.isEmpty ? "Your question guides the hosts. Add material in Studio for them to teach from." : "Your material and host choices are ready in Studio.")
+                    Text(vm.items.isEmpty ? "Add your material in Studio. You’ll review the chapters before recording." : "Keep your material and hosts. Review the chapters before recording.")
                         .font(.callout).multilineTextAlignment(.center).foregroundStyle(Color.cream.opacity(0.9))
                 }.foregroundStyle(Color.cream).frame(maxWidth:715).padding(.horizontal,28)
             }.frame(width:g.size.width,height:g.size.height)
