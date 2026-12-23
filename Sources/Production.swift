@@ -465,7 +465,7 @@ struct ClaimReview {
             ? pieces : section.references(in: pieces)
         var passages = [String:[SourcePiece]]()
         for piece in evidence where !piece.isGap {
-            for sentence in Set(sentences(piece.text)) {
+            for sentence in Set(sentences(piece.withoutFrameMarkers)) {
                 passages[sentence, default: []].append(piece)
             }
         }

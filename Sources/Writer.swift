@@ -50,8 +50,7 @@ enum Writer {
         var passages = [Passage]()
         for source in sources {
             try Task.checkCancellation()
-            let text = source.text
-                .replacingOccurrences(of: #"(?m)^\[(?:On screen|Visual interpretation) · [0-9:]+\]\s*"#, with: "", options: .regularExpression)
+            let text = source.withoutFrameMarkers
                 .replacingOccurrences(of: #"(?m)^(?:[A-Z]{1,16}[ \t]+){2,8}(?=[A-Z][a-z]{2,} )"#, with: "", options: .regularExpression)
                 .replacingOccurrences(of: #"(?m)^[ \t]*(?:\[?\d{1,2}:\d{2}(?::\d\d)?\]?|[-*#•]+)[ \t]+"#, with: "", options: .regularExpression)
                 .replacingOccurrences(of: #"(?m)(\p{Ll})-\r?\n(\p{Ll})"#, with: "$1$2", options: .regularExpression)
@@ -228,12 +227,11 @@ enum Writer {
         }
         var question = prompts[index%prompts.count]
         let direct = selected.first.flatMap { $0.text.contains(" because ") && $0.words < 38 && $0.words > 8 ? $0 : nil }
-        if let direct, let cut = direct.text.range(of:" because "), !skeptic {
-            let claim = String(direct.text[..<cut.lowerBound])
-            if (3...17).contains(length(claim)) { question = claim + ". What explains that?" }
+        if direct != nil && !skeptic {
+            question = "What cause and effect should we listen for here?"
         }
         if !heard.isEmpty && (index == 0 || direct == nil) { question = harderQuestion(term,heard.count+index) }
-        else if story && index == 0 { question = "Picture the moment you have to explain \(term) to someone else. What comes first?" }
+        else if story && index == 0 { question = "When you picture explaining \(term) to someone else, what comes first?" }
         let firstHost = o.solo ? 0 : (bAsks ? 1 : index%2)
         let usePrompt = target >= 30 && length(body) > 14 && selected.first?.text.last != "?"
         var lines = [SpokenLine]()
@@ -573,7 +571,8 @@ enum Writer {
             var scene = generated.map{tighten($0,target:wanted,options:options,last:index+1==buckets.count)} ?? reading(bucket,target:wanted,index:index,options:options,after:heard)
             if index == 0, !heard.isEmpty, let first = scene.section.lines.first, !first.text.contains("?") {
                 let term = topics(bucket.map(\.text).joined(separator:" ")).first ?? "this"
-                scene.section.lines.insert(SpokenLine(host:options.solo ? 0 : 1-first.host,text:harderQuestion(term,heard.count)),at:0)
+                let prompt = harderQuestion(term,heard.count)
+                scene.section.lines.insert(SpokenLine(host:options.solo ? 0 : 1-first.host,text:prompt,studyPrompt:prompt),at:0)
             }
             if heard.contains(where: { $0.title==scene.section.title }) { scene.section.title += " · a closer look" }
             if scenes.contains(where: { $0.section.title==scene.section.title }) {
@@ -585,6 +584,9 @@ enum Writer {
         try Task.checkCancellation()
         guard let first = scenes.first else { throw FolioError("No spoken material was found.") }
         var notice = [String]()
+        if !useModel && readOnly > 0 {
+            notice.append("Apple Intelligence is unavailable on this Mac.")
+        }
         if readOnly == scenes.count {
             notice.append("Guided reading uses original passages and study prompts.")
         } else if readOnly > 0 {

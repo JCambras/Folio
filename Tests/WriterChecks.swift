@@ -25,6 +25,18 @@ struct WriterFixtures {
         d.seconds=40
         let cls = [a,b,c,d]
         precondition(!Writer.available)
+        let cause = SourcePiece(label:"River", text:"The delta grows because sediment settles where the river meets the sea. The river carries fine grains of sand downstream during the spring floods that follow the winter thaw in nearby mountains.")
+        for style in ["Conversation", "Story"] {
+            var options = a
+            options.style = style
+            let guided = try await Writer.write(sources:[cause],options:options) { _ in }
+            var section = guided.sections[0]
+            let claims = ClaimReview.review(section,in:[cause]).flatMap { $0 }
+            precondition(claims.first?.kind == .commentary && claims.dropFirst().allSatisfy { $0.kind == .quotation })
+            section.lines[0].text = "The delta stopped growing. What explains that?"
+            precondition(ClaimReview.review(section,in:[cause])[0][0].kind == .unsupported)
+        }
+        print("PASS guided questions allow narration while edited claims still require evidence")
         var dialogue = a
         dialogue.seconds = 18
         let claim = "Exactly 12.5 liters escaped through the seal."
@@ -89,6 +101,12 @@ struct WriterFixtures {
         precondition(!script.contains("00:00") && !script.contains("On screen") && script.contains("Table seven ordered oysters") && script.contains("mean bill is $25"))
         precondition(movie.sections[0].source.contains("00:00"))
         print("PASS visual and spoken evidence combined, timestamps kept out of speech")
+        let frame = SourcePiece(label:"Delta.mov", text:"[On screen · 00:12] The river moved 18 tons of sediment.")
+        let clip = try await Writer.write(sources:[frame],options:brief) { _ in }
+        var reading = clip.sections[0]
+        precondition(ClaimReview.review(reading,in:[frame])[0][0].kind == .quotation)
+        reading.lines[0].text = "The river moved 12 tons of sediment."
+        precondition(ClaimReview.review(reading,in:[frame])[0][0].kind == .unsupported)
         let single = try await Writer.write(sources:[SourcePiece(label:"Page 2",text:"Frozen water expands. This can crack a pipe when the weather turns cold.")],options:a) {_ in }
         precondition(!single.notice.isEmpty)
         do { _ = try await Writer.write(sources:[],options:a){_ in}; fatalError() } catch is FolioError {}

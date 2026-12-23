@@ -1,6 +1,14 @@
 import AppKit
 import SwiftUI
 
+extension Episode {
+    func matchesSearch(_ query: String) -> Bool {
+        query.isEmpty || [draft.title, options.hostA, options.solo ? "" : options.hostB]
+            .contains { $0.localizedCaseInsensitiveContains(query) }
+            || draft.sections.contains { $0.title.localizedCaseInsensitiveContains(query) }
+    }
+}
+
 struct LibraryPage: View {
     @ObservedObject var vm: Studio
     @FSState private var search = ""
@@ -8,9 +16,7 @@ struct LibraryPage: View {
     @AppStorage("lastPlayed") private var lastPlayed = ""
     private var query: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
     private func matches(_ ep: Episode) -> Bool {
-        query.isEmpty || [ep.draft.title, ep.options.hostA, ep.options.solo ? "" : ep.options.hostB]
-            .contains { $0.localizedCaseInsensitiveContains(query) }
-            || ep.draft.sections.contains { $0.title.localizedCaseInsensitiveContains(query) }
+        ep.matchesSearch(query)
     }
 
     private var feature: Episode? {
