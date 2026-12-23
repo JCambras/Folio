@@ -1,20 +1,20 @@
 import Foundation
 struct WriterFixtures {
+    static let material = (1...50).map { id -> SourcePiece in
+        let x = 10+id
+        let txt = """
+        Bicycle \(id) had a starting price of \(x*100) dollars. During a promotion its store manager cut its original price by ten percent.
+        The discount on this particular model was \(x*10) dollars. The reduced price on the replacement sticker was \(x*90) dollars.
+        Sales staff expected this experiment to be short. A few days later, a new order arrived and the owner restored the previous price of \(x*100) dollars.
+        A customer guessed that the new price could be reversed by adding ten percent of \(x*90) dollars.
+        If that customer were right, the two transactions would cancel. Instead, the second transaction would only add \(x*9) dollars.
+        The restored total using this approach would be \(x*99) dollars. One tenth of the original discount would be missing, in this case \(x) dollars.
+        That is why the starting price matters when comparing discounts and increases. A larger starting value means each percentage point is worth more actual cash.
+        Another option is to record the original discount as a dollar value of \(x*10). To reverse the promotion the manager could choose this figure without calculating a new percentage.
+        """
+        return SourcePiece(label:"Sample · p. \(id)", text:txt)
+    }
     static func main() async throws {
-        let material = (1...50).map { id -> SourcePiece in
-            let x = 10+id
-            let txt = """
-            Bicycle \(id) had a starting price of \(x*100) dollars. During a promotion its store manager cut its original price by ten percent.
-            The discount on this particular model was \(x*10) dollars. The reduced price on the replacement sticker was \(x*90) dollars.
-            Sales staff expected this experiment to be short. A few days later, a new order arrived and the owner restored the previous price of \(x*100) dollars.
-            A customer guessed that the new price could be reversed by adding ten percent of \(x*90) dollars.
-            If that customer were right, the two transactions would cancel. Instead, the second transaction would only add \(x*9) dollars.
-            The restored total using this approach would be \(x*99) dollars. One tenth of the original discount would be missing, in this case \(x) dollars.
-            That is why the starting price matters when comparing discounts and increases. A larger starting value means each percentage point is worth more actual cash.
-            Another option is to record the original discount as a dollar value of \(x*10). To reverse the promotion the manager could choose this figure without calculating a new percentage.
-            """
-            return SourcePiece(label:"Sample · p. \(id)", text:txt)
-        }
         let a = WriteOptions(seconds:300,focus:"",style:"Conversation",level:"Everyday",solo:false,hostA:"Sara",hostB:"Kelly",persona:"")
         var b=a
         b.seconds=1200

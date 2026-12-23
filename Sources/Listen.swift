@@ -89,7 +89,8 @@ struct ScriptPage:View{
                     if let ep=vm.current {
                         Text(ep.options.solo ? ep.options.hostA : ep.options.hostA+" & "+ep.options.hostB).font(.headline)
                         Text(ep.options.style+" · "+stamp(Double(ep.options.seconds))+" target").font(.caption).foregroundStyle(.secondary)
-                        Text("Around "+stamp(Double(vm.script.sections.flatMap(\.lines).reduce(0){$0+$1.text.split(separator:" ").count})*60/145)+" at 145 words/min").font(.caption).foregroundStyle(.secondary)
+                        let pace = RenderSettings(sample:ep.sample,solo:ep.options.solo).pace
+                        Text("Around "+stamp(Double(vm.script.sections.flatMap(\.lines).reduce(0){$0+$1.text.split(separator:" ").count})*60/pace)+" at \(Int(pace.rounded())) words/min").font(.caption).foregroundStyle(.secondary)
                     }
                 }.frame(width:211)
                 if vm.script.sections.indices.contains(vm.section),let e=vm.current{
