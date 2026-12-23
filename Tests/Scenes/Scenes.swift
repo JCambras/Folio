@@ -970,7 +970,9 @@ enum SceneChecks {
             throw FolioError("A second edit must stop the preview and save a one-chapter draft")
         }
         let reopened = Studio()
-        guard let draft = reopened.library.first(where:{ $0.id == original.id }), draft.draft == edited.draft else {
+        guard let draft = reopened.library.first(where:{ $0.id == edited.id }), draft.draft == edited.draft,
+              draft.id != original.id, draft.episodeID == original.id,
+              reopened.library.contains(where:{ $0.id == original.id && $0.finished && $0.draft == original.draft }) else {
             throw FolioError("The latest draft must survive reopening")
         }
         reopened.pick(draft)
@@ -1037,6 +1039,7 @@ enum SceneChecks {
     }
 
     static func verifyEditions(_ studio: Studio, original: Episode, cut: Episode, recording: URL) async throws {
+        let originalBytes = try Data(contentsOf:recording)
         studio.recut(45)
         await studio.task?.value
         guard let second = studio.current, second.id != cut.id else {
@@ -1065,7 +1068,8 @@ enum SceneChecks {
         studio.closePlayer()
         let reopened = Studio()
         guard let group = reopened.episodeGroups.first(where: { $0.id == original.id }),
-              Set(group.editions.map(\.id)) == Set(expected.map(\.id)),
+              Set(group.editions.filter(\.finished).map(\.id)) == Set(expected.map(\.id)),
+              group.editions.filter({ !$0.finished }).count == 2,
               reopened.episodeGroups.first(where: { $0.id == unrelated.id })?.editions.count == 1 else {
             throw FolioError("Recuts must stay together without absorbing same-title legacy entries")
         }
@@ -1080,6 +1084,46 @@ enum SceneChecks {
             }
         }
         reopened.closePlayer()
+        reopened.pick(expected[2])
+        reopened.editScript(chapter:0)
+        reopened.script.title = "An interrupted edit"
+        // Make the destination unavailable during the next write, then remount it.
+        let fm = FileManager.default
+        let detached = FolioPaths.root.appendingPathComponent("Detached")
+        try fm.moveItem(at:expected[2].dir,to:detached)
+        reopened.script.title = "Failed write"
+        try fm.moveItem(at:detached,to:expected[2].dir)
+        guard reopened.problem != nil else { throw FolioError("A failed autosave must be reported") }
+        let recovered = Studio()
+        guard let latest = recovered.library.first(where:{ $0.id == expected[2].id }),
+              latest.draft == expected[2].draft, latest.finished else {
+            throw FolioError("Autosave must leave the completed edition untouched")
+        }
+        recovered.pick(latest)
+        recovered.editScript(chapter:0)
+        guard recovered.script.title == "An interrupted edit" else {
+            throw FolioError("Reopening the editor must recover uncommitted changes")
+        }
+        let revision = try recovered.applyEdits()
+        let opening = Producer.plan(revision, RenderSettings())[0]
+        try FileManager.default.copyItem(at:FolioPaths.root.appendingPathComponent("preview.wav"),to:opening.file)
+        for _ in 0..<2 {
+            recovered.render(preview:true)
+            await recovered.task?.value
+            guard recovered.isExcerpt else { throw FolioError(recovered.problem ?? "Failed repeated preview") }
+        }
+        recovered.closePlayer()
+        let restored = Studio()
+        guard let earliest = restored.library.first(where:{ $0.id == original.id }),
+              let audio = earliest.file, try Data(contentsOf:audio) == originalBytes else {
+            throw FolioError("Missing original master after two previews")
+        }
+        restored.pick(earliest)
+        guard restored.deck.elapsed == 10, restored.script == original.draft, restored.current?.marks == original.marks else {
+            throw FolioError("The earliest recording must reopen with its own script, position and markers")
+        }
+        restored.closePlayer()
+        print("PASS interrupted edits and repeated previews preserve three playable editions")
         print("PASS recuts resume independently after reopening and unrelated legacy entries stay separate")
     }
 

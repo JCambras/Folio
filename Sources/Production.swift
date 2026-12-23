@@ -29,11 +29,71 @@ struct Episode:Identifiable,Codable,Sendable {
     var dir:URL { FolioPaths.root.appendingPathComponent("Episodes").appendingPathComponent(id.uuidString) }
     var file:URL? { guard let n=filename,!n.contains("/"),!n.hasPrefix(".") else{return nil};return dir.appendingPathComponent(n) }
     var archive:URL {dir.appendingPathComponent("Previous.json")}
+    private struct Edits: Codable {
+        let base: Draft
+        let script: Draft
+    }
+    private var recovery: URL { dir.appendingPathComponent("Working.json") }
+    var workingDraft: Draft? {
+        guard let data = try? Data(contentsOf:recovery),
+              let edits = try? JSONDecoder().decode(Edits.self,from:data),
+              edits.base == draft else { return nil }
+        return edits.script
+    }
+    func autosave(_ script: Draft) throws {
+        if script == draft {
+            if FileManager.default.fileExists(atPath:recovery.path) {
+                try FileManager.default.removeItem(at:recovery)
+            }
+        } else {
+            try JSONEncoder().encode(Edits(base:draft,script:script)).write(to:recovery,options:.atomic)
+        }
+    }
+    var revisedFrom: UUID?
     func previous()->Episode? {
+        if let parent = revisedFrom {
+            let manifest = dir.deletingLastPathComponent().appendingPathComponent(parent.uuidString).appendingPathComponent("Episode.json")
+            guard let data = try? Data(contentsOf:manifest),
+                  let prior = try? JSONDecoder().decode(Self.self,from:data),
+                  prior.id == parent, prior.episodeID == episodeID, prior.finished else { return nil }
+            return prior
+        }
+        // Earlier releases kept one undo snapshot inside the same edition.
         guard let data=try? Data(contentsOf:archive),let older=try? JSONDecoder().decode(Episode.self,from:data),older.id==id else{return nil}
         return older
     }
     func preserve()throws{try JSONEncoder().encode(self).write(to:archive,options:.atomic)}
+    func revision(_ script: Draft) throws -> Episode {
+        var copy = self
+        copy.id = UUID()
+        copy.created = Date()
+        copy.originalID = episodeID
+        copy.revisedFrom = id
+        copy.jacketID = key
+        copy.draft = script
+        copy.filename = nil
+        copy.marks = []
+        copy.position = 0
+        copy.duration = 0
+        copy.voiceNote = ""
+        copy.answers = [:]
+        // Include pending request markers. A fork must never erase billing uncertainty.
+        let fm = FileManager.default
+        let source = dir.appendingPathComponent("Segments")
+        let target = copy.dir.appendingPathComponent("Segments")
+        try fm.createDirectory(at:copy.dir,withIntermediateDirectories:true)
+        do {
+            if fm.fileExists(atPath:source.path) {
+                try fm.copyItem(at:source,to:target)
+            } else {
+                try fm.createDirectory(at:target,withIntermediateDirectories:false)
+            }
+        } catch {
+            try? fm.removeItem(at:copy.dir)
+            throw error
+        }
+        return copy
+    }
     // id owns this edition's files and playback state. Legacy entries have
     // no known parent, so each starts its own group without a disk migration.
     var originalID: UUID?

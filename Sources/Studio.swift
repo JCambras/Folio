@@ -128,7 +128,25 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         }
     }
     @Published var current:Episode?
-    @Published var script:Draft=Episode.demo.draft
+    @Published var script:Draft=Episode.demo.draft {
+        didSet {
+            guard page == .script, !loadingScript, let current else { return }
+            do { try current.autosave(script) }
+            catch { problem = "Could not save your script edits. " + error.localizedDescription }
+        }
+    }
+    private var loadingScript = false
+
+    func editScript(chapter: Int) {
+        guard let current else { return }
+        deck.pause()
+        loadingScript = true
+        defer { loadingScript = false }
+        script = current.workingDraft ?? current.draft
+        section = script.sections.indices.contains(chapter) ? chapter : 0
+        page = .script
+        if script != current.draft { note = "Recovered your last edits." }
+    }
     @Published var prior:Episode?
     // A new take changes one chapter in the editor. Keep saved episode history separate.
     private var previousTake: (index: Int, chapter: SectionDraft)?
@@ -428,8 +446,10 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         }
         closePlayer()
         previousTake = nil
+        loadingScript = true
         prior=ep.previous();current=ep;script=ep.draft;section=0;note=""
-        guard ep.finished,let file=ep.file else{page = .script;return}
+        loadingScript = false
+        guard ep.finished,let file=ep.file else{editScript(chapter:0);return}
         do {
             try deck.load(file,title:ep.draft.title,position:auto && ep.sample ? 0:ep.position,now:true)
             deck.onSave={ [weak self] t in
@@ -650,26 +670,34 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
             }else{try await produce(ep,preview:false)}
         }
     }
-    func applyEdits()throws->Episode{
+    func applyEdits(rerecord: Bool = false)throws->Episode{
         guard var ep=current else{throw FolioError("Open a script first.")}
         guard !script.sections.isEmpty,script.sections.allSatisfy({$0.lines.contains{!$0.text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty}})else{throw FolioError("Add text to each chapter first.")}
-        if ep.draft != script {
-            // Further draft saves must leave the playable edition available for Undo.
-            if ep.finished || prior?.finished != true {
+        let base = ep
+        if ep.finished && (ep.draft != script || rerecord) {
+            let revision = try ep.revision(script)
+            try retain(revision)
+            prior = ep
+            ep = revision
+        } else if ep.draft != script {
+            if prior?.finished != true {
                 try ep.preserve()
                 prior = ep
             }
-            if ep.draft.sections != script.sections{ep.filename=nil;ep.position=0;ep.marks=[];ep.duration=0;ep.answers=[:]}
-            ep.draft=script
+            ep.draft = script
+            try retain(ep)
+        } else if !ep.finished {
+            try retain(ep)
         }
-        try retain(ep)
+        // Remove recovery information only after the new manifest is committed.
+        try base.autosave(base.draft)
         previousTake = nil
         return ep
     }
     func render(preview:Bool=false){
         deck.stop();isExcerpt=false
         start("Preparing your script…"){[self] in
-            let ep=try applyEdits()
+            let ep=try applyEdits(rerecord: !preview)
             try await produce(ep,preview:preview)
         }
     }
@@ -755,7 +783,6 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         if longer{updated=Producer.allowed(updated,finalBlocks)}
         loading="Checking the final mix…"
         updated=try await Producer.master(updated,blocks:finalBlocks,config:cfg)
-        if ep.finished {try ep.preserve();prior=ep}
         try retain(updated)
         defaults.removeObject(forKey:"pos."+ep.id.uuidString)
         let before=prior;pick(updated,auto:true);prior=before
@@ -785,6 +812,17 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
             return
         }
         guard let old=prior else{if let ep=current{script=ep.draft};return}
+        if old.id != current?.id {
+            guard let saved = library.first(where: { $0.id == old.id }) else { return }
+            closePlayer()
+            loadingScript = true
+            current = saved
+            script = saved.draft
+            loadingScript = false
+            prior = saved.previous()
+            section = 0
+            return
+        }
         var prev=old;prev.spent=max(old.spent,current?.spent ?? 0);let other=current
         do{try other?.preserve();try retain(prev);script=prev.draft;section=0;prior=other}catch{problem=error.localizedDescription}
     }
