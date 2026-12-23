@@ -25,6 +25,38 @@ struct WriterFixtures {
         d.seconds=40
         let cls = [a,b,c,d]
         precondition(!Writer.available)
+        var dialogue = a
+        dialogue.seconds = 18
+        let claim = "Exactly 12.5 liters escaped through the seal."
+        let quote = "The inspector said, “Absolutely. The tank was closed.”"
+        let answer = "Pressure fell because the damaged seal let water escape."
+        let question = "Why did the pressure fall in a closed tank?"
+        let page = SourcePiece(label:"Tank report",text:"The tank was closed during the entire pressure test. \(quote) \(claim) \(answer)")
+        let exchange = """
+        TITLE: The closed tank
+        KEY: \(answer)
+        ASK: \(question)
+        A: Great question!
+        B: Absolutely.
+        A: \(question)
+        B: Exactly. \(quote)
+        A: So how much water was lost?
+        B: \(claim)
+        A: I agree!
+        B: \(answer)
+        A: Thanks for listening!
+        """
+        let edited = try await Writer.draft(sources:[page],options:dialogue,after:[],model:{ _,_,_,_ in exchange }) { _ in }
+        let chapter = edited.sections[0]
+        precondition(chapter.lines.map(\.text) == [question,quote,"So how much water was lost?",claim,answer])
+        precondition(chapter.lines.map(\.host) == [0,1,0,1,1])
+        precondition(chapter.keyIdea == answer && chapter.references(in:[page]).first?.passageID == page.passageID)
+        precondition(!edited.notice.contains("Guided reading"))
+        print("PASS dialogue drops filler while preserving the question, speakers, quotation, measurement and conclusion")
+        let unresolved = exchange + "\nA: What happened next?"
+        let fallback = try await Writer.draft(sources:[page],options:dialogue,after:[],model:{ _,_,_,_ in unresolved }) { _ in }
+        precondition(fallback.notice.contains("Guided reading"))
+        precondition(!fallback.sections.flatMap(\.lines).contains { $0.text.contains("What happened next?") })
         var sourceMap=[String]()
         for (i,o) in cls.enumerated() {
             let draft=try await Writer.write(sources:material,options:o){_ in }
@@ -44,6 +76,7 @@ struct WriterFixtures {
         brief.seconds=45
         let calc=try await Writer.write(sources:[SourcePiece(label:"Arithmetic · p. 56",text:arithmetic)],options:brief){_ in}
         let turns=calc.sections.flatMap(\.lines)
+        precondition(calc.notice.contains("Guided reading"), "Worked examples read the source aloud")
         precondition(turns.map(\.text).joined(separator:" ").contains("One fifth of a hundred and twenty is twenty-four."))
         precondition(turns.contains{$0.text.contains("subtract the original increase in dollars")})
         precondition(calc.takeaways.first?.contains("different starting number")==true)

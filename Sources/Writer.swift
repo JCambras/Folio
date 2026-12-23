@@ -336,13 +336,17 @@ enum Writer {
     """
 
     private static func direction(_ o: WriteOptions) -> String {
-        let speakers = o.solo ? "A is the only speaker. Give one cohesive narration." : "Write a genuine conversation between A and B. Give one a plausible wrong guess. Let the other push back with a specific detail from the evidence. Include a direct question with a question mark in the first three turns, an answer, and a natural follow-up question. Vary the length of replies. Keep sentences short. They should sound like people in the same room."
+        let bAsks = o.persona.localizedCaseInsensitiveContains("B: interviewer") || o.persona.localizedCaseInsensitiveContains("B: skeptic")
+        let speakers = o.solo ? "A is the only speaker. Pose and answer one guiding question in a single narration." :
+            "\(bAsks ? "B" : "A") asks the listener’s question and tests the answer with a follow-up. \(bAsks ? "A" : "B") explains the mechanism using a concrete detail. Respond to what was just said. Skip agreement, praise and forced disagreement. Keep replies short and varied."
         return """
         \(speakers)
         Audience: \(o.level.prefix(80)). Style: \(o.style.prefix(80)). Listener focus: \(cleaned(o.focus).prefix(240)).
         Host directions, never evidence: \(cleaned(o.persona).prefix(950))
         """
     }
+
+    typealias ModelRequest = (String, String, Int, Double) async throws -> String
 
     private static func request(_ instruction: String, _ input: String, budget: Int, temperature: Double) async throws -> String {
         try Task.checkCancellation()
@@ -361,6 +365,14 @@ enum Writer {
         return !shared.isEmpty && shared.count >= min(3, words.count) && numbers(text).isSubset(of:numbers(evidence))
     }
 
+    // Edit model speech only, before speaker and timing checks. Require a full
+    // sentence boundary so “Exactly 12.5 liters” and quoted speech survive.
+    private static func dialogueText(_ text: String) -> String {
+        text.replacingOccurrences(
+            of: #"(?i)^(?:(?:absolutely|exactly|i agree|that's right|that’s right|great question|good question|thanks for listening|let’s dive in|let's dive in|um|uh)(?:[.!]+(?: |$)|$))+"#,
+            with: "", options: .regularExpression)
+    }
+
     private static func parse(_ raw: String, evidence: String, source: [Passage], solo: Bool) -> Scene? {
         var title="",key="",ask="",lines=[SpokenLine]()
         var seen = Set<String>()
@@ -375,8 +387,9 @@ enum Writer {
             case "KEY": key = value
             case "ASK": ask = value
             case "A","B":
-                if seen.insert(value.lowercased()).inserted {
-                    lines.append(SpokenLine(host:solo || keyName=="A" ? 0 : 1,text:value))
+                let speech = dialogueText(value)
+                if !speech.isEmpty && seen.insert(speech.lowercased()).inserted {
+                    lines.append(SpokenLine(host:solo || keyName=="A" ? 0 : 1,text:speech))
                 }
             default:break
             }
@@ -393,18 +406,18 @@ enum Writer {
     private static func compose(_ ps: [Passage], index: Int, total: Int, target: Int, previous: [Scene], options o: WriteOptions, after heard: [SectionDraft], progress: @escaping @Sendable (String)->Void) async throws -> Scene? {
         let evidence = String(ps.map(\.text).joined(separator:" ").prefix(2950))
         let chapter = "\(index+1) of \(total)"
-        let hook = String(previous.first?.section.lines.first?.text.prefix(165) ?? "")
+        let hook = String(previous.first?.section.lines.first(where: { $0.text.contains("?") })?.text.prefix(165) ?? "")
         let last = String(previous.last?.section.lines.last?.text.suffix(175) ?? "")
         var stage = [String]()
         if index==0 && !heard.isEmpty {
-            stage.append("The listener finished an introduction. Open with a harder question that builds on it. Leave the answer open until the second speaker gets to think.")
+            stage.append("The listener finished an introduction. Open with a harder question that builds on it. Give the listener a moment to think.")
         } else if index==0 {
-            stage.append("Open with a concrete question or a scene that invites a prediction. Leave the answer open until the second speaker gets to think.")
+            stage.append("Ask one concrete question in the first three turns, tied to the listener’s focus and answerable from the evidence. Give the listener a moment to think.")
         } else {
-            stage.append("Continue with a new idea. Earlier ending for continuity only: \(last)")
+            stage.append("Use a detail from the previous ending to pose the next question without recapping. If unrelated, shift directly to the new evidence. Previous ending for continuity only: \(last)")
         }
         if index+1==total {
-            stage.append("End with a chance to predict a result. Reveal the answer. Resolve the opening puzzle\(hook.isEmpty ? ".":": "+hook)")
+            stage.append("Close with the answer to the opening question and its reason. State any limits of the evidence. No farewell or trailing question.\(hook.isEmpty ? "" : " Opening question for continuity only: "+hook)")
         } else {
             stage.append("Give a concrete example, then invite a new line of inquiry. No farewell.")
         }
@@ -433,14 +446,22 @@ enum Writer {
         \(evidence)
         """
         let maxTokens = min(920,180+3*target)
-        let raw = try await request(system,input,budget:maxTokens,temperature:0.55)
-        let result = parse(raw,evidence:evidence,source:ps,solo:o.solo)
+        let raw = try await model(system, input, maxTokens, 0.55)
+        func reviewed(_ response: String) -> Scene? {
+            guard let scene = parse(response,evidence:evidence,source:ps,solo:o.solo) else { return nil }
+            let lines = scene.section.lines
+            if index == 0 && target >= 34 && !lines.prefix(3).contains(where: { $0.text.contains("?") }) { return nil }
+            if index+1 == total && lines.last?.text.hasSuffix("?") == true { return nil }
+            return scene
+        }
+        let result = reviewed(raw)
         let produced = result.map { length($0.section.lines) } ?? 0
         let audibleQuestions=result?.section.lines.filter{$0.text.contains("?")}.count ?? 0
         let dialogueOK=o.solo || target < 34 || audibleQuestions >= (target>92 ? 2:1)
         let onTime = abs(produced-target) <= max(5,target/15) && dialogueOK
         progress("Checking the evidence · \(chapter)")
         let editor = """
+        \(stage.joined(separator:" "))
         Independently check the draft below against the supplied evidence. Are the claims, qualifications, analogy, and arithmetic supported? Check every number with its original role. Verify the title makes factual sense. Remove anything unsupported. Remove repeated filler. The spoken lines must contain about \(target) words. \(produced) words were recognized. Preserve the speaker roles. The title should sound natural. Cut vague metaphors and grand conclusions. Replace them with the reason someone might get the wrong answer.
         \(o.solo ? "One narrator only." : "The hosts must react to each other. Have one make a prediction, ask why, hear an explanation and test it. No alternating narration. Include two genuine questions ending with question marks.")
         \(direction(o).prefix(680))
@@ -451,17 +472,18 @@ enum Writer {
         Draft under review:
         \(raw.prefix(2350))
         """
-        let revision = try await request(system, editor, budget: maxTokens, temperature:0.18)
+        let revision = try await model(system, editor, maxTokens, 0.18)
         if cleaned(revision).uppercased().hasPrefix("PASS"), onTime { return result }
-        guard let revised = parse(revision,evidence:evidence,source:ps,solo:o.solo) else { return nil }
+        guard let revised = reviewed(revision) else { return nil }
         let words = length(revised.section.lines)
         if abs(words-target) <= max(6,target/13) && (o.solo || revised.section.lines.contains(where:{$0.text.contains("?")})) { return revised }
         // A complete but mistimed exchange deserves one more edit. No synthetic
         // silence, time-stretching or paid rerenders are involved.
         let cut = words < target ? "Add a worked example and one pointed follow-up." : "Keep the insight. Remove the least useful exchange."
         let timing = """
+        \(stage.joined(separator:" "))
         Revise the spoken portion from \(words) to \(target) words. \(cut)
-        Keep facts faithful. Use at least \(max(2,target/14)) spoken turns, with 12 to 17 words in most replies. \(o.solo ? "Use only A." : "Include a specific question about the central issue and a follow-up ending with a question mark. One host should challenge a natural wrong intuition.")
+        Keep facts faithful. Use at least \(max(2,target/14)) spoken turns, with 12 to 17 words in most replies. \(o.solo ? "Use only A." : "Include a specific question about the central issue and a follow-up ending with a question mark. Test the answer against a specific detail.")
         \(direction(o).prefix(560))
         \(format)
         Evidence:
@@ -469,8 +491,8 @@ enum Writer {
         Draft:
         \(revision.prefix(2400))
         """
-        let candidate = try await request(system, timing, budget:maxTokens, temperature:0.23)
-        if let next = parse(candidate,evidence:evidence,source:ps,solo:o.solo),
+        let candidate = try await model(system, timing, maxTokens, 0.23)
+        if let next = reviewed(candidate),
            abs(length(next.section.lines)-target) < abs(words-target) { return next }
         guard (max(6,target*6/10)...max(12,target*14/10)).contains(words) else {return nil}
         return revised
@@ -507,7 +529,7 @@ enum Writer {
     }
 
     /// Pass the chapters a listener has already heard to write the next part from what is left.
-    static func draft(sources: [SourcePiece], options: WriteOptions, after heard: [SectionDraft], progress: @escaping @Sendable (String)->Void) async throws -> Draft {
+    static func draft(sources: [SourcePiece], options: WriteOptions, after heard: [SectionDraft], model: ModelRequest? = nil, progress: @escaping @Sendable (String)->Void) async throws -> Draft {
         guard options.seconds>0,options.seconds<=86400 else {throw FolioError("Choose a duration between one second and 24 hours.")}
         progress("Finding the key ideas")
         try Task.checkCancellation()
@@ -515,7 +537,7 @@ enum Writer {
         guard heard.isEmpty || input.reduce(0,{ $0+$1.words }) >= 20 else {
             throw FolioError("This series already covers your material. Add another page or source to go deeper.")
         }
-        var useModel = available
+        var useModel = model != nil || available
         let sourceWords = input.reduce(0) { $0+$1.words }
         let pace = RenderSettings(solo:options.solo).pace
         let requested = max(4,Int((Double(options.seconds)*pace/60).rounded()))
@@ -530,10 +552,12 @@ enum Writer {
             let left=buckets.count-index
             let wanted=max(4,min(260,(usable-spent)/left))
             var generated=workedExample(bucket,target:wanted,index:index,options:options)
+            // Worked examples read the original claims aloud, even when a model is available.
+            if generated != nil { readOnly += 1 }
             if useModel && generated==nil {
                 progress("Writing the conversation · \(index+1) of \(buckets.count)")
                 do {
-                    generated = try await compose(bucket,index:index,total:buckets.count,target:wanted,previous:scenes,options:options,after:heard,progress:progress)
+                    generated = try await compose(bucket,index:index,total:buckets.count,target:wanted,previous:scenes,options:options,after:heard,model:model ?? request,progress:progress)
                 } catch {
                     try Task.checkCancellation()
                     // Availability can change while the model assets are loading.
@@ -561,9 +585,9 @@ enum Writer {
         guard let first = scenes.first else { throw FolioError("No spoken material was found.") }
         var notice = [String]()
         if readOnly == scenes.count {
-            notice.append("Guided reading uses original passages and study prompts. \(useModel ? "A reliable rewrite wasn’t available." : "On-device writing couldn’t run. Check Apple Intelligence in System Settings to use original dialogue.")")
+            notice.append("Guided reading uses original passages and study prompts.")
         } else if readOnly > 0 {
-            notice.append("\(readOnly) of \(scenes.count) sections use guided readings where a reliable rewrite wasn’t available.")
+            notice.append("\(readOnly) of \(scenes.count) sections use guided readings with the original wording.")
         }
         let estimated = max(1,Int((Double(spent)*60/pace).rounded()))
         let timeMargin=UserDefaults.standard.bool(forKey:"useEleven") ? min(32,max(3,options.seconds/10)) : max(3,options.seconds/6)
