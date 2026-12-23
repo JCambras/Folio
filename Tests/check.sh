@@ -3,6 +3,7 @@
 # Uses the source package's local ffmpeg, no API key, no internet or user projects.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+python3 Tests/Listening/check.py
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/folio-check.XXXXXXXX")"
 trap 'rm -rf "$scratch"' EXIT
 export FOLIO_TEST_ROOT="$scratch/fixtures"
