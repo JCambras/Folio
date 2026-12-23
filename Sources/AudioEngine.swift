@@ -181,14 +181,15 @@ enum FolioAudio {
         @MainActor private var speaker: AVSpeechSynthesizer?
         init(_ path: URL) { self.path = path }
 
-        @MainActor func begin(_ text: String, host: Int, rate: Double) {
+        @MainActor func begin(_ text: String, host: Int, rate: Double, voiceID: String?) {
             let speech = AVSpeechSynthesizer()
             speaker = speech
             let voices = AVSpeechSynthesisVoice.speechVoices()
                 .filter { $0.language.hasPrefix("en") }
                 .sorted { $0.quality.rawValue > $1.quality.rawValue }
             let request = AVSpeechUtterance(string: text)
-            request.voice = voices.first { $0.gender == (host == 0 ? .male : .female) }
+            request.voice = voiceID.flatMap { id in voices.first { $0.identifier == id } }
+                ?? voices.first { $0.gender == (host == 0 ? .male : .female) }
                 ?? AVSpeechSynthesisVoice(language: host == 0 ? "en-GB" : "en-US")
             request.rate = AVSpeechUtteranceDefaultSpeechRate * Float(min(1.3, max(0.7, rate)) * 0.95)
             speech.write(request) { [weak self] buffer in self?.consume(buffer) }
@@ -233,10 +234,10 @@ enum FolioAudio {
             finished = true
         }
 
-        func render(_ line: String, host: Int, rate: Double) async throws -> Bool {
+        func render(_ line: String, host: Int, rate: Double, voiceID: String?) async throws -> Bool {
             try Task.checkCancellation()
             let start = ProcessInfo.processInfo.systemUptime
-            await begin(line, host: host, rate: rate)
+            await begin(line, host: host, rate: rate, voiceID: voiceID)
             do {
                 while true {
                     try Task.checkCancellation()
@@ -258,7 +259,7 @@ enum FolioAudio {
 
     /// Runs the macOS speech renderer with private, short-lived input files so
     /// book passages never appear in process arguments. No speech data is sent.
-    static func speak(_ lines: [SpokenLine], to url: URL, rate: Double) async throws {
+    static func speak(_ lines: [SpokenLine], to url: URL, rate: Double, voices: MacVoices? = nil) async throws {
         try Task.checkCancellation()
         guard !lines.isEmpty, rate.isFinite, rate > 0 else { throw FolioError("Add a spoken line to this section.") }
         let dir = try scratch()
@@ -279,7 +280,12 @@ enum FolioAudio {
             let out = dir.appendingPathComponent("voice-\(index).aiff")
             let voice = line.host == 0 ? a : b
             var rendered = false
-            for candidate in [voice, nil] {
+            let selected = voices?.identifier(line.host)
+            if let selected, !available.contains(where: { $0.identifier == selected }) {
+                throw FolioError("A saved Mac voice is unavailable. Install it or choose another voice in Host Studio.")
+            }
+            // say resolves by display name. Explicit choices need the exact AVFoundation ID.
+            for candidate in [voice, nil] where selected == nil {
                 try Task.checkCancellation()
                 if fm.fileExists(atPath: out.path) { try fm.removeItem(at: out) }
                 let args = (candidate.map { ["-v", $0] } ?? []) + ["-r", wpm, "-o", out.path, "-f", input.path]
@@ -294,7 +300,7 @@ enum FolioAudio {
             if !rendered {
                 let retry = dir.appendingPathComponent("voice-\(index).caf")
                 let backup = SpeechCapture(retry)
-                if try await backup.render(text, host: line.host, rate: rate),
+                if try await backup.render(text, host: line.host, rate: rate, voiceID: selected),
                    (try? duration(retry)) ?? 0 > 0.04 {
                     pieces.append(retry)
                     continue

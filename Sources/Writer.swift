@@ -2,6 +2,25 @@ import Foundation
 import FoundationModels
 import NaturalLanguage
 
+// Guided reading keeps source sentences intact. Character comes from the
+// framing question, never from adding background facts to the passage.
+private extension OriginalHost {
+    func question(about term: String) -> String {
+        switch self {
+        case .eleanor: return "What came before, and how did that shape \(term)?"
+        case .marcus: return "Which assumption about \(term) should we test?"
+        case .sophie: return "When you say \(term), what do you mean?"
+        case .james: return "Is \(term) quite as straightforward as advertised?"
+        case .maya: return "How could we test what makes \(term) work?"
+        case .jack: return "What decision might turn on \(term)?"
+        case .olivia: return "Where does the story of \(term) begin?"
+        case .theo: return "What counts as \(term), and where would you draw the line?"
+        case .grace: return "Let’s take \(term) slowly. What’s the first step?"
+        case .finn: return "What’s the oddest little detail about \(term)?"
+        }
+    }
+}
+
 /// All requests stay on device. Source selection never sees host directions.
 enum Writer {
     static var available: Bool {
@@ -210,7 +229,10 @@ enum Writer {
         let skeptic = context.contains("skeptic") || context.contains("challenge")
         let quick = context.contains("quick") || context.contains("short turns")
         let story = context.contains("story") || context.contains("scene")
-        let bAsks = context.contains("b: skeptic") || context.contains("b: interviewer")
+        var bAsks = context.contains("b: skeptic") || context.contains("b: interviewer")
+        if let cast = o.cast, cast.first != nil || cast.second != nil {
+            bAsks = cast.first == nil
+        }
         var prompts = [
             "What’s worth remembering about \(term)?",
             "If someone asked you to explain \(term), where would you start?",
@@ -235,6 +257,9 @@ enum Writer {
         if !heard.isEmpty && (index == 0 || direct == nil) { question = harderQuestion(term,heard.count+index) }
         else if story && index == 0 { question = "Picture the moment you have to explain \(term) to someone else. What comes first?" }
         let firstHost = o.solo ? 0 : (bAsks ? 1 : index%2)
+        if heard.isEmpty, let host = o.cast?.speaker(firstHost) {
+            question = host.question(about:term)
+        }
         let usePrompt = target >= 30 && length(body) > 14 && selected.first?.text.last != "?"
         var lines = [SpokenLine]()
         if usePrompt { lines.append(SpokenLine(host:firstHost,text:question)) }
@@ -313,7 +338,9 @@ enum Writer {
         var inserted=false
         for (j,p) in chosen.enumerated() {
             if j>0 && !inserted && (chosen[j-1].text.contains("%") || chosen[j-1].text.localizedCaseInsensitiveContains("percent") || (!percent && j==1)) {
-                let prompt=shift && j<=2 && index==0 ? (quick ? "Back where we started?" : "So, back where we started?") : ask
+                let fallback=shift && j<=2 && index==0 ? (quick ? "Back where we started?" : "So, back where we started?") : ask
+                let asking = o.solo ? 0 : 1-(lines.last?.host ?? role)
+                let prompt = o.cast?.speaker(asking)?.question(about:subject) ?? fallback
                 if used+length(prompt)<=flexible && !p.text.hasSuffix("?") && !chosen[j-1].text.hasSuffix("?") {
                     say(1-(lines.last?.host ?? role),prompt)
                     used+=length(prompt)

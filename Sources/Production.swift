@@ -132,6 +132,7 @@ struct Block:Sendable {
     var file:URL
     var estimate:Int
     var reviewPriorRequest = false
+    var macVoices: MacVoices?
     var words:Int { lines.reduce(0){$0+Direction.spokenWords($1.text)} }
     var marker:URL {file.appendingPathExtension("pending")}
     var cached:Bool {
@@ -192,6 +193,7 @@ enum Producer {
     static func plan(_ ep:Episode,_ config:RenderSettings)->[Block]{
         let folder=ep.dir.appendingPathComponent("Segments")
         var result=[Block]()
+        let voices = config.paid ? nil : ep.options.cast?.voices
         for (i,section) in ep.draft.sections.enumerated(){
             let mood=Direction.mood(of:section.lines,style:ep.options.style)
             var lines=section.lines.map{SpokenLine(host:ep.options.solo ? 0:$0.host,text:config.spoken($0.text))}
@@ -208,9 +210,9 @@ enum Producer {
                     }
                     prefix.append(lines.removeFirst());wc+=words.count
                 }
-                result += make(prefix,i,folder,ep.options.solo,config,mood,opening:true)
+                result += make(prefix,i,folder,ep.options.solo,config,mood,voices,opening:true)
             }
-            result += make(lines,i,folder,ep.options.solo,config,mood)
+            result += make(lines,i,folder,ep.options.solo,config,mood,voices)
         }
         // Editing a line or switching voices gives the next request a new hash.
         // Account for unresolved responses from the previous plan in this episode.
@@ -229,15 +231,16 @@ enum Producer {
             return !prior.cached
         }
     }
-    private static func make(_ lines:[SpokenLine],_ index:Int,_ folder:URL,_ solo:Bool,_ config:RenderSettings,_ mood:Direction.Mood,opening:Bool=false)->[Block]{
+    private static func make(_ lines:[SpokenLine],_ index:Int,_ folder:URL,_ solo:Bool,_ config:RenderSettings,_ mood:Direction.Mood,_ voices:MacVoices?,opening:Bool=false)->[Block]{
         chunks(lines).enumerated().map{ part,script in
             let group=config.paid ? Direction.perform(script,mood:mood,opensEpisode:opening && part==0,solo:solo) : script
             let encoder=JSONEncoder();encoder.outputFormatting=[.sortedKeys]
-            // A different ElevenLabs model needs a new recording. Mac voice names stay the same.
+            // Preserve old cache keys for automatic voices and paid recordings.
             var data=Data(((config.paid ? "folio3|\(Eleven.model)|" : "folio2|false|")+"\(config.a)|\(config.b)|\(solo)|").utf8)
+            if let voices { data.append((try? encoder.encode(voices)) ?? Data()) }
             data.append((try? encoder.encode(group)) ?? Data())
             let hash=SHA256.hash(data:data).map{String(format:"%02x",$0)}.joined()
-            return Block(section:index,lines:group,file:folder.appendingPathComponent(hash+(config.paid ? ".mp3":".wav")),estimate:config.paid ? Eleven.estimatedCredits(group,solo:solo):0)
+            return Block(section:index,lines:group,file:folder.appendingPathComponent(hash+(config.paid ? ".mp3":".wav")),estimate:config.paid ? Eleven.estimatedCredits(group,solo:solo):0,macVoices:voices)
         }
     }
     static func render(_ b:Block,_ config:RenderSettings,solo:Bool)async throws{
@@ -250,7 +253,7 @@ enum Producer {
             try Data("Verify this request in ElevenLabs before retrying.".utf8).write(to:b.marker,options:.atomic)
             try await Eleven.render(b.lines,voiceA:config.a,voiceB:config.b,solo:solo,to:temp)
         }else{
-            try await FolioAudio.speak(b.lines,to:temp,rate:1)
+            try await FolioAudio.speak(b.lines,to:temp,rate:1,voices:b.macVoices)
         }
         guard ((try? temp.resourceValues(forKeys:[.fileSizeKey]).fileSize) ?? 0)>100, ((try? FolioAudio.duration(temp)) ?? 0)>0.04 else{throw FolioError("No audio returned. Check your voice selection.")}
         if FileManager.default.fileExists(atPath:b.file.path){try FileManager.default.removeItem(at:b.file)}
