@@ -316,6 +316,36 @@ enum SceneChecks {
               saved.removedGaps.map(\.passageID) == [skipped] else {
             throw FolioError("Appending after Back must preserve corrections and skips and return to review")
         }
+        resumed.home()
+        resumed.addText("Another note.")
+        resumed.create()
+        await resumed.task?.value
+        resumed.correctSource(0, text:"Correction made after adding a file.")
+        let latest = resumed.pieces
+        resumed.home()
+        resumed.undoMove()
+        guard Studio().pieces == Array(latest.dropLast()) else {
+            throw FolioError("Undo Add reverted a later correction to an existing capture")
+        }
+        resumed.undoMove()
+        guard Studio().pieces == latest else { throw FolioError("Redo Add lost a reviewed capture") }
+    }
+
+    static func verifyStaleImport() async throws {
+        defer { try? FileManager.default.removeItem(at:CreationBrief.file) }
+        let importing = Studio()
+        importing.addText("Material removed during import.")
+        importing.addText("Material removed during import.")
+        importing.create()
+        // Both windows run on MainActor. Clear the checkpoint synchronously
+        // before the pending import task gets a chance to publish its result.
+        let other = Studio()
+        other.items = []
+        guard try CreationBrief.load() == nil else { throw FolioError("Clear did not remove the pending import") }
+        await importing.task?.value
+        guard importing.problem != nil, try CreationBrief.load() == nil else {
+            throw FolioError("A stale import restored private material after Clear")
+        }
     }
 
     static func verifyReorderedReview() async throws {
@@ -397,6 +427,7 @@ enum SceneChecks {
     }
 
     static func verifyInterruptedBrief() async throws {
+        try await verifyStaleImport()
         try await verifyReorderedReview()
         try await verifyAppendedReview()
         try await verifyPendingPhoto()
