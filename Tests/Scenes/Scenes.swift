@@ -60,6 +60,7 @@ enum SceneChecks {
         try attachClip(audio,to:&demo)
         try await verifyStudio(demo, out: out)
         try await verifyAskImport()
+        try await verifyRemovedGap()
         vm.current = demo
         vm.script = demo.draft
         vm.deck.duration = demo.duration
@@ -295,6 +296,101 @@ enum SceneChecks {
         }
     }
 
+    static func verifyRemovedGap() async throws {
+        guard let ffmpeg = MediaTool.url else { throw FolioError("Missing ffmpeg") }
+        let root = FolioPaths.root
+        let video = root.appendingPathComponent("pages.mp4")
+        for (index, line) in ["Rain falls on the mountain slopes.", "", "Rivers carry water to the ocean."].enumerated() {
+            let page = NSImage(size: NSSize(width: 1280, height: 720))
+            page.lockFocus()
+            (line.isEmpty ? NSColor.black : NSColor.white).setFill()
+            NSRect(origin: .zero, size: page.size).fill()
+            (line as NSString).draw(at: NSPoint(x: 60, y: 330), withAttributes: [
+                .font: NSFont.systemFont(ofSize: 50, weight: .bold), .foregroundColor: NSColor.black
+            ])
+            page.unlockFocus()
+            guard let tiff = page.tiffRepresentation,
+                  let bytes = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])
+            else { throw FolioError("Cannot render page") }
+            try bytes.write(to: root.appendingPathComponent("page-\(index).png"))
+        }
+        let encode = Process()
+        encode.executableURL = ffmpeg
+        encode.arguments = ["-nostdin", "-loglevel", "error", "-y", "-framerate", "1/2", "-i",
+                            root.appendingPathComponent("page-%d.png").path, "-an", "-vf", "fps=10",
+                            "-c:v", "libx264", "-g", "10", "-pix_fmt", "yuv420p", video.path]
+        try encode.run()
+        encode.waitUntilExit()
+        guard encode.terminationStatus == 0 else { throw FolioError("Cannot encode silent pages") }
+
+        let studio = Studio()
+        studio.plan(question: "Where does the water go?")
+        studio.accept([video])
+        studio.create()
+        await studio.task?.value
+        let pages = studio.pieces
+        let gap = "pages.mp4 · 00:02"
+        guard studio.page == .sources, pages.count == 3, pages[1].label == gap,
+              pages[1].text.isEmpty, !pages[0].text.isEmpty, !pages[2].text.isEmpty
+        else { throw FolioError(studio.problem ?? "Expected two readable pages around a blank interval") }
+        studio.removeSource(1)
+        var prompts = [[String]]()
+        try await studio.makeScript { prompts.append($0); return false }
+        guard prompts == [[gap]], studio.page == .sources, studio.pieces == [pages[0], pages[2]]
+        else { throw FolioError("Removing a gap must still offer review with the exact timestamp") }
+        try await studio.makeScript { $0 == [gap] }
+        guard let draft = studio.current, let reopened = Episode.library().first(where: { $0.id == draft.id })
+        else { throw FolioError("Missing approved draft") }
+        for episode in [draft, reopened] {
+            guard episode.pieces == [pages[0], pages[2]], episode.omissions == [gap],
+                  let sources = episode.coverageNote else { throw FolioError("Missing source coverage") }
+            for output in [sources, episode.transcript(), episode.transcript(true)] {
+                guard output.contains("Partial source"), output.components(separatedBy: gap).count == 2
+                else { throw FolioError("Each output must disclose the skipped timestamp exactly once") }
+            }
+        }
+        print("PASS removed video gap survives confirmation and reopening in all three outputs")
+
+        let replacement = root.appendingPathComponent("replacement.txt")
+        let restored = "Streams carry rainwater down the hillside."
+        try restored.write(to: replacement, atomically: true, encoding: .utf8)
+        for useFile in [true, false] {
+            studio.plan(question: "Where does the water go?")
+            studio.page = .sources
+            studio.pieces = pages
+            studio.removeSource(1)
+            studio.undoMove()
+            guard studio.pieces == pages else { throw FolioError("Undo must restore the original interval") }
+            if useFile {
+                studio.replaceSource(1, with: replacement)
+                await studio.task?.value
+            } else {
+                studio.pieces[1].text = restored
+            }
+            try await studio.makeScript { _ in preconditionFailure("Resolved gaps need no confirmation") }
+            guard let saved = studio.current, saved.id != draft.id,
+                  let complete = Episode.library().first(where: { $0.id == saved.id }),
+                  complete.pieces.count == 3, complete.pieces[1].text.contains(restored),
+                  complete.omissions == nil, complete.coverageNote == nil,
+                  !complete.transcript().contains("Partial source"),
+                  !complete.transcript(true).contains("Partial source")
+            else { throw FolioError("Repaired material must replace the gap without a stale omission") }
+        }
+        studio.plan(question: "Review all gaps")
+        studio.page = .sources
+        let blank = SourcePiece(label: "book.pdf · p. 9", text: "  \n")
+        studio.pieces = pages + [blank, blank]
+        studio.removeSource(0) // A readable page removed deliberately is not a gap.
+        studio.removeSource(2)
+        studio.removeSource(0)
+        studio.undoMove()
+        var combined = [String]()
+        try await studio.makeScript { combined = $0; return false }
+        guard combined.count == 2, Set(combined) == Set([gap, blank.label])
+        else { throw FolioError("Report each removed or visible gap once, excluding readable removals") }
+        print("PASS Undo and replacement or typed corrections restore full coverage")
+    }
+
     static func verifyStudio(_ sample: Episode, out: URL) async throws {
         let local = Studio()
         local.defaults.set(false,forKey:"review")
@@ -350,7 +446,7 @@ enum SceneChecks {
         try await local.makeScript(confirmOmission: { _ in false })
         guard local.library.isEmpty, local.pieces.last == missing else { throw FolioError("Review must preserve the gap and pause writing") }
         local.start("Writing from approved pages") {
-            try await local.makeScript(confirmOmission: { $0 == 1 })
+            try await local.makeScript(confirmOmission: { $0 == [missing.label] })
         }
         await local.task?.value
         let saved = Episode.library()
