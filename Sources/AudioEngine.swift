@@ -1,6 +1,7 @@
 import Foundation
 import AVFoundation
 import AudioToolbox
+import Accelerate
 import Darwin
 
 /// The renderer writes to a sibling first. Cancelling a render never damages a
@@ -309,6 +310,66 @@ enum FolioAudio {
         _ = try await mix(pieces, to: url, speed: 1)
     }
 
+    // Check speech before normalization can disguise clipped or missing input.
+    // Scan in 100 ms windows to keep memory bounded even for long recordings.
+    private static func inspect(_ url: URL, spans: [Double] = []) throws {
+        guard let file = try? AVAudioFile(forReading:url) else {
+            throw FolioError("Cannot check the audio in \(url.lastPathComponent).")
+        }
+        let format = file.processingFormat
+        let window = AVAudioFrameCount(max(1, format.sampleRate / 10))
+        guard let buffer = AVAudioPCMBuffer(pcmFormat:format, frameCapacity:window) else {
+            throw FolioError("Could not check speech levels.")
+        }
+        var audible = false
+        var section = 0, boundary = spans.first ?? .infinity
+        var strongest = [Float](repeating:0,count:spans.count)
+        var quietSeconds = 0.0
+        while file.framePosition < file.length {
+            try Task.checkCancellation()
+            let remaining = file.length - file.framePosition
+            try file.read(into:buffer, frameCount:AVAudioFrameCount(min(Int64(window),remaining)))
+            guard buffer.frameLength > 0, let channels = buffer.floatChannelData else { break }
+            let count = vDSP_Length(buffer.frameLength)
+            var level:Float = 0
+            for channel in 0..<Int(format.channelCount) {
+                let samples = channels[channel]
+                var rms:Float = 0, peak:Float = 0
+                vDSP_rmsqv(samples, 1, &rms, count)
+                vDSP_maxmgv(samples, 1, &peak, count)
+                guard rms.isFinite else { throw FolioError("Invalid audio samples.") }
+                level = max(level,rms)
+                if peak >= 0.9999 {
+                    var clipped = 0
+                    for i in 0..<Int(count) {
+                        clipped = abs(samples[i]) >= 0.9999 ? clipped + 1 : 0
+                        if clipped >= 8 { throw FolioError("The recording clips. Recreate this section at a lower level.") }
+                    }
+                }
+            }
+            if level > 0.0001 { audible = true }
+            guard !spans.isEmpty else { continue }
+            let midpoint = (Double(file.framePosition) - Double(count)/2) / format.sampleRate
+            while section + 1 < spans.count && midpoint >= boundary {
+                section += 1
+                boundary += spans[section]
+            }
+            strongest[section] = max(strongest[section],level)
+            quietSeconds = level < 0.0001 ? quietSeconds + Double(count)/format.sampleRate : 0
+            if quietSeconds >= 3 {
+                throw FolioError("Long silence in the mix. Check the speech and joins near " + stamp(midpoint) + ".")
+            }
+        }
+        // Compare the strongest 100 ms of neighboring clips. Normal pauses
+        // shouldn't count against a speaker. A tenfold difference is 20 dB.
+        for (left,right) in zip(strongest,strongest.dropFirst()) {
+            if max(left,right) > 10 * min(left,right) {
+                throw FolioError("Unbalanced speech at a join. Check the volume of neighboring sections.")
+            }
+        }
+        guard audible else { throw FolioError("The recording is silent. Recreate this section.") }
+    }
+
     /// Returns measured segment lengths. The sum matches the delivered master,
     /// including the small amount of codec priming in some playback tools.
     static func mix(_ urls: [URL], to url: URL, speed: Double, music: Bool = false) async throws -> [Double] {
@@ -323,6 +384,7 @@ enum FolioAudio {
         try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let temp = url.deletingLastPathComponent().appendingPathComponent(".folio-" + UUID().uuidString + "." + ext)
         defer { try? fm.removeItem(at: temp) }
+        for input in urls { try inspect(input) }
         let durations: [Double]
         if let ffmpeg = MediaTool.url {
             durations = try await process(urls, to: temp, speed: speed, executable: ffmpeg, music: music)
@@ -337,8 +399,11 @@ enum FolioAudio {
         guard measured > 0, total > 0, abs(measured - total) < max(0.25, total * 0.015) else {
             throw FolioError("The audio length failed verification. Keep your cached sections and retry.")
         }
+        let spans = durations.map { $0 * measured / total }
+        try inspect(temp,spans:spans)
+        try Task.checkCancellation()
         guard rename(temp.path, url.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-        return durations.map { $0 * measured / total }
+        return spans
     }
 
     /// Decode only one source at a time and encode the complete programme

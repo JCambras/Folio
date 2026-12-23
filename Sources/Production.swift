@@ -134,12 +134,23 @@ struct RenderSettings:Sendable, Codable, Equatable {
     var voices:String? { paid ? "\(Eleven.model)|\(a)|\(b)" : nil }
     var pace:Double { Pace.planned(voices) }
     func spoken(_ text:String)->String{
-        var s=text
+        // Match the original script once so a phonetic spelling can't trigger another rule.
+        var rules = [String:String]()
         for line in pronunciation.split(separator:"\n"){
             let parts=line.components(separatedBy:"=").map{$0.trimmingCharacters(in:.whitespaces)}
-            if parts.count==2,!parts[0].isEmpty,!parts[1].isEmpty {s=s.replacingOccurrences(of:parts[0],with:parts[1],options:[.caseInsensitive])}
+            if parts.count==2,!parts[0].isEmpty,!parts[1].isEmpty { rules[parts[0].lowercased()] = parts[1] }
         }
-        return s
+        guard !rules.isEmpty else { return text }
+        let terms = rules.keys.sorted { $0.count > $1.count }.map { NSRegularExpression.escapedPattern(for:$0) }
+        let pattern = #"(?<!\w)(?:"# + terms.joined(separator:"|") + #")(?!\w)"#
+        guard let expression = try? NSRegularExpression(pattern:pattern,options:.caseInsensitive) else { return text }
+        let result = NSMutableString(string:text)
+        for match in expression.matches(in:text,range:NSRange(text.startIndex...,in:text)).reversed() {
+            if let replacement = rules[result.substring(with:match.range).lowercased()] {
+                result.replaceCharacters(in:match.range,with:replacement)
+            }
+        }
+        return result as String
     }
 }
 struct Block:Sendable {

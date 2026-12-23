@@ -27,6 +27,28 @@ struct AudioFixtures {
         precondition((380...386).contains(envelope.count) && envelope.allSatisfy { $0 > 0.07 && $0 <= 1 })
         print("PASS sequential MP3 waveform with \(envelope.count) measured samples")
         let before = try Data(contentsOf:master)
+        for name in ["silent.wav","clipped.wav"] {
+            let bad = root.appendingPathComponent(name)
+            do {
+                _ = try await FolioAudio.mix([a,bad],to:master,speed:1)
+                fatalError("Accepted \(name)")
+            } catch is FolioError {}
+            let retained = try Data(contentsOf:master)
+            precondition(retained == before)
+        }
+        print("PASS silent and clipped sections rejected before replacing a master")
+        for pair in [["tail.wav","head.wav"],["voice-1.aiff","quiet.wav"]] {
+            let clips = pair.map { root.appendingPathComponent($0) }
+            do {
+                _ = try await FolioAudio.mix(clips,to:master,speed:1)
+                fatalError("Accepted a bad join in \(pair)")
+            } catch let error as FolioError {
+                precondition(error.message.contains("join"))
+            }
+            let retained = try Data(contentsOf:master)
+            precondition(retained == before)
+        }
+        print("PASS gaps and abrupt level changes rejected at joins")
         let invalid = root.appendingPathComponent("invalid.mp3")
         try Data([0,1,2,3,4]).write(to:invalid)
         do { _ = try await FolioAudio.mix([invalid],to:master,speed:1); fatalError("Invalid audio accepted") }
