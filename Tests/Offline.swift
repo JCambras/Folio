@@ -98,12 +98,24 @@ import Foundation
         }
         // Simulate the listener checking the charge and explicitly resuming.
         VoiceFixtureURLProtocol.responseCode = 200
+        let silence = try Data(contentsOf:FolioPaths.root.appendingPathComponent("silent.mp3"))
+        VoiceFixtureURLProtocol.bytes = silence
+        do {
+            try await Producer.render(opening,settings,solo:false)
+            throw FolioError("A silent response was published")
+        } catch let error as FolioError {
+            guard error.message.contains("silent"), VoiceFixtureURLProtocol.seen.count == 2,
+                  FileManager.default.fileExists(atPath:opening.marker.path),
+                  !FileManager.default.fileExists(atPath:opening.file.path), opening.uncertain else { throw error }
+        }
+        try silence.write(to:opening.file)
+        precondition(!opening.cached && opening.uncertain)
         VoiceFixtureURLProtocol.bytes = try Data(contentsOf:FolioPaths.root.appendingPathComponent("voice-2.mp3"))
         try await Producer.render(opening,settings,solo:false)
         try await Producer.render(opening,settings,solo:false)
-        precondition(VoiceFixtureURLProtocol.seen.count == 2 && opening.cached && !opening.uncertain)
+        precondition(VoiceFixtureURLProtocol.seen.count == 3 && opening.cached && !opening.uncertain)
         for part in plan { try await Producer.render(part,settings,solo:false) }
-        precondition(VoiceFixtureURLProtocol.seen.count == 1 + Set(plan.map(\.file)).count)
+        precondition(VoiceFixtureURLProtocol.seen.count == 2 + Set(plan.map(\.file)).count)
         let finished = try await Producer.master(episode,blocks:plan,config:settings)
         try finished.save()
         guard let reopened = Episode.library().first(where: { $0.id == episode.id }),
