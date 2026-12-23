@@ -82,4 +82,10 @@ struct CreationBrief: Codable {
     func save() throws {
         try Checkpoint.pending(self).save()
     }
+
+    mutating func saveImportProgress() throws {
+        try requireCurrent()
+        revision = UUID()
+        try save()
+    }
 }
