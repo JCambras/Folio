@@ -61,6 +61,7 @@ enum SceneChecks {
         try await verifyStudio(demo, out: out)
         try await verifyAskImport()
         try await verifyLongEpisode()
+        try await verifyDeeper(demo)
         try await verifyRemovedGap()
         vm.current = demo
         vm.script = demo.draft
@@ -345,6 +346,39 @@ enum SceneChecks {
         try FileManager.default.removeItem(at:done.dir)
         defaults.removeObject(forKey:"lastPlayed")
         print("PASS accepting the longer length finishes the episode and asks only once")
+    }
+
+    static func verifyDeeper(_ sample: Episode) async throws {
+        var heard = sample
+        heard.id = UUID()
+        heard.sample = false
+        heard.bookID = UUID()
+        heard.pieces.append(SourcePiece(label:"Second visit",text:"""
+            Restaurants often print a suggested tip beside the total. A table that shares dishes may argue about who pays for the wine. \
+            Splitting a bill evenly is quick, yet the person who ordered soup pays for somebody else's steak. \
+            Some cafés ask each guest to pay at the counter because it avoids the argument entirely.
+            """))
+        guard let recording = sample.file else { throw FolioError("Expected the demo recording") }
+        try FileManager.default.createDirectory(at:heard.dir,withIntermediateDirectories:true)
+        try FileManager.default.copyItem(at:recording,to:heard.dir.appendingPathComponent(recording.lastPathComponent))
+        try heard.save()
+        let studio = Studio()
+        studio.recordBlock = { _,_,_ in throw FolioError("Going deeper must wait for a review before recording") }
+        studio.pick(heard)
+        studio.deepen(5)
+        await studio.task?.value
+        guard studio.problem == nil, studio.page == .script, let next = studio.current, next.id != heard.id,
+              next.follows?.part == 2, next.follows?.title == heard.draft.title, !next.finished, next.spent == 0,
+              next.options.seconds == 300, next.bookID == heard.bookID, next.key == heard.key else {
+            throw FolioError(studio.problem ?? "Going deeper must open a second part for review")
+        }
+        let script = next.draft.sections.flatMap(\.lines).map(\.text).joined(separator:" ")
+        guard script.contains("suggested tip"), !script.contains("billionaire walks in"),
+              Episode.library().contains(where:{ $0.id == heard.id && $0.finished }) else {
+            throw FolioError("Part two must use new material and leave part one alone")
+        }
+        for episode in [heard,next] { try FileManager.default.removeItem(at:episode.dir) }
+        print("PASS Go deeper opens part two for review with new material, the same book and the same cover")
     }
 
     static func verifyRemovedGap() async throws {

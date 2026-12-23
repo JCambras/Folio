@@ -88,6 +88,10 @@ struct ScriptPage:View{
                     }
                     if let ep=vm.current {
                         Text(ep.options.solo ? ep.options.hostA : ep.options.hostA+" & "+ep.options.hostB).font(.headline)
+                        if let follows = ep.follows {
+                            Text("Part \(follows.part). Skips what you heard in “\(follows.title)”.")
+                                .font(.callout).fixedSize(horizontal:false,vertical:true)
+                        }
                         Text(ep.options.style+" · "+stamp(Double(ep.options.seconds))+" target").font(.caption).foregroundStyle(.secondary)
                         let pace = RenderSettings(sample:ep.sample,solo:ep.options.solo).pace
                         Text("Around "+stamp(Double(vm.script.sections.flatMap(\.lines).reduce(0){$0+$1.text.split(separator:" ").count})*60/pace)+" at \(Int(pace.rounded())) words/min").font(.caption).foregroundStyle(.secondary)
@@ -234,7 +238,7 @@ struct PlayerPage: View {
             cover(ep, side: side)
             timeline(ep, current: current)
             transport
-            explain
+            nextStep(ep)
         }
         .padding(.horizontal, margin)
         .frame(maxWidth: 610)
@@ -248,7 +252,7 @@ struct PlayerPage: View {
                 actions(ep, current: current)
                 timeline(ep, current: current)
                 transport
-                explain
+                nextStep(ep)
                 HStack {
                     Text("Chapters").eyebrow().foregroundStyle(.secondary)
                     Spacer()
@@ -314,8 +318,15 @@ struct PlayerPage: View {
             .help("Edit this chapter in the script")
             if !ep.sample {
                 Menu("New cut") {
-                    ForEach([5, 10, 20, 40], id: \.self) { n in
-                        Button("\(n) minutes") { vm.recut(n * 60) }
+                    Section("Go deeper") {
+                        ForEach([5, 10, 15, 20], id: \.self) { n in
+                            Button("\(n) more minutes") { vm.deepen(n) }
+                        }
+                    }
+                    Section("Same material") {
+                        ForEach([5, 10, 20, 40], id: \.self) { n in
+                            Button("\(n) minutes") { vm.recut(n * 60) }
+                        }
                     }
                 }.fixedSize()
             }
@@ -418,9 +429,20 @@ struct PlayerPage: View {
         .font(.system(size: 22, weight: .medium))
     }
 
-    private var explain: some View {
-        Button(action: vm.explain) {
-            Label("Explain that differently", systemImage: "arrow.triangle.2.circlepath")
+    /// At the end of an episode, the useful next step is more of it.
+    @ViewBuilder private func nextStep(_ ep: Episode) -> some View {
+        if !ep.sample, deck.duration > 0, deck.elapsed >= deck.duration - 1 {
+            step("Go deeper for \(ep.minutesDeeper) more minutes", symbol: "arrow.down.forward.circle",
+                 help: "Write the next part from material you haven’t heard") { vm.deepen(ep.minutesDeeper) }
+        } else {
+            step("Explain that differently", symbol: "arrow.triangle.2.circlepath",
+                 help: "Hear a fresh example, then return here", action: vm.explain)
+        }
+    }
+
+    private func step(_ title: String, symbol: String, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: symbol)
                 .font(.system(size: 15, weight: .medium))
                 .frame(maxWidth: .infinity, minHeight: 43)
                 .foregroundStyle(Color.lapis)
@@ -428,7 +450,7 @@ struct PlayerPage: View {
                 .overlay(RoundedRectangle(cornerRadius: 13).stroke(Color.lapis.opacity(0.2)))
         }
         .buttonStyle(.plain)
-        .help("Hear a fresh example, then return here")
+        .help(help)
     }
 }
 

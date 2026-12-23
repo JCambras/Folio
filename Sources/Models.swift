@@ -71,6 +71,13 @@ struct SpokenLine: Codable, Hashable, Sendable {
     var host: Int
     var text: String
 }
+/// Everything heard in the earlier parts, so the next one can move on.
+/// Kept with the episode in case the listener deletes the earlier parts.
+struct Continuation: Codable, Hashable, Sendable {
+    var part: Int
+    var title: String
+    var heard: [SectionDraft]
+}
 struct ShowProfile: Identifiable, Codable, Hashable, Sendable {
     var id: UUID = UUID()
     var name: String

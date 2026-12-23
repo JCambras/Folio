@@ -15,6 +15,7 @@ import Foundation
         try await PersonaFixtures.main()
         try editedGuide()
         try await WriterFixtures.main()
+        try await DeeperFixtures.main()
         try await AudioFixtures.main()
         print("All offline checks passed.")
     }

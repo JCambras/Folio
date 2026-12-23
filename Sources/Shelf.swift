@@ -180,7 +180,8 @@ struct LibraryPage: View {
     }
 
     private func names(_ ep: Episode) -> String {
-        ep.options.solo ? ep.options.hostA : ep.options.hostA + " & " + ep.options.hostB
+        (ep.follows.map { "Part \($0.part) · " } ?? "")
+            + (ep.options.solo ? ep.options.hostA : ep.options.hostA + " & " + ep.options.hostB)
     }
 
     private func menu(_ ep: Episode) -> some View {

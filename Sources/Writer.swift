@@ -78,6 +78,50 @@ enum Writer {
         return passages
     }
 
+    /// Leave out what earlier parts already explained, including in other words. Two sentences
+    /// at a time catch an answer that a dialogue splits between hosts. Figures must match too,
+    /// because similar sentences often differ only in a number. Hosts may say a figure in words,
+    /// so on the page they were explaining, a sentence without digits can still count.
+    private static func unheard(_ passages: [Passage], after heard: [SectionDraft]) -> [Passage] {
+        guard !heard.isEmpty else { return passages }
+        let moments = heard.map { section -> (pages: Set<UUID>?, windows: [Set<String>]) in
+            let ideas = section.lines.flatMap { sentences($0.text) }.map(ideas)
+            let pairs = ideas.indices.map { ideas[$0].union($0+1 < ideas.count ? ideas[$0+1] : []) }
+            return (section.passageIDs.map(Set.init),pairs)
+        }
+        return passages.filter { passage in
+            let wanted = ideas(passage.text)
+            guard !wanted.isEmpty else { return false }
+            let figures = wanted.filter { $0.contains(where:\.isNumber) }
+            return !moments.contains { moment in
+                let samePage = moment.pages.map { pages in passage.passageID.map(pages.contains) ?? false } ?? false
+                return moment.windows.contains { window in
+                    let share = Double(wanted.intersection(window).count)/Double(wanted.count)
+                    let inWords = samePage && !window.contains { $0.contains(where:\.isNumber) }
+                    return share >= (samePage ? 0.7 : 0.8) && (inWords || figures.isSubset(of:window))
+                }
+            }
+        }
+    }
+    private static let filler: Set<String> = ["about","after","also","because","been","before","could","does","from","have","into","just","like","more","much","only","over","some","than","that","their","them","then","there","these","they","this","those","very","were","what","when","where","which","while","will","with","would","your"]
+    /// Word beginnings, so “splits” and “splitting” match, and figures in full.
+    private static func ideas(_ text: String) -> Set<String> {
+        Set(text.lowercased().split { !$0.isLetter && !$0.isNumber }.compactMap { word in
+            if word.contains(where:\.isNumber) { return String(word) }
+            return word.count < 4 || filler.contains(String(word)) ? nil : String(word.prefix(5))
+        })
+    }
+
+    private static func harderQuestion(_ term: String, _ turn: Int) -> String {
+        let questions = [
+            "What would you still get wrong about \(term) if you’d stopped at the introduction?",
+            "Where does the simple version of \(term) stop working?",
+            "What did the introduction leave out about \(term)?",
+            "Which part of \(term) would still trip you up?"
+        ]
+        return questions[turn%questions.count]
+    }
+
     /// Broad coverage first. Within each span, preserve the order of the most
     /// informative sentences. Do not send an entire book to a single session.
     private static func plan(_ input: [Passage], count: Int, closeReading: Bool) -> [[Passage]] {
@@ -155,7 +199,7 @@ enum Writer {
         return found
     }
 
-    private static func reading(_ ps: [Passage], target: Int, index: Int, options o: WriteOptions) -> Scene {
+    private static func reading(_ ps: [Passage], target: Int, index: Int, options o: WriteOptions, after heard: [SectionDraft] = []) -> Scene {
         let budget = target < 30 ? target : target - min(13,target/7)
         let selected = select(ps, budget: max(8,budget), sequential: o.style.lowercased().contains("close"))
         let body = selected.map(\.text).joined(separator: " ")
@@ -188,7 +232,8 @@ enum Writer {
             let claim = String(direct.text[..<cut.lowerBound])
             if (3...17).contains(length(claim)) { question = claim + ". What explains that?" }
         }
-        if story && index == 0 { question = "Picture the moment you have to explain \(term) to someone else. What comes first?" }
+        if !heard.isEmpty && (index == 0 || direct == nil) { question = harderQuestion(term,heard.count+index) }
+        else if story && index == 0 { question = "Picture the moment you have to explain \(term) to someone else. What comes first?" }
         let firstHost = o.solo ? 0 : (bAsks ? 1 : index%2)
         let usePrompt = target >= 30 && length(body) > 14 && selected.first?.text.last != "?"
         var lines = [SpokenLine]()
@@ -345,13 +390,15 @@ enum Writer {
         return Scene(section:SectionDraft(title:title,lines:lines,source:labels(source),passageIDs:ids(source)),key:key,question:ask+"\nAnswer — "+key)
     }
 
-    private static func compose(_ ps: [Passage], index: Int, total: Int, target: Int, previous: [Scene], options o: WriteOptions, progress: @escaping @Sendable (String)->Void) async throws -> Scene? {
+    private static func compose(_ ps: [Passage], index: Int, total: Int, target: Int, previous: [Scene], options o: WriteOptions, after heard: [SectionDraft], progress: @escaping @Sendable (String)->Void) async throws -> Scene? {
         let evidence = String(ps.map(\.text).joined(separator:" ").prefix(2950))
         let chapter = "\(index+1) of \(total)"
         let hook = String(previous.first?.section.lines.first?.text.prefix(165) ?? "")
         let last = String(previous.last?.section.lines.last?.text.suffix(175) ?? "")
         var stage = [String]()
-        if index==0 {
+        if index==0 && !heard.isEmpty {
+            stage.append("The listener finished an introduction. Open with a harder question that builds on it. Leave the answer open until the second speaker gets to think.")
+        } else if index==0 {
             stage.append("Open with a concrete question or a scene that invites a prediction. Leave the answer open until the second speaker gets to think.")
         } else {
             stage.append("Continue with a new idea. Earlier ending for continuity only: \(last)")
@@ -365,6 +412,10 @@ enum Writer {
             stage.append("Use one everyday analogy. Show where it stops working. Mark the example as hypothetical.")
         } else if target > 75 {
             stage.append("Test one common misunderstanding and correct it gently. No wordplay about the topic, no vague analogies.")
+        }
+        if !heard.isEmpty {
+            let known = heard.suffix(8).map { String(($0.keyIdea ?? $0.title).prefix(140)) }.joined(separator:" ")
+            stage.append("Already heard, so never explain again: \(known.prefix(600))")
         }
         let format = """
         Return only lines with these exact prefixes. Each line contains one complete thought.
@@ -452,10 +503,18 @@ enum Writer {
     }
 
     static func write(sources: [SourcePiece], options: WriteOptions, progress: @escaping @Sendable (String)->Void) async throws -> Draft {
+        try await draft(sources:sources,options:options,after:[],progress:progress)
+    }
+
+    /// Pass the chapters a listener has already heard to write the next part from what is left.
+    static func draft(sources: [SourcePiece], options: WriteOptions, after heard: [SectionDraft], progress: @escaping @Sendable (String)->Void) async throws -> Draft {
         guard options.seconds>0,options.seconds<=86400 else {throw FolioError("Choose a duration between one second and 24 hours.")}
         progress("Finding the key ideas")
         try Task.checkCancellation()
-        let input = try prepare(sources,focus:options.focus)
+        let input = unheard(try prepare(sources,focus:options.focus),after:heard)
+        guard heard.isEmpty || input.reduce(0,{ $0+$1.words }) >= 20 else {
+            throw FolioError("This series already covers your material. Add another page or source to go deeper.")
+        }
         var useModel = available
         let sourceWords = input.reduce(0) { $0+$1.words }
         let pace = RenderSettings(solo:options.solo).pace
@@ -474,7 +533,7 @@ enum Writer {
             if useModel && generated==nil {
                 progress("Writing the conversation · \(index+1) of \(buckets.count)")
                 do {
-                    generated = try await compose(bucket,index:index,total:buckets.count,target:wanted,previous:scenes,options:options,progress:progress)
+                    generated = try await compose(bucket,index:index,total:buckets.count,target:wanted,previous:scenes,options:options,after:heard,progress:progress)
                 } catch {
                     try Task.checkCancellation()
                     // Availability can change while the model assets are loading.
@@ -486,7 +545,12 @@ enum Writer {
                 readOnly+=1
                 progress("Preparing a guided reading · \(index+1) of \(buckets.count)")
             }
-            var scene = generated.map{tighten($0,target:wanted,options:options,last:index+1==buckets.count)} ?? reading(bucket,target:wanted,index:index,options:options)
+            var scene = generated.map{tighten($0,target:wanted,options:options,last:index+1==buckets.count)} ?? reading(bucket,target:wanted,index:index,options:options,after:heard)
+            if index == 0, !heard.isEmpty, let first = scene.section.lines.first, !first.text.contains("?") {
+                let term = topics(bucket.map(\.text).joined(separator:" ")).first ?? "this"
+                scene.section.lines.insert(SpokenLine(host:options.solo ? 0 : 1-first.host,text:harderQuestion(term,heard.count)),at:0)
+            }
+            if heard.contains(where: { $0.title==scene.section.title }) { scene.section.title += " · a closer look" }
             if scenes.contains(where: { $0.section.title==scene.section.title }) {
                 scene.section.title += " · \(index+1)"
             }
