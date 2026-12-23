@@ -51,6 +51,22 @@ struct PersonaFixtures {
                 precondition(lines.filter { !$0.text.hasSuffix("?") }.map(\.text).joined(separator:" ") == example.text)
             }
         }
+        // At 145 wpm, 18 seconds targets 44 words (49 with the scene margin).
+        // The final observation fits alone but cannot fit with even one prompt.
+        let tight = SourcePiece(label:"Sale",text:example.text.replacingOccurrences(of:"the register.",with:"the main checkout register."))
+        for solo in [false,true] {
+            var options = Episode.demo.options
+            options.seconds = 18
+            options.solo = solo
+            options.cast = HostCast(first:.grace,second:.marcus)
+            let draft = try await Writer.write(sources:[tight],options:options){_ in}
+            let lines = draft.sections.flatMap(\.lines)
+            let questions = lines.filter { $0.text.hasSuffix("?") }
+            precondition(questions.map(\.host) == (solo ? [0] : [1,0]))
+            precondition(lines.allSatisfy { !$0.text.contains("? ") })
+            precondition(lines.filter { !$0.text.hasSuffix("?") }.map(\.text).joined(separator:" ") == calculations.prefix(3).joined(separator:" "))
+            precondition(lines.map(\.text).joined(separator:" ").split(separator:" ").count <= 49)
+        }
         let refs=try (0..<10).map{try PAnalysis.demo($0)}
         var test=PRecipe()
         let explanation=PAnalysis.summarize(refs,into:&test)

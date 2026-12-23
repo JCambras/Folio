@@ -318,18 +318,26 @@ enum Writer {
         let flexible=target+max(5,target/16)
         let quick=o.persona.localizedCaseInsensitiveContains("quick") || o.persona.localizedCaseInsensitiveContains("skeptic")
         let reverse=o.persona.localizedCaseInsensitiveContains("B: interviewer") || o.persona.localizedCaseInsensitiveContains("B: skeptic")
+        let role=reverse ? 1:0
+        // Reserve the actual spoken prompts before selecting whole observations.
+        let speakers = o.solo ? [0] : [1-role,role]
+        var prompts = speakers.compactMap { speaker -> SpokenLine? in
+            guard let host = o.cast?.speaker(speaker) else { return nil }
+            return SpokenLine(host:speaker,text:host.calculationQuestion)
+        }
+        let evidenceBudget = flexible - length(prompts)
         let ask=percent ? ["A percentage of what, exactly?","Which amount are we taking a percentage of?","What’s the starting value this time?"][index%3] :
             ["What would you predict?","What are we counting here?","How would you check that?"][index%3]
         var chosen=[Passage]()
         var used=0
         let priority=ps.indices.first(where:{ps[$0].score>=8}) ?? 0
         var start=0
-        if ps.prefix(priority+1).reduce(0,{$0+$1.words})>target {
+        if ps.prefix(priority+1).reduce(0,{$0+$1.words})>min(target,evidenceBudget) {
             start=priority
             while start>0 && ps[start-1...priority].reduce(0,{$0+$1.words})<target/2 { start-=1 }
         }
         for p in ps.dropFirst(start) {
-            if used+p.words>flexible {break}
+            if used+p.words>evidenceBudget {break}
             chosen.append(p)
             used+=p.words
         }
@@ -343,28 +351,23 @@ enum Writer {
              (averages ? ["Who is average?","What the middle tells us","What the total tells us"] : [topic,"Checking the arithmetic","What the numbers tell us"])
         let question=shift ? "Why does the starting amount matter?" : (averages ? "What does the average tell you in this example?" : "How would you explain the calculation?")
         let key=chosen.last(where:{$0.text.localizedCaseInsensitiveContains("because") || $0.text.localizedCaseInsensitiveContains("that is why")}) ?? chosen.last(where:{!$0.text.hasSuffix("?") && ($0.text.localizedCaseInsensitiveContains("mean ") || $0.text.localizedCaseInsensitiveContains("median "))}) ?? chosen.last(where:{ !$0.text.hasSuffix("?") && $0.words>=6 }) ?? chosen[0]
-        let role=reverse ? 1:0
         var lines=[SpokenLine]()
         func say(_ host:Int,_ words:String) {
             let speaker=o.solo ? 0:host
-            if lines.last?.host==speaker,let previous=lines.last, length(previous.text)<(quick ? 12:24) {
+            if let previous = lines.last, previous.host == speaker,
+               !previous.text.hasSuffix("?"), !words.hasSuffix("?"),
+               length(previous.text) < (quick ? 12:24) {
                 lines[lines.count-1].text+=" "+words
             } else {lines.append(SpokenLine(host:speaker,text:words))}
         }
         // Give each selected character a separate question and let the other
         // speaker answer with the next intact observation. Keep source Q&A together.
-        var prompts = [Int]()
-        if let cast = o.cast {
-            prompts = (o.solo ? [0] : [1-role,role]).filter { cast.speaker($0) != nil }
-        }
         var inserted = !prompts.isEmpty
         for (j,p) in chosen.enumerated() {
-            if let speaker = prompts.first, !p.text.hasSuffix("?"),
-               j == 0 || !chosen[j-1].text.hasSuffix("?"),
-               let prompt = o.cast?.speaker(speaker)?.calculationQuestion {
-                lines.append(SpokenLine(host:speaker,text:prompt))
-                prompts.removeFirst()
-                say(1-speaker,p.text)
+            if let prompt = prompts.first, !p.text.hasSuffix("?"),
+               j == 0 || !chosen[j-1].text.hasSuffix("?") {
+                lines.append(prompts.removeFirst())
+                say(1-prompt.host,p.text)
                 continue
             }
             if j>0 && !inserted && (chosen[j-1].text.contains("%") || chosen[j-1].text.localizedCaseInsensitiveContains("percent") || (!percent && j==1)) {
