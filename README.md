@@ -88,6 +88,8 @@ The build verifies the app signature and mixes the original lesson. The package 
 
 Local builds use ad hoc signing and have no Apple notarization. Review signing, notarization and third-party redistribution requirements before sharing a binary. Set FOLIO_BUILD and FOLIO_CACHE to choose alternate build and Swift module cache directories. The executable accepts --verify for a smoke test that leaves the episode library untouched.
 
+For private release testing, follow the [Developer ID and notarization guide](docs/distribution.md). Only the explicit submission command sends a disk image to Apple.
+
 ## Privacy and feedback
 
 Keep API keys in **Voices → ElevenLabs** inside the app. Never paste a key, private transcript, personal recording or exported project into a public issue. When reporting a problem, include your macOS version, steps to reproduce and a small synthetic example. The repository does not include credentials or personal audio.
