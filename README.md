@@ -80,6 +80,8 @@ Read the [quick start](Folio-Quick-Start.html) locally. To inspect the interface
 
 ## Test and package
 
+Run the [listening benchmark](docs/listening-review.md) alongside the release demonstration. Automated checks exercise the scorer only.
+
 ```sh
 bash Tests/check.sh
 bash Tests/creation.sh

@@ -1,0 +1,17 @@
+Workshop transcript. The lantern test
+
+[00:00] Mara: Hands up if you would buy the brighter lantern. All right, keep them up if you would carry it an extra mile. I see fewer hands. Today we need a light for a six-hour walk. We have a single battery and no chance to recharge it.
+
+[00:22] Mara: Here is our bench log. Lantern A gave us four hours at a steady two hundred lumens. Lantern B gave us eight hours at a steady one hundred and twenty lumens. We used a fresh, identical battery for each run. Both lamps shut off abruptly. No gradual fade.
+
+[00:44] Eli: Then B gives us more light?
+
+[00:47] Mara: More over which interval? Multiply the steady output by the hours it lasts. If we run both until shutdown, A delivers eight hundred lumen-hours and B delivers nine hundred and sixty. But stop your watch at six hours. How much of B's output have you used?
+
+[01:09] Eli: Seven hundred and twenty lumen-hours. So A still wins during our walk?
+
+[01:16] Mara: Only if we can save some of that early light for the last two hours. Imagine crossing the footbridge at hour five. A is dark. The team's rule is at least one hundred lumens for the entire walk. B met that requirement on the bench. A didn't.
+
+[01:38] Eli: Could we turn A down?
+
+[01:41] Mara: Perhaps. We didn't test that setting. And our bench was warm. We have no cold-weather measurements for either lamp. Put B on the shortlist and repeat the six-hour test outdoors before we pack. Total light is a useful clue. It can't tell us whether the bridge will be lit.

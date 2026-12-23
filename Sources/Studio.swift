@@ -96,10 +96,31 @@ final class Deck:NSObject,ObservableObject,AVAudioPlayerDelegate {
         Task{@MainActor in guard player===self.player else{return};self.clock?.invalidate();self.elapsed=self.duration;self.playing=false;self.onSave?(0);self.signal();self.finished?()}
     }
 }
-final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
-    var complete:(()->Void)?
-    func speechSynthesizer(_ synthesizer:AVSpeechSynthesizer,didFinish utterance:AVSpeechUtterance){
-        DispatchQueue.main.async{self.complete?()}
+@MainActor final class AsideReader: NSObject, AVSpeechSynthesizerDelegate {
+    private let narration = AVSpeechSynthesizer()
+    private var pending: (utterance: AVSpeechUtterance, complete: () -> Void)?
+
+    func speak(_ text: String, complete: @escaping () -> Void) {
+        stop()
+        let utterance = AVSpeechUtterance(string:text)
+        utterance.voice = AVSpeechSynthesisVoice(language:"en-US")
+        utterance.rate = 0.49
+        pending = (utterance, complete)
+        narration.delegate = self
+        narration.speak(utterance)
+    }
+
+    func stop() {
+        pending = nil
+        narration.stopSpeaking(at:.immediate)
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        Task { @MainActor in
+            guard let pending = self.pending, pending.utterance === utterance else { return }
+            self.pending = nil
+            pending.complete()
+        }
     }
 }
 @MainActor final class Studio:ObservableObject {
@@ -117,7 +138,11 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
     }
 
     @Published var page:Page = .create
-    @Published var panel:Panel?
+    @Published var panel:Panel? {
+        didSet {
+            if oldValue == .explanation && panel != .explanation { endExplanation(resume:true) }
+        }
+    }
     @Published var problem:String?
     @Published var jacket = Jacket()
     @Published var items = [InputItem]() {
@@ -190,8 +215,38 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         creationMode == .producer || !episodePlan.isEmpty || reviewPlan || defaults.bool(forKey:"review")
     }
     @Published private(set) var reviewPlan = false
-    @Published var flexible = false
-    @Published var seconds:Int=600 {didSet{defaults.set(seconds,forKey:"seconds")}}
+    @Published var flexible = false {
+        didSet {
+            if flexible { defaults.set(seconds, forKey:"approvedFlexibleSeconds") }
+            else { defaults.removeObject(forKey:"approvedFlexibleSeconds") }
+        }
+    }
+    @Published var seconds: Int = 600 {
+        didSet {
+            guard seconds != oldValue else { return }
+            if flexible { flexible = false }
+            defaults.set(seconds, forKey:"seconds")
+        }
+    }
+
+    func offerExtraTime(confirm: ((Int) -> Bool)? = nil) {
+        let requested = seconds
+        let maximum = target.flexibleLimit
+        let ceiling = stamp(Double(maximum))
+        let accepted = confirm?(maximum) ?? check(
+            "Allow up to " + ceiling + "?",
+            "Your requested time is " + stamp(Double(requested)) + ". Take your time allows 20% extra, up to three more minutes.",
+            "Allow " + ceiling)
+        if accepted && seconds == requested { flexible = true }
+    }
+
+    func changeDuration(_ requested: Int, confirm: ((Int) -> Bool)? = nil) {
+        guard requested != seconds else { return }
+        let recheck = flexible
+        seconds = requested
+        if recheck { offerExtraTime(confirm: confirm) }
+    }
+
     @Published var isExcerpt=false
     @Published private(set) var docked = false
     @Published var progress:Double?
@@ -239,7 +294,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         if pieces[index].isGap { removedGaps.append(pieces[index]) }
         pieces.remove(at: index)
     }
-    var resumeAfterExplanation=false
+    private var aside: (edition: UUID, player: AVAudioPlayer, position: Double, playing: Bool)?
     var asideTask:Task<Void,Never>?
     var selectedInfo=0
     var fromStudio=true
@@ -248,13 +303,14 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
     var writeDraft = Writer.write
     var hasVoiceKey = { Eleven.hasKey }
     var confirmTransmission: (([Eleven.SpeechPreview]) -> Bool)?
-    var confirmCredits: ((Int) -> Bool)?
     var acceptLength:((Double)->Bool)?
+    var confirmCredits: ((Int) -> Bool)?
     var recordBlock: @MainActor (Block, RenderSettings, Bool) async throws -> Void = Producer.render
     let defaults=UserDefaults.standard
     let deck=Deck()
-    let narration=AVSpeechSynthesizer()
-    let asideReader=AsideReader()
+    private let asideReader = AsideReader()
+    lazy var readExplanation: (String, @escaping () -> Void) -> Void = asideReader.speak
+    var writeExplanation: @MainActor (SectionDraft, [SourcePiece], WriteOptions) async throws -> String = Writer.alternative
     var active:Bool{!loading.isEmpty}
     var titleTime:String{seconds%60==0 ? "\(seconds/60)-minute" : stamp(Double(seconds))}
     var target:WriteOptions{
@@ -264,20 +320,23 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         if result.style == initial.style { result.style = saved.options.style }
         if result.level == initial.level { result.level = saved.options.level }
         if result.solo == initial.solo { result.solo = saved.options.solo }
-        if result.hostA == initial.hostA && result.hostB == initial.hostB && result.persona == initial.persona {
+        if result.hostA == initial.hostA && result.hostB == initial.hostB && result.persona == initial.persona && result.cast == initial.cast {
             result.hostA = saved.options.hostA
             result.hostB = saved.options.hostB
             result.persona = saved.options.persona
+            result.cast = saved.options.cast
         }
         return result
     }
     private var currentOptions:WriteOptions{
         let solo=defaults.bool(forKey:"solo")
-        return WriteOptions(seconds:seconds,focus:question.trimmingCharacters(in:.whitespacesAndNewlines),style:defaults.string(forKey:"style") ?? "Conversation",level:defaults.string(forKey:"level") ?? "Everyday",solo:solo,hostA:profile?.hostA ?? "Ellis",hostB:profile?.hostB ?? "June",persona:profile?.instructions ?? "",episodePlan:creationMode == .producer || !episodePlan.isEmpty ? episodePlan : nil,creationMode:creationMode,flexible:flexible)
+        return WriteOptions(seconds:seconds,focus:question.trimmingCharacters(in:.whitespacesAndNewlines),style:defaults.string(forKey:"style") ?? "Conversation",level:defaults.string(forKey:"level") ?? "Everyday",solo:solo,hostA:"Ellis",hostB:"June",persona:"",episodePlan:creationMode == .producer || !episodePlan.isEmpty ? episodePlan : nil,creationMode:creationMode,flexible:flexible)
+            .withHosts(profile)
     }
     init(){
         if let d=defaults.data(forKey:"pair"){profile=try? JSONDecoder().decode(ShowProfile.self,from:d)}
         if defaults.integer(forKey:"seconds")>0{seconds=defaults.integer(forKey:"seconds")}
+        flexible = defaults.integer(forKey:"approvedFlexibleSeconds") == seconds
         library=Episode.library()
         showFirstEpisodeGuide = !defaults.bool(forKey:"firstEpisodeGuideComplete")
             && !library.contains { !$0.sample && $0.finished }
@@ -320,11 +379,6 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
                 }
             }
         } catch { problem = "Could not reopen the active brief. " + error.localizedDescription }
-        narration.delegate=asideReader
-        asideReader.complete={ [weak self] in
-            guard let self,self.panel == .explanation,self.resumeAfterExplanation else{return}
-            self.panel=nil
-        }
     }
     func check(_ title:String,_ detail:String,_ positive:String="Continue",negative:String="Cancel")->Bool{
         let alert=NSAlert();alert.messageText=title;alert.informativeText=detail
@@ -415,7 +469,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         }
         objectWillChange.send()
     }
-    func shutdown(){if page == .script && current?.draft != script{_ = try? applyEdits()};deck.pause();asideTask?.cancel();task?.cancel()}
+    func shutdown(){if page == .script && current?.draft != script{_ = try? applyEdits()};endExplanation(resume:false);deck.pause();task?.cancel()}
     func keepDraft()->Bool{
         if page == .script && current?.draft != script{
             do{_ = try applyEdits()}catch{problem=error.localizedDescription;return false}
@@ -433,7 +487,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         let canDock = (page == .play || docked) && !isExcerpt && deck.showNow &&
             deck.player != nil && current?.finished == true
         if canDock { docked = true } else { closePlayer() }
-        narration.stopSpeaking(at: .immediate)
+        endExplanation(resume:false)
         page = destination
         note = ""
     }
@@ -499,6 +553,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         page = .play
     }
     func closePlayer() {
+        endExplanation(resume:false)
         deck.stop()
         docked = false
         isExcerpt = false
@@ -783,6 +838,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         selectedBook = nil
         episodePlan = EpisodePlan()
         question = ""
+        flexible = false
         previousTake = nil
         items=[];priorItems=nil;removedGaps=[];priorPieces=nil;prior=nil;script=draft;section=0;page = .script
         if !shouldReview && draft.notice.isEmpty{try await produce(ep,preview:false)}
@@ -816,7 +872,10 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
     }
     func applyEdits(rerecord: Bool = false)throws->Episode{
         guard let selected = current else{throw FolioError("Open a script first.")}
-        var ep = try editableEdition(selected)
+        return try saveEdits(to:editableEdition(selected), rerecord:rerecord)
+    }
+    private func saveEdits(to saved: Episode, rerecord: Bool) throws -> Episode {
+        var ep = saved
         guard !script.sections.isEmpty,script.sections.allSatisfy({$0.lines.contains{!$0.text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty}})else{throw FolioError("Add text to each chapter first.")}
         let base = ep
         if ep.finished && (ep.draft != script || rerecord) {
@@ -855,25 +914,49 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         defer { Self.recording.remove(ep.episodeID) }
         for (index, chapter) in ep.draft.sections.enumerated() {
             let lines = ClaimReview.review(chapter, in:ep.pieces)
-            if let claim = lines.joined().first(where: { $0.kind == .unsupported }) {
+            for (exchange, checks) in lines.enumerated() {
+                guard let claim = checks.first(where: \.blocksRecording) else { continue }
                 section = index
-                throw FolioError("Chapter \(index+1) needs evidence before recording. Check or remove “\(claim.statement.prefix(180))” in the script.")
+                let action = claim.kind == .filler ? "Remove filler" : "Check or remove the unsupported claim"
+                throw FolioError("Chapter \(index+1) · Exchange \(exchange+1). “\(claim.statement.prefix(180))” \(action) before recording.")
             }
         }
         let cfg=RenderSettings(sample:ep.sample,solo:ep.options.solo)
         var blocks=Producer.plan(ep,cfg)
         guard !blocks.isEmpty else{throw FolioError("Your script has no spoken lines.")}
         if preview{blocks=Array(blocks.prefix(1))}
-        // Ask before the next charge if the finished episode is on course to miss its limit.
-        var longer=false
-        func settled()->Bool{
-            guard !preview,!longer,let expected=Producer.overrun(ep,blocks,cfg) else{return true}
-            let warning=Producer.lengthWarning(expected,ep,blocks)
-            longer=acceptLength?(expected) ?? check(warning.title,warning.detail,warning.accept,negative:"Keep script")
-            if !longer{note="Your script and recorded parts are saved. Trim it or remove a chapter, then record again."}
-            return longer
+        func offerCut(_ duration:Double,_ title:String,_ detail:String) throws {
+            try ep.requireSavedPlan()
+            guard current?.id == ep.id, current?.draft == ep.draft, script == ep.draft else {
+                throw FolioError("Your draft changed. Review it before shortening.")
+            }
+            page = .script
+            note = detail + " Edit the script before recording again."
+            let plan = ep.options.episodePlan
+            let protected = [ep.options.focus, plan?.thesis ?? "", plan?.conclusion ?? ""]
+            guard let cut = Producer.shorterDraft(ep.draft, protecting:protected) else { throw FolioError(note) }
+            let proposal = detail + " Remove " + cut.removal + " and keep the ending at the same pace? Review the draft before recording again."
+            guard acceptLength?(duration) ?? check(title,proposal,"Save shorter draft",negative:"Keep script") else { return }
+            // This render owns the episode lock. Reload after confirmation to
+            // preserve any recorded charges and refuse a superseded draft.
+            try Task.checkCancellation()
+            let saved = try ep.requireSavedPlan()
+            guard current?.id == ep.id, current?.draft == ep.draft, script == ep.draft else {
+                throw FolioError("Your draft changed. Review it before shortening.")
+            }
+            script = cut.draft
+            section = 0
+            _ = try saveEdits(to:saved, rerecord:false)
+            note = "Shorter draft saved. Review it, then record to check the complete mix."
         }
-        guard settled() else{return}
+        func settled() throws -> Bool {
+            guard !preview,blocks.contains(where:{ !$0.cached }),
+                  let expected=Producer.overrun(ep,blocks,cfg) else{return true}
+            let warning=Producer.lengthWarning(expected,ep,blocks)
+            try offerCut(expected,warning.title,warning.detail)
+            return false
+        }
+        guard try settled() else{return}
         let review = Producer.review(blocks)
         let pending = review.pending
         var approved = Set(pending.map(\.file))
@@ -894,7 +977,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
                 try Eleven.speechPreview($0.lines,voiceA:cfg.a,voiceB:cfg.b,solo:ep.options.solo)
             }
             guard confirmTransmission?(previews) ?? inspectTransmission(previews,review:review) else { return }
-            if ep.repairedPassageID != nil || uncertain || cfg.cap<=0 || !ep.draft.notice.isEmpty {
+            if ep.repairedPassageID != nil || uncertain || updated.spent > 0 || cfg.cap<=0 || !ep.draft.notice.isEmpty {
                 let context=uncertain ? "A previous request may have been billed. Check your ElevenLabs history before retrying. A retry could charge you twice.\n\n" : ""
                 let text=context+"Approve recording with \(cfg.name)? This step is estimated at \(total) credits. This project has already requested about \(updated.spent) credits. Your account determines the final cost. A key quota at ElevenLabs sets a firm limit."
                 guard confirmCredits?(total) ?? check(uncertain ? "Review a previous request" : "About \(total) credits",text,uncertain ? "I checked · Retry":"Generate audio",negative:"Keep script")else{return}
@@ -908,7 +991,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
             loading="Recording part \(idx+1) of \(blocks.count)";progress=Double(idx)/Double(blocks.count+1)
             if !block.cached{
                 if cfg.paid{
-                    guard settled() else{return}
+                    guard try settled() else{return}
                     try Task.checkCancellation()
                     guard current?.id == ep.id, current?.draft == ep.draft, script == ep.draft,
                           cfg == RenderSettings(sample:ep.sample,solo:ep.options.solo), hasVoiceKey() else {
@@ -942,34 +1025,14 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         if preview{
             try deck.load(blocks[0].recording,title:"Opening preview");isExcerpt=true;deck.play();note="Opening cached for the final episode.";return
         }
-        loading="Balancing voices and checking the mix…";progress=nil
-        var finalBlocks=blocks
-        if !cfg.paid && !ep.sample {
-            let seconds=ep.options.limit
-            let natural=blocks.reduce(0.0){$0+((try? FolioAudio.duration($1.file)) ?? 0)}
-            let ratio=natural/max(1,seconds)
-            let plausible=Double(ep.words)*60/max(1,seconds)
-            if (0.75...1.32).contains(ratio) && (105...175).contains(plausible) && ratio>1.075 {
-                let rate=min(1.16,max(0.84,ratio))
-                var retimed=[Block]()
-                for (index,b) in blocks.enumerated(){
-                    try Task.checkCancellation()
-                    loading="Adjusting narration · "+String(index+1)+" of "+String(blocks.count)
-                    var fresh=b
-                    fresh.file=b.file.deletingPathExtension().appendingPathExtension("r"+String(Int((rate*145).rounded()))+".wav")
-                    if !fresh.cached {
-                        do {try await FolioAudio.speak(b.lines,to:fresh.file,rate:rate)}
-                        catch {try Task.checkCancellation();retimed=[];break}
-                    }
-                    retimed.append(fresh)
-                }
-                let next=retimed.reduce(0.0){$0+((try? FolioAudio.duration($1.file)) ?? 0)}
-                if retimed.count==blocks.count && abs(next-seconds)<abs(natural-seconds){finalBlocks=retimed}
-            }
+        loading="Checking the final mix…";progress=nil
+        do {
+            updated=try await Producer.master(updated,blocks:blocks,config:cfg)
+        } catch let overrun as MixOverrun {
+            try Task.checkCancellation()
+            try offerCut(overrun.seconds,"This mix exceeds your limit",overrun.localizedDescription)
+            return
         }
-        if longer{updated=Producer.allowed(updated,finalBlocks)}
-        loading="Checking the final mix…"
-        updated=try await Producer.master(updated,blocks:finalBlocks,config:cfg)
         do {
             try Task.checkCancellation()
             try ep.requireSavedPlan()
@@ -1090,6 +1153,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         guard let e=current else{return};deck.pause()
         start("Creating another cut…"){[self] in
             var o=e.options;o.seconds=seconds
+            o.flexible = false // A new edition needs its own approval, even at the same length.
             var data=try await Writer.draft(sources:e.pieces,options:o,after:e.follows?.heard ?? [],progress:reports())
             o.episodePlan?.apply(to:&data, question:o.focus, solo:o.solo)
             var copy=Episode(pieces:e.pieces,options:o,draft:data)
@@ -1108,6 +1172,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         guard let e=current,e.finished,!e.sample else{return};deck.pause()
         start("Finding what you haven’t heard…"){[self] in
             var o=e.options;o.seconds=minutes*60
+            o.flexible = false // A new edition needs its own approval, even at the same length.
             let next=e.continuation
             let data=try await Writer.draft(sources:e.pieces,options:o,after:next.heard,progress:reports())
             var copy=Episode(pieces:e.pieces,options:o,draft:data)
@@ -1130,7 +1195,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         panel = .source
     }
     func explain(){
-        guard let ep=current else{return}
+        guard aside == nil, let ep = current, let player = deck.player else { return }
         let i=ep.marks.lastIndex(where:{$0<=deck.elapsed}) ?? 0
         guard ep.draft.sections.indices.contains(i) else{return}
         var chapter=ep.draft.sections[i]
@@ -1148,32 +1213,64 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         }
         let idea=chapter
         let hash=SHA256.hash(data:Data(chapter.lines.map(\.text).joined(separator:"\n").utf8)).map{String(format:"%02x",$0)}.joined()
-        resumeAfterExplanation=deck.playing;deck.pause();panel = .explanation;explanation=""
+        let playing = deck.playing
+        deck.pause()
+        aside = (ep.id, player, deck.elapsed, playing)
+        panel = .explanation
+        explanation = ""
         asideTask=Task{[weak self] in
             guard let self else{return}
             var answer=ep.answers[hash] ?? ""
             if answer.isEmpty{
                 if ep.sample && ep.draft==Episode.demo.draft {answer=["Imagine five backpacks. Four weigh one pound each and one weighs twenty-one pounds. Redistribute the twenty-five pounds equally and each person carries five. That’s the mean. But it hardly describes what most people carried.","Imagine five runners finishing in ten, eleven, twelve, thirteen and sixty minutes. The middle runner finishes in twelve. Let the last runner take an extra hour. The runner in third place still finished in twelve. That is why a single extreme time need not move the median.","A delivery van carries four one-pound packages and a twenty-one-pound parcel. The median package weighs a pound. But you would underestimate the load by twenty pounds if you used that to plan the trip. The mean is five, which gives you the full twenty-five pounds when multiplied by five."][min(2,i)]}
-                else {do{answer=try await Writer.alternative(section:idea,sources:ep.pieces,options:ep.options)}catch{if !Task.isCancelled{self.explanation="This explanation couldn’t be prepared. "+error.localizedDescription};return}}
+                else {
+                    do {
+                        answer = try await self.writeExplanation(idea, ep.pieces, ep.options)
+                    } catch {
+                        guard !Task.isCancelled, self.current?.id == ep.id else { return }
+                        self.panel = nil
+                        self.problem = "This explanation couldn’t be prepared. " + error.localizedDescription
+                        return
+                    }
+                }
             }
             guard !Task.isCancelled, let selected = self.current, selected.id == ep.id,
                   selected.draft == ep.draft, selected.filename == ep.filename else { return }
             do {
                 var saved = try self.editableEdition(selected)
-                saved.answers[hash] = answer
-                try self.retain(saved)
+                if saved.answers[hash] != answer {
+                    saved.answers[hash] = answer
+                    try self.retain(saved)
+                }
             } catch {
-                self.explanation = error.localizedDescription
+                guard !Task.isCancelled, self.current?.id == ep.id else { return }
+                self.panel = nil
+                self.problem = "This explanation couldn’t be saved. " + error.localizedDescription
                 return
             }
             self.explanation = answer
             self.speakExplanation()
         }
     }
-    func speakExplanation(){narration.stopSpeaking(at:.immediate);let u=AVSpeechUtterance(string:explanation);u.voice=AVSpeechSynthesisVoice(language:"en-US");u.rate=0.49;narration.speak(u)}
-    func closeAside(){
-        asideTask?.cancel();asideTask=nil;narration.stopSpeaking(at:.immediate)
-        if resumeAfterExplanation{deck.play()};resumeAfterExplanation=false
+    func speakExplanation() {
+        guard let aside else { return }
+        readExplanation(explanation) { [weak self] in
+            guard let self, self.aside?.player === aside.player else { return }
+            self.panel = nil
+        }
+    }
+
+    private func endExplanation(resume: Bool) {
+        guard let saved = aside else { return }
+        aside = nil
+        asideTask?.cancel()
+        asideTask = nil
+        asideReader.stop()
+        if panel == .explanation { panel = nil }
+        guard current?.id == saved.edition, deck.player === saved.player else { return }
+        if deck.playing { deck.pause() }
+        if deck.elapsed != saved.position { deck.seek(saved.position) }
+        if resume && saved.playing { deck.play() }
     }
     func export(_ type:String){
         guard let ep=current else{return}
