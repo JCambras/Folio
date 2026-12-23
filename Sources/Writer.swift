@@ -5,6 +5,22 @@ import NaturalLanguage
 // Guided reading keeps source sentences intact. Character comes from the
 // framing question, never from adding background facts to the passage.
 private extension OriginalHost {
+    // Leave room for both hosts without trading away a step of the calculation.
+    var calculationQuestion: String {
+        switch self {
+        case .eleanor: return "What came first?"
+        case .marcus: return "Which assumption matters?"
+        case .sophie: return "Meaning what, exactly?"
+        case .james: return "That simple?"
+        case .maya: return "How to check?"
+        case .jack: return "What’s at stake?"
+        case .olivia: return "What happens next?"
+        case .theo: return "What counts?"
+        case .grace: return "Which step first?"
+        case .finn: return "What’s surprising?"
+        }
+    }
+
     func question(about term: String) -> String {
         switch self {
         case .eleanor: return "What came before, and how did that shape \(term)?"
@@ -15,7 +31,7 @@ private extension OriginalHost {
         case .jack: return "What decision might turn on \(term)?"
         case .olivia: return "Where does the story of \(term) begin?"
         case .theo: return "What counts as \(term), and where would you draw the line?"
-        case .grace: return "Let’s take \(term) slowly. What’s the first step?"
+        case .grace: return "What’s the first step in understanding \(term)?"
         case .finn: return "What’s the oddest little detail about \(term)?"
         }
     }
@@ -335,8 +351,22 @@ enum Writer {
                 lines[lines.count-1].text+=" "+words
             } else {lines.append(SpokenLine(host:speaker,text:words))}
         }
-        var inserted=false
+        // Give each selected character a separate question and let the other
+        // speaker answer with the next intact observation. Keep source Q&A together.
+        var prompts = [Int]()
+        if let cast = o.cast {
+            prompts = (o.solo ? [0] : [1-role,role]).filter { cast.speaker($0) != nil }
+        }
+        var inserted = !prompts.isEmpty
         for (j,p) in chosen.enumerated() {
+            if let speaker = prompts.first, !p.text.hasSuffix("?"),
+               j == 0 || !chosen[j-1].text.hasSuffix("?"),
+               let prompt = o.cast?.speaker(speaker)?.calculationQuestion {
+                lines.append(SpokenLine(host:speaker,text:prompt))
+                prompts.removeFirst()
+                say(1-speaker,p.text)
+                continue
+            }
             if j>0 && !inserted && (chosen[j-1].text.contains("%") || chosen[j-1].text.localizedCaseInsensitiveContains("percent") || (!percent && j==1)) {
                 let fallback=shift && j<=2 && index==0 ? (quick ? "Back where we started?" : "So, back where we started?") : ask
                 let asking = o.solo ? 0 : 1-(lines.last?.host ?? role)

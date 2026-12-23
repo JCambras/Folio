@@ -25,8 +25,31 @@ struct PersonaFixtures {
             let draft = try await Writer.write(sources:[passage],options:options){_ in}
             let lines = draft.sections.flatMap(\.lines)
             precondition(Set(lines.map(\.host)) == [0,1])
+            precondition(!lines[0].text.contains(".") && lines[0].text.hasSuffix("?"))
             precondition(openings.insert(lines[0].text).inserted)
             precondition(draft.sections[0].references(in:[passage]) == [passage])
+        }
+        let calculations = [
+            "A bicycle had a starting price of 100 dollars in the store.",
+            "The manager reduced that price by 20 percent for a promotion.",
+            "The discount on this particular bicycle was therefore 20 dollars.",
+            "The customer paid the reduced price of 80 dollars at the register."
+        ]
+        let example = SourcePiece(label:"Sale",text:calculations.joined(separator:" "))
+        for speaker in 0...1 {
+            var questions = Set<String>()
+            for host in OriginalHost.allCases {
+                var options = Episode.demo.options
+                options.cast = HostCast(first:speaker == 0 ? host : .maya,
+                                        second:speaker == 1 ? host : .jack)
+                let draft = try await Writer.write(sources:[example],options:options){_ in}
+                let lines = draft.sections.flatMap(\.lines)
+                let prompts = lines.filter { $0.text.hasSuffix("?") }
+                precondition(prompts.count == 2)
+                let question = prompts.first { $0.host == speaker }!
+                precondition(questions.insert(question.text).inserted)
+                precondition(lines.filter { !$0.text.hasSuffix("?") }.map(\.text).joined(separator:" ") == example.text)
+            }
         }
         let refs=try (0..<10).map{try PAnalysis.demo($0)}
         var test=PRecipe()

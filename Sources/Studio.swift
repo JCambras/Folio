@@ -570,7 +570,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
                     var fresh=b
                     fresh.file=b.file.deletingPathExtension().appendingPathExtension("r"+String(Int((rate*145).rounded()))+".wav")
                     if !fresh.cached {
-                        do {try await FolioAudio.speak(b.lines,to:fresh.file,rate:rate)}
+                        do {try await FolioAudio.speak(b.lines,to:fresh.file,rate:rate,voices:b.macVoices)}
                         catch {try Task.checkCancellation();retimed=[];break}
                     }
                     retimed.append(fresh)
