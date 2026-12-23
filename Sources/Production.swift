@@ -190,9 +190,13 @@ enum Producer {
     /// Uses finished parts first, then the pace of these voices. Returns nil if there is nothing to go on.
     static func overrun(_ ep:Episode,_ blocks:[Block],_ config:RenderSettings)->Double? {
         guard config.paid, !ep.sample else { return nil }
-        let recorded = blocks.filter(\.cached)
-        let seconds = recorded.reduce(0){$0+((try? FolioAudio.duration($1.file)) ?? 0)}
-        let spoken = recorded.reduce(0){$0+$1.words}
+        var seconds = 0.0, spoken = 0
+        for block in blocks {
+            if let duration = try? FolioAudio.checkedRecordingDuration(block.file) {
+                seconds += duration
+                spoken += block.words
+            }
+        }
         let measured = spoken < 30 || seconds <= 0 ? nil : Double(spoken)*60/seconds
         guard let pace = Pace.learned(config.voices) ?? measured else { return nil }
         let left = blocks.reduce(0){$0+$1.words}-spoken
@@ -278,11 +282,9 @@ enum Producer {
         }else{
             try await FolioAudio.speak(b.lines,to:temp,rate:1)
         }
-        _ = try FolioAudio.checkedRecordingDuration(temp)
-        if FileManager.default.fileExists(atPath:b.file.path){try FileManager.default.removeItem(at:b.file)}
-        try FileManager.default.moveItem(at:temp,to:b.file)
+        let seconds = try FolioAudio.publishRecording(temp,to:b.file,paid:config.paid)
         try? FileManager.default.removeItem(at:b.marker)
-        if config.paid,let seconds=try? FolioAudio.duration(b.file){Pace.hear(words:b.words,seconds:seconds,voices:config.voices)}
+        if config.paid { Pace.hear(words:b.words,seconds:seconds,voices:config.voices) }
     }
     static func master(_ ep:Episode,blocks:[Block],config:RenderSettings)async throws->Episode {
         var out=ep

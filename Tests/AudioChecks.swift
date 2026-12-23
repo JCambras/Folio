@@ -6,6 +6,29 @@ struct AudioFixtures {
         let root = FolioPaths.root
         let a = root.appendingPathComponent("voice-1.aiff")
         let b = root.appendingPathComponent("voice-2.mp3")
+        let clip = root.appendingPathComponent("change.mp3")
+        let original = try Data(contentsOf:b)
+        try original.write(to:clip)
+        let block = Block(section:0,lines:[],file:clip,estimate:0)
+        let fm = FileManager.default
+        let fixedDate = Date(timeIntervalSince1970:1_700_000_000)
+        try fm.setAttributes([.modificationDate:fixedDate],ofItemAtPath:clip.path)
+        precondition(block.cached)
+        // A cancelled task can reuse a previous check but cannot start a new scan.
+        let warm = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return block.cached
+        }
+        let reused = await warm.value
+        precondition(reused)
+        try Data(repeating:0,count:original.count).write(to:clip)
+        try fm.setAttributes([.modificationDate:fixedDate],ofItemAtPath:clip.path)
+        precondition(!block.cached)
+        try original.write(to:clip,options:.atomic)
+        precondition(block.cached)
+        try fm.removeItem(at:clip)
+        precondition(!block.cached)
+        print("PASS unchanged audio reuses validation, changed and missing files do not")
         let musical=root.appendingPathComponent("ending.mp3")
         _=try await FolioAudio.mix([a,b],to:musical,speed:1,music:true)
         let length=try FolioAudio.duration(musical)
