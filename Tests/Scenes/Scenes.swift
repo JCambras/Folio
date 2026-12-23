@@ -508,6 +508,15 @@ enum SceneChecks {
         print("PASS Undo reverts just the new take before reverting unsaved edits")
         local.section = 1
         local.removeChapter()
+        guard local.script.takeaways != original.draft.takeaways, local.script.quiz != original.draft.quiz else {
+            throw FolioError("Chapter removal did not update the listening guide")
+        }
+        local.undoScript()
+        guard local.script == original.draft, !local.canUndoScript else {
+            throw FolioError("Undo must restore the entire saved guide before applying edits")
+        }
+        local.section = 1
+        local.removeChapter()
         let shorter = try local.applyEdits()
         guard shorter.draft.sections == [sample.draft.sections[0], sample.draft.sections[2]],
               !shorter.draft.takeaways.contains(sample.draft.takeaways[1]),
