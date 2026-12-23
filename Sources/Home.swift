@@ -334,10 +334,37 @@ struct CreatePage: View {
         } else if vm.docked, let episode = vm.current {
             Cover(seed: episode.key, name: episode.draft.title, subtitle: "·  " + stamp(episode.duration),
                   action: vm.expandPlayer, returning: true).frame(width: size, height: size)
+        } else if vm.showFirstEpisodeGuide {
+            firstEpisodeGuide
         } else {
             Cover(seed: "sample", name: "The trouble with averages", subtitle: "·  1:32", action: vm.sample)
                 .frame(width: size, height: size).transition(.opacity)
         }
+    }
+
+    private var firstEpisodeGuide: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Text("Your first episode").folioTitle(27)
+                Spacer()
+                Button("Skip", action: vm.skipFirstEpisodeGuide)
+                    .accessibilityLabel("Skip first episode guide")
+            }
+            Label("Choose a PDF or paste your meeting notes. If a page is unreadable, replace it or type the missing text in Sources.", systemImage: "doc.text")
+            Label("Choose your listening time. Fit my time keeps the ending inside that window.", systemImage: "clock")
+            Label(online
+                  ? "For free local recording, switch to Mac voices in Voices before creating."
+                  : "Create with Mac voices, no account needed. If a script opens, review it and choose Record on Mac. Playback starts when ready.",
+                  systemImage: "headphones")
+            Text(vm.firstEpisodeHelp).font(.callout).foregroundStyle(Color.captionInk)
+            Divider()
+            Button(action: vm.sample) {
+                Label("Play demo · The trouble with averages", systemImage: "play.circle.fill")
+            }.buttonStyle(.link)
+        }
+        .font(.system(size: 14))
+        .fixedSize(horizontal: false, vertical: true)
+        .insetCard(20)
     }
 
     private var duration: some View {

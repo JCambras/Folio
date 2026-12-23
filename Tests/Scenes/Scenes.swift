@@ -45,6 +45,18 @@ enum SceneChecks {
 
         print("Creating isolated studio…"); fflush(stdout)
         let vm = Studio()
+        guard vm.showFirstEpisodeGuide else { throw FolioError("Fresh Studio should offer a first episode guide") }
+        for (width, height) in sizes {
+            let size = NSSize(width:CGFloat(width), height:CGFloat(height))
+            try await capture(RootView(vm:vm).frame(width:size.width, height:size.height), size:size,
+                              destination:out.appendingPathComponent("first-episode-\(width).png"), settle:.milliseconds(120))
+        }
+        vm.skipFirstEpisodeGuide()
+        guard !vm.showFirstEpisodeGuide, !Studio().showFirstEpisodeGuide, vm.page == .create else {
+            throw FolioError("Skip should leave Studio ready to use and survive reopening")
+        }
+        preferences.removePersistentDomain(forName:domain)
+        print("PASS first episode guide can be skipped permanently")
         var demo = Episode.demo
         demo.duration = 92
         demo.marks = [0, 30, 62]
@@ -59,12 +71,13 @@ enum SceneChecks {
         let peaks = await FolioAudio.waveform(audio, duration: demo.duration)
         precondition(peaks.count > 300)
         try attachClip(audio,to:&demo)
+        try await verifyOfflineEpisode(demo)
+        preferences.removePersistentDomain(forName:domain)
         try await verifyStudio(demo, out: out)
         try await verifyInterruptedBrief()
         try await verifyProducerPlan()
         try await verifyAskImport()
         try await verifyClaimReview()
-        try await verifyOfflineEpisode()
         try await verifyLongEpisode()
         try await verifyBilling()
         try await verifyDeeper(demo)
@@ -355,11 +368,16 @@ enum SceneChecks {
         print("PASS Producer plan survives switching and interrupted import and reaches the editable script")
     }
 
-    static func verifyOfflineEpisode() async throws {
+    static func verifyOfflineEpisode(_ demo: Episode) async throws {
         let source = FolioPaths.root.appendingPathComponent("Delta.txt")
         try "The delta grows because river sediment settles in calm water. Sand and clay collect near the mouth of the river. New channels carry water around the growing banks of sediment."
             .write(to:source, atomically:true, encoding:.utf8)
         let studio = Studio()
+        studio.pick(demo)
+        guard studio.page == .play, studio.showFirstEpisodeGuide else {
+            throw FolioError("A playable demo must not count as making an episode")
+        }
+        studio.closePlayer()
         var keyChecks = 0, providerCalls = 0, localClips = 0
         studio.hasVoiceKey = { keyChecks += 1; return false }
         studio.recordBlock = { block, settings, _ in
@@ -372,8 +390,17 @@ enum SceneChecks {
             try FileManager.default.copyItem(at:FolioPaths.root.appendingPathComponent("preview.wav"),to:block.file)
         }
         studio.home()
-        studio.accept([source],explicit:true)
+        studio.seconds = 300
+        studio.accept([FolioPaths.root.appendingPathComponent("missing.txt")],explicit:true)
         studio.create()
+        await studio.task?.value
+        guard studio.page == .sources, studio.pieces.first?.isGap == true, studio.showFirstEpisodeGuide,
+              studio.firstEpisodeHelp.contains("guided reading") else {
+            throw FolioError("Keep the first episode recoverable when the file and model are missing")
+        }
+        studio.replaceSource(0, with:source)
+        await studio.task?.value
+        studio.write(revision:studio.reviewRevision)
         await studio.task?.value
         guard !Writer.available, studio.page == .script, studio.script.notice.contains("Guided reading"),
               studio.script.notice.contains("Apple Intelligence is unavailable") else {
@@ -382,8 +409,13 @@ enum SceneChecks {
         studio.script.title = "Sediment at the river mouth"
         studio.render()
         await studio.task?.value
+        guard studio.page == .play, studio.deck.duration > 0, !studio.showFirstEpisodeGuide else {
+            throw FolioError(studio.problem ?? "First recording should open the player and finish the guide")
+        }
         studio.deck.stop()
-        guard let episode = Studio().library.first(where:{ $0.matchesSearch("SEDIMENT AT THE") }),
+        let reopened = Studio()
+        guard !reopened.showFirstEpisodeGuide, reopened.seconds == 300,
+              let episode = reopened.library.first(where:{ $0.matchesSearch("SEDIMENT AT THE") }),
               episode.finished, episode.spent == 0, localClips > 0, keyChecks == 0, providerCalls == 0 else {
             throw FolioError(studio.problem ?? "Local recording or offline search failed")
         }
@@ -393,6 +425,7 @@ enum SceneChecks {
         guard studio.deck.duration > 0 else { throw FolioError("Offline export did not open") }
         studio.deck.stop()
         studio.home()
+        try FileManager.default.removeItem(at:episode.dir)
         print("PASS offline import, guided reading, local fixture audio, search and playable export without key access or provider calls")
     }
 

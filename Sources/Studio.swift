@@ -102,6 +102,19 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
     }
 }
 @MainActor final class Studio:ObservableObject {
+    @Published private(set) var showFirstEpisodeGuide = true
+
+    var firstEpisodeHelp: String {
+        Writer.available
+            ? "Folio writes on your Mac. If writing is unavailable, you can still record a guided reading."
+            : "Apple Intelligence is unavailable. You can still record a guided reading using passages from your material."
+    }
+
+    func skipFirstEpisodeGuide() {
+        showFirstEpisodeGuide = false
+        defaults.set(true, forKey:"firstEpisodeGuideComplete")
+    }
+
     @Published var page:Page = .create
     @Published var panel:Panel?
     @Published var problem:String?
@@ -238,6 +251,8 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         if let d=defaults.data(forKey:"pair"){profile=try? JSONDecoder().decode(ShowProfile.self,from:d)}
         if defaults.integer(forKey:"seconds")>0{seconds=defaults.integer(forKey:"seconds")}
         library=Episode.library()
+        showFirstEpisodeGuide = !defaults.bool(forKey:"firstEpisodeGuideComplete")
+            && !library.contains { !$0.sample && $0.finished }
         do { shelf = try Bookshelf() }
         catch { problem = "The bookshelf could not be opened. Your saved file is unchanged. " + error.localizedDescription }
         for i in library.indices {
@@ -462,6 +477,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
             }
             if defaults.object(forKey:"pos."+ep.id.uuidString) != nil && !auto {let t=defaults.double(forKey:"pos."+ep.id.uuidString);deck.seek(t>=deck.duration-0.3 ? 0:t)}
             page = .play
+            if !ep.sample && showFirstEpisodeGuide { skipFirstEpisodeGuide() }
             if auto {deck.play()}
         }catch{page = .script;problem="The master couldn’t open. Your script and audio export are still available. "+error.localizedDescription}
     }
