@@ -538,6 +538,16 @@ enum SceneChecks {
         print("PASS Producer plan survives switching and interrupted import and reaches the editable script")
     }
 
+    // The bundled audio contains a standalone “Exactly.” Preserve its transcript,
+    // but remove that filler from copies submitted as new, ordinary recordings.
+    static func recordingDraft(_ source: Draft) -> Draft {
+        var draft = source
+        let opening = draft.sections[2].lines[0].text
+        precondition(opening.hasPrefix("Exactly. "))
+        draft.sections[2].lines[0].text = String(opening.dropFirst("Exactly. ".count))
+        return draft
+    }
+
     static func verifyClaimReview() async throws {
         var episode = Episode.demo
         episode.sample = false
@@ -674,7 +684,7 @@ enum SceneChecks {
             let studio = Studio()
             // Offline guided reading always adds a notice, which alone would force review.
             studio.writeDraft = { _,_,_ in
-                var draft = Episode.demo.draft
+                var draft = recordingDraft(Episode.demo.draft)
                 draft.notice = ""
                 return draft
             }
@@ -735,6 +745,7 @@ enum SceneChecks {
         var episode = Episode.demo
         episode.id = UUID()
         episode.sample = false
+        episode.draft = recordingDraft(episode.draft)
         episode.options.seconds = 30
         try episode.save()
         let blocks = Producer.plan(episode,RenderSettings())
@@ -1189,6 +1200,7 @@ enum SceneChecks {
         precondition(TimelineScale.chapter(at: 54, marks: [0,30,54]) == 2)
         var original = sample
         original.sample = false
+        original.draft = recordingDraft(original.draft)
         original.bookID = book.id
         original.options.focus = "Why do averages mislead?"
         try local.retain(original)
@@ -1226,7 +1238,7 @@ enum SceneChecks {
         local.section = 1
         local.removeChapter()
         let shorter = try local.applyEdits()
-        guard shorter.draft.sections == [sample.draft.sections[0], sample.draft.sections[2]],
+        guard shorter.draft.sections == [original.draft.sections[0], original.draft.sections[2]],
               !shorter.draft.takeaways.contains(sample.draft.takeaways[1]),
               !shorter.draft.quiz.contains(sample.draft.quiz[1]),
               !shorter.finished, shorter.previous()?.finished == true,
