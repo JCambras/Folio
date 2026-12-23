@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 
 struct AudioFixtures {
@@ -29,6 +30,14 @@ struct AudioFixtures {
         try fm.removeItem(at:clip)
         precondition(!block.cached)
         print("PASS unchanged audio reuses validation, changed and missing files do not")
+        for (name, fault) in [("voice-1.wv",""),("silent.wv","silent"),("clipped.wv","clips")] {
+            let url = root.appendingPathComponent(name)
+            precondition((try? AVAudioFile(forReading:url)) == nil, "Use a fixture that Core Audio cannot open")
+            var message = ""
+            do { try FolioAudio.inspect(url) } catch let error as FolioError { message = error.message }
+            precondition(fault.isEmpty ? message.isEmpty : message.contains(fault), name + ": " + message)
+        }
+        print("PASS speech levels are checked even when Core Audio cannot open the recording")
         let musical=root.appendingPathComponent("ending.mp3")
         _=try await FolioAudio.mix([a,b],to:musical,speed:1,music:true)
         let length=try FolioAudio.duration(musical)

@@ -611,16 +611,8 @@ enum Importer {
             guard numbers == prior.numbers, sameLayout(layout, prior.layout) else { return false }
             if text == prior.text { return true }
             guard !numbers.contains(nil) else { return false }
-            let currentWords = text.lowercased().split(separator: " ")
-            let previousWords = prior.text.lowercased().split(separator: " ")
             // A numbered slide can change a measurement without changing its layout.
-            let values = currentWords.filter { $0.contains(where: \.isNumber) }
-            let previousValues = previousWords.filter { $0.contains(where: \.isNumber) }
-            guard values == previousValues else { return false }
-            let words = Set(currentWords)
-            let earlier = Set(previousWords)
-            let common = words.intersection(earlier).count
-            return common >= 4 && common * 5 >= min(words.count, earlier.count) * 4
+            return SourcePiece.sameReading(prior.text, text)
         }
     }
 

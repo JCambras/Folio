@@ -178,6 +178,27 @@ enum FolioPaths {
         return root
     }()
 }
+extension SourcePiece {
+    /// Whether a later frame shows the same page again. Recognition varies between frames, so most
+    /// words must match. Figures, equations and negations must all match, because changing
+    /// one of them can state a different fact.
+    static func sameReading(_ earlier: String, _ later: String) -> Bool {
+        guard decisive(earlier) == decisive(later) else { return false }
+        let words = Set(later.lowercased().split(separator: " "))
+        let before = Set(earlier.lowercased().split(separator: " "))
+        let common = words.intersection(before).count
+        return common >= 4 && common * 5 >= min(words.count, before.count) * 4
+    }
+    private static func decisive(_ text: String) -> [String] {
+        // Drop the punctuation around a word, but keep a leading decimal point. A dose of .5 mg is not 5 mg.
+        text.lowercased().split(whereSeparator:\.isWhitespace)
+            .map { String($0.drop { "(\"“;:".contains($0) }.reversed().drop { ".,;:)\"”".contains($0) }.reversed()) }
+            .filter { word in
+                word == "-" || word.contains { $0.isNumber || "+−=<>≤≥×÷±".contains($0) }
+                    || ["no","not","never","nor","without","cannot"].contains(word) || word.hasSuffix("n't") || word.hasSuffix("n’t")
+            }
+    }
+}
 enum MediaTool {
     static let url: URL? = {
         let candidates = [Bundle.main.url(forResource:"ffmpeg",withExtension:nil), Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("ffmpeg"), URL(fileURLWithPath:"/opt/homebrew/bin/ffmpeg"),URL(fileURLWithPath:"/usr/local/bin/ffmpeg")]
