@@ -79,6 +79,15 @@ struct DeeperFixtures {
         let sale = SectionDraft(title:"The sale",lines:[SpokenLine(host:0,text:one.text)],source:one.label,passageIDs:[one.passageID!])
         let figures = spoken(try await more([one,two],60,after:[sale]).sections)
         check(figures.contains("1950") && !figures.contains("1200"),"A similar sentence with a different figure counts as new",figures)
+
+        let list = SourcePiece(label:"Price list",text:one.text + " " + two.text)
+        let price = SectionDraft(title:"The sale",lines:[SpokenLine(host:0,text:one.text)],source:list.label,passageIDs:[list.passageID!])
+        let rest = spoken(try await more([list],60,after:[price]).sections)
+        check(rest.contains("1950") && !rest.contains("1200"),"So does a second figure on the same page",rest)
+        let aloud = SectionDraft(title:"The sale",lines:[SpokenLine(host:0,text:"The blue bicycle had a starting price of twelve hundred dollars before the sale began.")],
+                                 source:one.label,passageIDs:[one.passageID!])
+        let after = spoken(try await more([one,SourcePiece(label:"Repairs",text:"The owner fixed flat tires for free every Saturday morning. Families from three streets away began to bring their own tools and stay for lunch.")],60,after:[aloud]).sections)
+        check(!after.contains("1200") && after.contains("flat tires"),"A price read aloud in words still counts as heard",after)
     }
 
     private static func runningOut() async throws {

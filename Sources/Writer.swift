@@ -79,8 +79,9 @@ enum Writer {
     }
 
     /// Leave out what earlier parts already explained, including in other words. Two sentences
-    /// at a time catch an answer that a dialogue splits between hosts. A fact from another page
-    /// must also share its figures, because similar sentences often differ only in a number.
+    /// at a time catch an answer that a dialogue splits between hosts. Figures must match too,
+    /// because similar sentences often differ only in a number. Hosts may say a figure in words,
+    /// so on the page they were explaining, a sentence without digits can still count.
     private static func unheard(_ passages: [Passage], after heard: [SectionDraft]) -> [Passage] {
         guard !heard.isEmpty else { return passages }
         let moments = heard.map { section -> (pages: Set<UUID>?, windows: [Set<String>]) in
@@ -96,7 +97,8 @@ enum Writer {
                 let samePage = moment.pages.map { pages in passage.passageID.map(pages.contains) ?? false } ?? false
                 return moment.windows.contains { window in
                     let share = Double(wanted.intersection(window).count)/Double(wanted.count)
-                    return share >= (samePage ? 0.7 : 0.8) && (samePage || figures.isSubset(of:window))
+                    let inWords = samePage && !window.contains { $0.contains(where:\.isNumber) }
+                    return share >= (samePage ? 0.7 : 0.8) && (inWords || figures.isSubset(of:window))
                 }
             }
         }
