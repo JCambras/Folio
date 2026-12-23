@@ -219,7 +219,7 @@ struct LibraryPage: View {
             Button("Move to Trash", role: .destructive) {
                 if vm.check("Move this edition to the Trash?", ep.draft.title, "Move to Trash") {
                     do {
-                        try FileManager.default.trashItem(at: ep.dir, resultingItemURL: nil)
+                        try ep.trashEdition()
                         if vm.current?.id == ep.id {
                             vm.closePlayer()
                             vm.current = nil

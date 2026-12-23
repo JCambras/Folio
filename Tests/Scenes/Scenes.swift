@@ -260,7 +260,50 @@ enum SceneChecks {
         }
     }
 
+    static func verifyPendingPhoto() async throws {
+        let original = Studio()
+        let bytes = Data("clipboard image fixture".utf8)
+        original.addPhoto(bytes)
+        original.create()
+        original.stop()
+        await original.task?.value
+        original.shutdown()
+        guard case .pending(let checkpoint)? = try CreationBrief.load() else {
+            throw FolioError("Missing photo checkpoint")
+        }
+        defer { try? FileManager.default.removeItem(at: CreationBrief.file) }
+        var options = checkpoint.options
+        options.hostA = "Ada"
+        options.hostB = "Max"
+        options.persona = "Use examples"
+        options.style = "Close reading"
+        options.level = "Advanced"
+        options.solo.toggle()
+        var pending = CreationBrief(items:checkpoint.items, options:options, book:nil,
+                                    jacket:checkpoint.jacket, review:true, voices:checkpoint.voices)
+        try pending.save()
+        let resumed = Studio()
+        guard resumed.items.first?.clipboardPhoto == bytes, resumed.target == options else {
+            throw FolioError("Photo and host direction must survive quitting with different defaults")
+        }
+        pending.reviewing = true
+        pending.pieces = [SourcePiece(label:"unreadable", text:"")]
+        try pending.save()
+        let review = Studio()
+        review.removeSource(0)
+        guard case .pending(let skipped)? = try CreationBrief.load(),
+              skipped.pieces.isEmpty, skipped.removedGaps == pending.pieces else {
+            throw FolioError("Removing a gap must preserve its evidence")
+        }
+        review.undoMove()
+        guard case .pending(let restored)? = try CreationBrief.load(),
+              restored.pieces == pending.pieces, restored.removedGaps.isEmpty else {
+            throw FolioError("Undo must restore the gap exactly once")
+        }
+    }
+
     static func verifyInterruptedBrief() async throws {
+        try await verifyPendingPhoto()
         let studio = Studio()
         studio.defaults.set("secret-sentinel",forKey:"apiKey")
         defer { studio.defaults.removeObject(forKey:"apiKey") }
@@ -643,7 +686,7 @@ enum SceneChecks {
         defaults.set("replacement",forKey:"voiceA")
         let reopened = Studio()
         reopened.pick(interrupted)
-        reopened.script.sections[0].lines[0].text = "Consider a different average."
+        reopened.script.sections[0].lines[0].text = "Five people are having lunch."
         reopened.hasVoiceKey = { true }
         reopened.recordBlock = studio.recordBlock
         reopened.confirmCredits = { estimates.append($0); return false }
@@ -683,6 +726,45 @@ enum SceneChecks {
         guard requests == 2, reopened.problem != nil, estimates.count == 5 else {
             throw FolioError("A recut must count previous attempts against the episode allowance")
         }
+        // B alone holds the new attempt. Remove B and save a stale copy of A
+        // before relaunching. A different voice also changes the segment hash.
+        defaults.set(100_000,forKey:"creditCap")
+        defaults.set("third",forKey:"voiceA")
+        reopened.confirmCredits = { _ in true }
+        reopened.recordBlock = studio.recordBlock
+        reopened.render(preview:true)
+        await reopened.task?.value
+        guard requests == 3, let charged = reopened.current, charged.id == recut.id,
+              charged.spent > saved.spent, charged.outstanding != nil else {
+            throw FolioError("The new edition should have one interrupted request")
+        }
+        try FileManager.default.removeItem(at:recut.dir)
+        try saved.save()
+        let relaunched = Studio()
+        guard let original = Episode.library().first(where: { $0.id == saved.id }) else {
+            throw FolioError("The original edition must survive")
+        }
+        relaunched.pick(original)
+        relaunched.hasVoiceKey = { true }
+        relaunched.recordBlock = studio.recordBlock
+        var reviews = 0
+        relaunched.confirmCredits = { _ in reviews += 1; return false }
+        defaults.set("fourth",forKey:"voiceA")
+        let next = Producer.plan(original,RenderSettings())[0].estimate
+        defaults.set(charged.spent + next - 1,forKey:"creditCap")
+        relaunched.render(preview:true)
+        await relaunched.task?.value
+        guard requests == 3, reviews == 0, relaunched.problem?.contains("allowance") == true else {
+            throw FolioError("Removing an edition must not restore the episode allowance")
+        }
+        relaunched.problem = nil
+        defaults.set(charged.spent + next,forKey:"creditCap")
+        relaunched.render(preview:true)
+        await relaunched.task?.value
+        guard requests == 3, reviews == 1, relaunched.problem == nil else {
+            throw FolioError("A removed edition's interrupted attempt needs review, counted exactly once")
+        }
+        print("PASS deleted edition charges and uncertainty survive relaunch")
         print("PASS paid approval, changed voice, interrupted delivery, cache loss and episode cap")
     }
 
@@ -728,6 +810,9 @@ enum SceneChecks {
         let last = SourcePiece(label:"Item 3 · page.jpg", text:"", sourceOrder:2)
         original.pieces[0].text = "Some restaurants divide the bill equally among all the diners at a table."
         original.pieces[0].sourceOrder = 1
+        let plan = EpisodePlan(thesis:"Consider the dinner bill.", conclusion:"Read the receipt.")
+        original.options.episodePlan = plan
+        original.options.focus = "How do we split the bill?"
         original.gaps = [first, last]
         original.omissions = [first.label, last.label]
         try attachClip(sample.file!, to:&original)
@@ -777,7 +862,17 @@ enum SceneChecks {
         await studio.task?.value
         guard estimates.count == 1, estimates[0] > 0, requests == 0, studio.current?.spent == 0
         else { throw FolioError("Even a below-cap paid preview needs approval after repair") }
-        for episode in [original,revised] { try FileManager.default.removeItem(at:episode.dir) }
+        studio.recut(60)
+        await studio.task?.value
+        guard let cut = studio.current, cut.id != revised.id else { throw FolioError("Missing repaired recut") }
+        for edition in [revised, cut] {
+            let lines = edition.draft.sections.flatMap(\.lines).map(\.text)
+            guard lines.starts(with:[original.options.focus, plan.thesis]), lines.last == plan.conclusion,
+                  lines.filter({ $0 == plan.thesis }).count == 1 else {
+                throw FolioError("Repair and recut must honor the saved Producer plan exactly once")
+            }
+        }
+        for episode in [original,revised,cut] { try FileManager.default.removeItem(at:episode.dir) }
         print("PASS cancel and retry a saved repair, review a new draft and reopen the untouched recording")
     }
 
@@ -865,6 +960,9 @@ enum SceneChecks {
         guard studio.pieces[0].reviewStatus == "Readable", studio.sourceCoverage.contains("100%")
         else { throw FolioError("Correcting both pages must restore the PDF total") }
         studio.skipSource(1)
+        studio.undoMove()
+        guard Studio().sourceCoverage.contains("100%") else { throw FolioError("Undo retained a skipped page") }
+        studio.undoMove()
         let resumed = Studio()
         guard resumed.sourceCoverage.contains("50%") else { throw FolioError("Review lost a skipped page") }
         try await resumed.makeScript { $0 == ["reading.pdf · p. 2"] }

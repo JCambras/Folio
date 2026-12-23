@@ -31,17 +31,50 @@ struct Episode:Identifiable,Codable,Sendable {
     }
     var requests: [UUID:Request]?
     var outstanding: String?
-    mutating func includeCharges(from editions: [Episode]) {
-        // Forks inherit requests. Count each attempt once across all saved cuts.
-        var attempts = requests ?? [:]
+    // Edition manifests can be overwritten by a stale window or moved to
+    // Trash. Keep only billing metadata in a separate file per episode.
+    struct Ledger: Codable {
+        var attempts: [UUID:Request] = [:]
         var legacy = 0
-        for edition in editions + [self] where edition.episodeID == episodeID {
+        var uncertain = false
+        var spent: Int { legacy + attempts.values.reduce(0) { $0 + $1.credits } }
+
+        mutating func include(_ edition: Episode) {
             let saved = edition.requests ?? [:]
             legacy = max(legacy, edition.spent - saved.values.reduce(0) { $0 + $1.credits })
+            // Forks inherit requests. Count each attempt only once.
             attempts.merge(saved) { existing,_ in existing }
+            if edition.outstanding != nil { uncertain = true }
         }
-        requests = attempts
-        spent = legacy + attempts.values.reduce(0) { $0 + $1.credits }
+    }
+    private var ledgerFile: URL {
+        FolioPaths.root.appendingPathComponent("Credits").appendingPathComponent(episodeID.uuidString + ".json")
+    }
+    func billingHistory() throws -> Ledger {
+        var ledger: Ledger
+        do {
+            ledger = try JSONDecoder().decode(Ledger.self,from:Data(contentsOf:ledgerFile))
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            ledger = Ledger()
+        }
+        ledger.include(self)
+        for edition in Episode.library() where edition.episodeID == episodeID {
+            ledger.include(edition)
+        }
+        return ledger
+    }
+    func saveLedger(_ ledger: Ledger) throws {
+        try FileManager.default.createDirectory(at:ledgerFile.deletingLastPathComponent(),withIntermediateDirectories:true)
+        try JSONEncoder().encode(ledger).write(to:ledgerFile,options:.atomic)
+    }
+    func trashEdition() throws {
+        // Import pre-ledger charges from disk even when the shelf is stale.
+        let saved = try JSONDecoder().decode(Episode.self,from:Data(contentsOf:dir.appendingPathComponent("Episode.json")))
+        guard saved.id == id, saved.episodeID == episodeID else { throw FolioError("Reload the library before removing this edition.") }
+        var history = try saved.billingHistory()
+        history.include(self)
+        if history.spent > 0 || history.uncertain { try saveLedger(history) }
+        try FileManager.default.trashItem(at:dir,resultingItemURL:nil)
     }
     var answers:[String:String]=[:]
     var sample:Bool=false
@@ -245,11 +278,7 @@ struct Block:Sendable {
         try FileManager.default.createDirectory(at:file.deletingLastPathComponent(),withIntermediateDirectories:true)
         try Data("Verify this request in ElevenLabs before retrying.".utf8).write(to:marker,options:.atomic)
     }
-    var cachedSeconds:Double? {
-        guard ((try? file.resourceValues(forKeys:[.fileSizeKey]).fileSize) ?? 0)>100,
-              let seconds = try? FolioAudio.duration(file), seconds.isFinite, seconds > 0.04 else { return nil }
-        return seconds
-    }
+    var cachedSeconds:Double? { try? FolioAudio.checkedRecordingDuration(file) }
     var cached:Bool { cachedSeconds != nil }
     var uncertain:Bool { !cached && (reviewPriorRequest || FileManager.default.fileExists(atPath:marker.path) || FileManager.default.fileExists(atPath:file.path)) }
 }
@@ -400,7 +429,7 @@ enum Producer {
         }else{
             try await FolioAudio.speak(b.lines,to:temp,rate:1)
         }
-        guard ((try? temp.resourceValues(forKeys:[.fileSizeKey]).fileSize) ?? 0)>100, ((try? FolioAudio.duration(temp)) ?? 0)>0.04 else{throw FolioError("No audio returned. Check your voice selection.")}
+        _ = try FolioAudio.checkedRecordingDuration(temp)
         if FileManager.default.fileExists(atPath:b.file.path){try FileManager.default.removeItem(at:b.file)}
         try FileManager.default.moveItem(at:temp,to:b.file)
         try? FileManager.default.removeItem(at:b.marker)
@@ -489,7 +518,12 @@ struct ClaimReview {
             ? pieces : section.references(in: pieces)
         var passages = [String:[SourcePiece]]()
         for piece in evidence where !piece.isGap {
-            for sentence in Set(sentences(piece.withoutFrameMarkers)) {
+            var excerpts = Set(Writer.evidenceSentences(piece))
+            for sentence in Array(excerpts) {
+                let blocks = Writer.evidenceBlocks(sentence)
+                if blocks.count > 1 { excerpts.formUnion(blocks.map { $0.joined(separator:" ") }) }
+            }
+            for sentence in excerpts {
                 passages[sentence, default: []].append(piece)
             }
         }
