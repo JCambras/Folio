@@ -101,7 +101,7 @@ struct RootView:View{
             return true
         }isTargeted:{dropping=$0}
         .onReceive(NotificationCenter.default.publisher(for:NSApplication.willTerminateNotification)){_ in vm.shutdown()}
-        .sheet(item:$vm.panel,onDismiss:{vm.closeAside()}){p in
+        .sheet(item:$vm.panel){p in
             switch p{
             case .shelfReview: BookReview(vm:vm)
             case .voices:VoiceSettings()
@@ -374,7 +374,7 @@ struct CreatePage: View {
                 Spacer()
                 Menu {
                     Button("Fit my time") { vm.flexible = false }
-                    Button("Take your time") { vm.flexible = true }
+                    Button("Take your time") { vm.offerExtraTime() }
                 } label: {
                     Text(vm.flexible ? "Up to " + stamp(vm.target.limit) : "Fit my time")
                         .font(.system(size:13, weight:.semibold)).foregroundStyle(Color.lagoon)
@@ -383,7 +383,7 @@ struct CreatePage: View {
             }
             HStack(spacing: 2) {
                 ForEach([5, 10, 20, 40], id: \.self) { m in
-                    lengthButton("\(m) min", vm.seconds == m * 60) { vm.seconds = m * 60 }
+                    lengthButton("\(m) min", vm.seconds == m * 60) { vm.changeDuration(m * 60) }
                 }
                 let other = ![300, 600, 1200, 2400].contains(vm.seconds)
                 lengthButton(other ? stamp(Double(vm.seconds)) : "Custom", other) { vm.panel = .time }

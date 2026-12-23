@@ -1,0 +1,27 @@
+Chapter 4. The trouble with a faster ferry
+
+4.1 The clock at North Pier
+
+At North Pier a departure used to mean the instant a boat cleared the rope. The new dispatcher starts the clock when the first passenger joins the queue. By her measure, a crossing takes longer after a schedule change that has made every boat faster. A council member asks whether she has confused two kinds of time. She has. But which one does the council want to buy?
+
+4.2 A morning in miniature
+
+Consider a repeating hour with exactly sixty passengers, one arriving at each whole minute from zero to fifty-nine. Each can board immediately if a boat is leaving at that minute. Boats have room for everyone who is waiting. Assume no delay for boarding, no cancellations and the same pattern in the next hour. We count trips by passenger arrival, even if the passenger boards next hour.
+
+The old service left every ten minutes starting at minute zero. Each crossing took twelve minutes. Of every ten passengers, one waited zero minutes and one waited nine. The rest waited one through eight minutes. The waits sum to forty-five minutes per group, so the average wait was four and a half minutes. Add the crossing and the average passenger spent sixteen and a half minutes reaching South Pier.
+
+4.3 Three departures
+
+The faster service leaves every twenty minutes starting at minute zero. It crosses in eight minutes. One passenger in twenty boards at once. The unlucky arrival a minute later waits nineteen minutes. The sum of the twenty waits is one hundred ninety minutes. Dividing by twenty gives nine and a half minutes of waiting per passenger. Including eight minutes on the boat brings the mean to seventeen and a half minutes.
+
+A saving of four minutes on the water has cost five minutes at the pier. Across sixty trips the net loss is a passenger-hour. No passenger has spent a whole extra hour waiting. The unit combines time across people.
+
+4.4 Who gained?
+
+For the passenger arriving at minute zero the new trip is four minutes shorter. For the passenger arriving at minute ten, who used to walk straight aboard, the new trip is six minutes longer. Counting boats alone hides both experiences. Counting the average alone hides them too.
+
+Suppose instead that everyone arrives exactly at minute zero and space is unlimited. Nobody waits under either schedule. The faster crossing now saves everyone four minutes. The new boat has not changed between examples. The arrivals have.
+
+4.5 The decision
+
+The dispatcher recommends a week of arrival counts before the council buys another boat. A ticket stamped at boarding would miss the very delay she wants to measure. She proposes observing when passengers join the queue and when they reach South Pier. The repeating hour shows how faster boats can make a slower service. It cannot tell the council how often that happens here.
