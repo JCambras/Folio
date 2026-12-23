@@ -40,6 +40,12 @@ struct Episode:Identifiable,Codable,Sendable {
         return "Partial source. Skipped " + omissions.joined(separator:", ") + "."
     }
     var jacketID: String?
+    var follows: Continuation?
+    /// About three times what was just heard, in steps of five minutes.
+    var minutesDeeper: Int { min(20,max(5,Int((duration*3/300).rounded())*5)) }
+    var continuation: Continuation {
+        Continuation(part:(follows?.part ?? 1)+1,title:draft.title,heard:(follows?.heard ?? [])+draft.sections)
+    }
     var key:String {sample ? "sample" : (jacketID ?? id.uuidString)}
     var finished:Bool { if let file {return FileManager.default.fileExists(atPath:file.path)};return false }
     var words:Int{draft.sections.reduce(0){$0+$1.lines.reduce(0){$0+$1.text.split(whereSeparator:{$0.isWhitespace}).count}}}
@@ -49,6 +55,7 @@ struct Episode:Identifiable,Codable,Sendable {
     }
     func transcript(_ guide:Bool=false)->String{
         var lines=["# "+draft.title,"",finished ? stamp(duration)+" · "+voiceNote : "Draft · "+String(words)+" words",""]
+        if let follows { lines += ["Part \(follows.part). Follows “\(follows.title)”.", ""] }
         if let coverageNote { lines += [coverageNote, ""] }
         if guide{
             lines += ["## What to remember"]+draft.takeaways.map{"- "+$0}+["","## Check yourself"]+draft.quiz+["","## Listening map"]

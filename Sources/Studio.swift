@@ -623,7 +623,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
             let chosen=s.references(in:e.pieces)
             opt.seconds=max(15,Int(Double(s.lines.reduce(0){$0+$1.text.split(separator:" ").count})*60/RenderSettings(solo:opt.solo).pace))
             opt.focus=opt.focus+" Revisit this idea with a fresh example: "+s.title
-            let d=try await Writer.write(sources:chosen.isEmpty ? e.pieces:chosen,options:opt,progress:reports())
+            let d=try await Writer.draft(sources:chosen.isEmpty ? e.pieces:chosen,options:opt,after:e.follows?.heard ?? [],progress:reports())
             try Task.checkCancellation()
             guard let first = d.sections.first, current?.id == e.id,
                   script.sections.indices.contains(index), script.sections[index] == s else { return }
@@ -638,11 +638,27 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         guard let e=current else{return};deck.pause()
         start("Creating another cut…"){[self] in
             var o=e.options;o.seconds=seconds
-            let data=try await Writer.write(sources:e.pieces,options:o,progress:reports())
+            let data=try await Writer.draft(sources:e.pieces,options:o,after:e.follows?.heard ?? [],progress:reports())
             var copy=Episode(pieces:e.pieces,options:o,draft:data)
             copy.bookID = e.bookID
             copy.omissions = e.omissions
             copy.jacketID = e.jacketID
+            copy.follows = e.follows
+            try retain(copy);pick(copy)
+        }
+    }
+    /// Write the next part from material the listener hasn’t heard. Recording waits for a review.
+    func deepen(_ minutes:Int){
+        guard let e=current,e.finished,!e.sample else{return};deck.pause()
+        start("Finding what you haven’t heard…"){[self] in
+            var o=e.options;o.seconds=minutes*60
+            let next=e.continuation
+            let data=try await Writer.draft(sources:e.pieces,options:o,after:next.heard,progress:reports())
+            var copy=Episode(pieces:e.pieces,options:o,draft:data)
+            copy.bookID = e.bookID
+            copy.omissions = e.omissions
+            copy.jacketID = e.key
+            copy.follows = next
             try retain(copy);pick(copy)
         }
     }

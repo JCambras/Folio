@@ -9,6 +9,7 @@
 Drop in book pages, a lecture or your notes, choose a duration and press Return. Folio reads the sources, drafts a conversation or solo lesson, and records it with Mac voices or your ElevenLabs account. Start with **Play sample** to hear a 92-second lesson about six lunch bills and one very expensive order of oysters.
 
 - **Make the hosts your own.** Give Host Studio up to ten podcast transcripts. Choose what you like about each one and audition two original hosts. Your episode gets its facts from separate material.
+- **Go deeper.** Finish a short episode and ask for more. The next part skips what you’ve heard and starts with a harder question.
 - **Listen actively.** Jump between chapters, check the source of a claim, or choose **Explain that differently** to hear another example and come back to your place.
 - **Keep the result.** Save an MP3, a transcript or a listening guide with recall questions. Reopen drafts and make another cut from the same sources.
 
@@ -21,6 +22,8 @@ Have an idea for Folio? Join the conversation in [Backlog ideas](https://github.
 **Bookshelf** is a local library. Drop a shelf photo there or choose **Scan shelf** in Studio. Check the suggested titles and authors before saving. If a spine is missing, use **Add book**. Choose a book to see its episodes or start a new one. A title identifies the book. Supply the pages, a video or your notes for the hosts to use.
 
 **Ask Folio** is optional. Begin with a question, then bring it into Studio with your book, host choices and target time. Review the chapter list before recording. Remove a chapter to shorten the script, or audition the opening. A new cut keeps the previous episode.
+
+**Go deeper.** When an episode ends, Folio offers a longer second part from the same sources. Choose another length under **New cut**. Folio compares the script you heard with your pages, leaves out what was covered, even in different words, and tells you when there’s nothing new left. Review the chapters before recording. The comparison is approximate, so a rare idea may be repeated or skipped.
 
 **Source review.** Hold each page still for a few seconds when filming. Folio samples the video and flags unreadable intervals it detects. Check the sequence and replace or type missing material. Skipped intervals appear in Sources, the transcript and listening guide. The scanner can miss a page turned between samples.
 
