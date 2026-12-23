@@ -169,6 +169,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
     var writeDraft = Writer.write
     var hasVoiceKey = { Eleven.hasKey }
     var acceptLength:((Double)->Bool)?
+    var confirmCredits: ((Int) -> Bool)?
     var recordBlock: @MainActor (Block, RenderSettings, Bool) async throws -> Void = Producer.render
     let defaults=UserDefaults.standard
     let deck=Deck()
@@ -512,26 +513,35 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         var blocks=Producer.plan(ep,cfg)
         guard !blocks.isEmpty else{throw FolioError("Your script has no spoken lines.")}
         if preview{blocks=Array(blocks.prefix(1))}
-        // Ask before the next charge if the finished episode is on course to miss its limit.
-        var longer=false
-        func settled()->Bool{
-            guard !preview,!longer,let expected=Producer.overrun(ep,blocks,cfg) else{return true}
-            let warning=Producer.lengthWarning(expected,ep,blocks)
-            longer=acceptLength?(expected) ?? check(warning.title,warning.detail,warning.accept,negative:"Keep script")
-            if !longer{note="Your script and recorded parts are saved. Trim it or remove a chapter, then record again."}
-            return longer
+        func offerCut(_ duration:Double,_ title:String,_ detail:String) throws {
+            page = .script
+            note = detail + " Edit the script before recording again."
+            guard let cut = Producer.shorterDraft(ep.draft, protecting:[ep.options.focus]) else { throw FolioError(note) }
+            let proposal = detail + " Remove " + cut.removal + " and keep the ending at the same pace? Review the draft before recording again."
+            guard acceptLength?(duration) ?? check(title,proposal,"Save shorter draft",negative:"Keep script") else { return }
+            script = cut.draft
+            section = 0
+            _ = try applyEdits()
+            note = "Shorter draft saved. Review it, then record to check the complete mix."
         }
-        guard settled() else{return}
+        func settled() throws -> Bool {
+            guard !preview,blocks.contains(where:{ !$0.cached }),
+                  let expected=Producer.overrun(ep,blocks,cfg) else{return true}
+            let warning=Producer.lengthWarning(expected,ep,blocks)
+            try offerCut(expected,warning.title,warning.detail)
+            return false
+        }
+        guard try settled() else{return}
         var approved=Set<URL>()
         let pending=blocks.filter{!$0.cached && approved.insert($0.file).inserted}
         let total=pending.reduce(0){$0+$1.estimate}
         let uncertain=pending.contains{$0.uncertain}
         if cfg.paid && total>0 {
             guard hasVoiceKey(),!cfg.a.isEmpty,ep.options.solo || (!cfg.b.isEmpty && cfg.b != cfg.a) else{throw FolioError("Open Voices, connect your key and choose a different voice for each host.")}
-            if uncertain || cfg.cap==0 || ep.spent+total>cfg.cap || !ep.draft.notice.isEmpty {
+            if uncertain || ep.spent>0 || cfg.cap==0 || ep.spent+total>cfg.cap || !ep.draft.notice.isEmpty {
                 let context=uncertain ? "A previous request may have been billed. Check your ElevenLabs history before retrying. A retry could charge you twice.\n\n" : ""
                 let text=context+"Send the uncached script to ElevenLabs for \(cfg.name)? This step is estimated at \(total) credits. This project has already requested about \(ep.spent) credits. Your account determines the final cost. A key quota at ElevenLabs sets a firm limit."
-                guard check(uncertain ? "Review a previous request" : "About \(total) credits",text,uncertain ? "I checked · Retry":"Generate audio",negative:"Keep script")else{return}
+                guard confirmCredits?(total) ?? check(uncertain ? "Review a previous request" : "About \(total) credits",text,uncertain ? "I checked · Retry":"Generate audio",negative:"Keep script")else{return}
             }
         }
         var updated=ep
@@ -543,7 +553,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
             loading="Recording part \(idx+1) of \(blocks.count)";progress=Double(idx)/Double(blocks.count+1)
             if !block.cached{
                 if cfg.paid{
-                    guard settled() else{return}
+                    guard try settled() else{return}
                     guard approved.remove(block.file) != nil else{throw FolioError("A previously cached part changed. Review the refreshed estimate before resuming.")}
                     updated.spent+=block.estimate;try retain(updated)
                 }
@@ -554,34 +564,14 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         if preview{
             try deck.load(blocks[0].file,title:"Opening preview");isExcerpt=true;deck.play();note="Opening cached for the final episode.";return
         }
-        loading="Balancing voices and checking the mix…";progress=nil
-        var finalBlocks=blocks
-        if !cfg.paid && !ep.sample {
-            let seconds=ep.options.limit
-            let natural=blocks.reduce(0.0){$0+((try? FolioAudio.duration($1.file)) ?? 0)}
-            let ratio=natural/max(1,seconds)
-            let plausible=Double(ep.words)*60/max(1,seconds)
-            if (0.75...1.32).contains(ratio) && (105...175).contains(plausible) && ratio>1.075 {
-                let rate=min(1.16,max(0.84,ratio))
-                var retimed=[Block]()
-                for (index,b) in blocks.enumerated(){
-                    try Task.checkCancellation()
-                    loading="Adjusting narration · "+String(index+1)+" of "+String(blocks.count)
-                    var fresh=b
-                    fresh.file=b.file.deletingPathExtension().appendingPathExtension("r"+String(Int((rate*145).rounded()))+".wav")
-                    if !fresh.cached {
-                        do {try await FolioAudio.speak(b.lines,to:fresh.file,rate:rate,voices:b.macVoices)}
-                        catch {try Task.checkCancellation();retimed=[];break}
-                    }
-                    retimed.append(fresh)
-                }
-                let next=retimed.reduce(0.0){$0+((try? FolioAudio.duration($1.file)) ?? 0)}
-                if retimed.count==blocks.count && abs(next-seconds)<abs(natural-seconds){finalBlocks=retimed}
-            }
+        loading="Checking the final mix…";progress=nil
+        do {
+            updated=try await Producer.master(updated,blocks:blocks,config:cfg)
+        } catch let overrun as MixOverrun {
+            try Task.checkCancellation()
+            try offerCut(overrun.seconds,"This mix exceeds your limit",overrun.localizedDescription)
+            return
         }
-        if longer{updated=Producer.allowed(updated,finalBlocks)}
-        loading="Checking the final mix…"
-        updated=try await Producer.master(updated,blocks:finalBlocks,config:cfg)
         if ep.finished {try ep.preserve();prior=ep}
         try retain(updated)
         defaults.removeObject(forKey:"pos."+ep.id.uuidString)
