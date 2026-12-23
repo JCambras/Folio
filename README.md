@@ -13,6 +13,10 @@ Drop in book pages, a lecture or your notes, choose a duration and press Return.
 - **Listen actively.** Jump between chapters, check the source of a claim, or choose **Explain that differently** to hear another example and come back to your place.
 - **Keep the result.** Save an MP3, a transcript or a listening guide with recall questions. Reopen drafts and make another cut from the same sources.
 
+**Before your next meeting**, turn a project brief into a five-minute episode with Mac voices. Check the guide for skipped pages, then use **New cut → Same material → 1 minute** for a refresher. The longer recording keeps its place. Use fictional notes when demonstrating Folio to a colleague.
+
+**Open-source contributors** can run the [offline release demo](docs/release-demo.md), [report a reproducible problem](docs/pilot.md#contributor-feedback) or review the proposed [14-day pilot](docs/pilot.md). Recruitment has not started.
+
 Have an idea for Folio? Join the conversation in [Backlog ideas](https://github.com/JCambras/Folio/issues/1).
 
 ## Three ways to start in the 1.4 beta
@@ -27,7 +31,7 @@ Have an idea for Folio? Join the conversation in [Backlog ideas](https://github.
 
 **Source review.** Hold each page still for a few seconds when filming. Folio samples the video and flags unreadable intervals it detects. Check the sequence and replace or type missing material. Skipped intervals appear in Sources, the transcript and listening guide. The scanner can miss a page turned between samples.
 
-**Timing.** Fit my time checks the encoded audio and keeps an overlong mix as a draft. With ElevenLabs, Folio measures the opening and asks before recording the rest if the episode won’t fit. It also learns how quickly your chosen voices read and writes the next script to match. Take your time permits up to 20% extra, capped at three minutes. A short source can yield a shorter lesson. Review a pending ElevenLabs request in your account before trying again.
+**Timing.** Fit my time checks the encoded audio and keeps an overlong mix as a draft. With ElevenLabs, Folio measures the opening and asks before recording the rest if the episode won’t fit. It also learns how quickly your chosen voices read and writes the next script to match. Take your time permits up to 20% extra, capped at three minutes. A short source can yield a shorter lesson. Before sending, inspect the destination and spoken text, including any quoted source material. Permission to send is separate from a spending allowance. If delivery is interrupted, check your ElevenLabs history before retrying. A second attempt could cost more.
 
 ### Studio features and the 1.3 preview
 
@@ -123,7 +127,7 @@ bash Tests/Scenes/render.sh build/scenes studio ask bookshelf loaded hosts host-
 
 This renders synthetic episodes at 800 × 628 and 1110 × 738 in both color schemes without taking over your desktop. The 736 × 628 Host Studio sheet is shown before and after importing ten fictional transcripts. It also checks PDF thumbnails, duration and word counts, returning to a docked player, cover retention, undo, seek boundaries, printed image dimensions, MP3 tags and exported duration. The app uses SwiftUI and AppKit for these interfaces. It has no additional package manager requirement.
 
-## Verification notes from development
+## Historical verification notes from development
 
 - Played the original 92-second lesson, entered a custom time, created a new Mac-voice recording, reopened the app, verified saved playback and returned from an alternate explanation at the identical playback position. A custom-length test before the calculation revision displayed 45 seconds for a 45-second request. A separate script test covers the revised arithmetic.
 - The native visual suite found the three expected words in the original photo, a rotated photo and an MP4 slide without audio. A separate 30-second narrated MP4 yielded its spoken text and the slide-only detail that table seven ordered oysters. The OCR missed two letters of an uppercase heading. The script test verifies that timestamps stay in the source reference.
