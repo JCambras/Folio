@@ -364,13 +364,90 @@ enum FolioAudio {
         return seconds
     }
 
+    /// Core Audio can't open every valid recording on every Mac. The bundled decoder can,
+    /// and its plain samples need no system codec.
+    private struct Samples {
+        let format: AVAudioFormat
+        let length: Int64
+        private let file: AVAudioFile?
+        private let decoded: FileHandle?
+        private var read: Int64 = 0
+        var position: Int64 { file?.framePosition ?? read }
+
+        init(_ url: URL, cancellable: Bool) throws {
+            if let opened = try? AVAudioFile(forReading:url) {
+                file = opened
+                decoded = nil
+                format = opened.processingFormat
+                length = opened.length
+                return
+            }
+            let samples = try FolioAudio.decode(url, cancellable:cancellable)
+            guard let mono = AVAudioFormat(standardFormatWithSampleRate:Double(sampleRate), channels:1) else {
+                throw FolioError("Could not check speech levels.")
+            }
+            file = nil
+            decoded = samples
+            format = mono
+            length = Int64(try samples.seekToEnd() / 2)
+            try samples.seek(toOffset:0)
+        }
+
+        mutating func fill(_ buffer: AVAudioPCMBuffer, _ frames: AVAudioFrameCount) throws {
+            if let file {
+                try file.read(into:buffer, frameCount:frames)
+                return
+            }
+            buffer.frameLength = 0
+            guard let data = try decoded?.read(upToCount:Int(frames) * 2), data.count >= 2,
+                  let output = buffer.floatChannelData?[0] else { return }
+            let count = data.count / 2
+            data.withUnsafeBytes { raw in
+                guard let input = raw.bindMemory(to:Int16.self).baseAddress else { return }
+                var scale = Float(1) / 32_768
+                vDSP_vflt16(input, 1, output, 1, vDSP_Length(count))
+                vDSP_vsmul(output, 1, &scale, output, 1, vDSP_Length(count))
+            }
+            buffer.frameLength = AVAudioFrameCount(count)
+            read += Int64(count)
+        }
+    }
+
+    private static func decode(_ url: URL, cancellable: Bool) throws -> FileHandle {
+        let failure = FolioError("Cannot check the audio in \(url.lastPathComponent).")
+        guard let tool = MediaTool.url else { throw failure }
+        let folder = try scratch()
+        // The open handle keeps the samples readable after the folder is gone.
+        defer { try? fm.removeItem(at:folder) }
+        let pcm = folder.appendingPathComponent("levels.pcm")
+        let p = Process()
+        p.executableURL = tool
+        p.arguments = ["-nostdin","-hide_banner","-loglevel","error","-xerror","-y","-protocol_whitelist","file,pipe",
+                       "-i",url.path,"-map","0:a:0","-ar",String(sampleRate),"-ac","1","-f","s16le",pcm.path]
+        p.standardInput = FileHandle.nullDevice
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        try p.run()
+        let deadline = ProcessInfo.processInfo.systemUptime + 300
+        while p.isRunning {
+            let stopped = cancellable && Task.isCancelled
+            if stopped || ProcessInfo.processInfo.systemUptime > deadline {
+                p.terminate()
+                p.waitUntilExit()
+                if stopped { throw CancellationError() }
+                throw failure
+            }
+            usleep(20_000)
+        }
+        guard p.terminationStatus == 0 else { throw failure }
+        return try FileHandle(forReadingFrom:pcm)
+    }
+
     // Check speech before normalization can disguise clipped or missing input.
     // Scan in 100 ms windows to keep memory bounded even for long recordings.
     static func inspect(_ url: URL, spans: [Double] = [], cancellable: Bool = true) throws {
-        guard let file = try? AVAudioFile(forReading:url) else {
-            throw FolioError("Cannot check the audio in \(url.lastPathComponent).")
-        }
-        let format = file.processingFormat
+        var audio = try Samples(url, cancellable:cancellable)
+        let format = audio.format
         let window = AVAudioFrameCount(max(1, format.sampleRate / 10))
         guard let buffer = AVAudioPCMBuffer(pcmFormat:format, frameCapacity:window) else {
             throw FolioError("Could not check speech levels.")
@@ -379,10 +456,10 @@ enum FolioAudio {
         var section = 0, boundary = spans.first ?? .infinity
         var strongest = [Float](repeating:0,count:spans.count)
         var quietSeconds = 0.0
-        while file.framePosition < file.length {
+        while audio.position < audio.length {
             if cancellable { try Task.checkCancellation() }
-            let remaining = file.length - file.framePosition
-            try file.read(into:buffer, frameCount:AVAudioFrameCount(min(Int64(window),remaining)))
+            let remaining = audio.length - audio.position
+            try audio.fill(buffer, AVAudioFrameCount(min(Int64(window),remaining)))
             guard buffer.frameLength > 0, let channels = buffer.floatChannelData else { break }
             let count = vDSP_Length(buffer.frameLength)
             var level:Float = 0
@@ -403,7 +480,7 @@ enum FolioAudio {
             }
             if level > 0.0001 { audible = true }
             guard !spans.isEmpty else { continue }
-            let midpoint = (Double(file.framePosition) - Double(count)/2) / format.sampleRate
+            let midpoint = (Double(audio.position) - Double(count)/2) / format.sampleRate
             while section + 1 < spans.count && midpoint >= boundary {
                 section += 1
                 boundary += spans[section]
