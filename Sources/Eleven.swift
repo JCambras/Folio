@@ -110,6 +110,10 @@ enum Eleven {
         return URLSession(configuration: config, delegate: DirectRequests(), delegateQueue: nil)
     }()
 
+    static let model = "eleven_v4"
+    /// ElevenLabs asks for no more than this in one dialogue, delivery notes included.
+    static let dialogueLimit = 2_000
+
     static func estimatedCredits(_ lines: [SpokenLine], solo: Bool) -> Int {
         let count = lines.reduce(0) { $0 + $1.text.unicodeScalars.count }
         return count + (solo ? max(0,lines.count - 1) : 0)
@@ -145,7 +149,7 @@ enum Eleven {
             throw FolioError("Choose the missing voice in Voice settings before recording.")
         }
         guard solo || voiceA != voiceB else { throw FolioError("Choose two different voices for the conversation.") }
-        guard estimatedCredits(turns, solo: solo) <= (solo ? 10_000 : 2_000) else {
+        guard estimatedCredits(turns, solo: solo) <= (solo ? 10_000 : dialogueLimit) else {
             throw FolioError("This exchange is too long for one request. Split the section at a sentence break.")
         }
         var req = try request(solo ? "/v1/text-to-speech/" + voiceA : "/v1/text-to-dialogue",
@@ -154,10 +158,10 @@ enum Eleven {
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("audio/mpeg", forHTTPHeaderField: "Accept")
         if solo {
-            req.httpBody = try JSONEncoder().encode(["model_id":"eleven_multilingual_v2", "text":turns.map(\.text).joined(separator:"\n")])
+            req.httpBody = try JSONEncoder().encode(["model_id":model, "text":turns.map(\.text).joined(separator:"\n")])
         } else {
             let inputs = turns.map { ["text":$0.text, "voice_id":$0.host == 0 ? voiceA : voiceB] }
-            req.httpBody = try JSONSerialization.data(withJSONObject: ["model_id":"eleven_v3","inputs":inputs])
+            req.httpBody = try JSONSerialization.data(withJSONObject: ["model_id":model,"inputs":inputs])
         }
         return req
     }
@@ -458,7 +462,7 @@ struct VoiceSettings: View {
             Text(cap > 0 ? "Approve up to \(cap.formatted()) estimated credits per episode automatically. Enter 0 to ask every time." :
                     "Ask before each paid recording. Enter a limit above zero to approve smaller estimates automatically.")
                 .font(.callout).fixedSize(horizontal:false,vertical:true)
-            Text("We estimate one credit per character. Your plan’s actual charge may vary. Set a hard key quota in ElevenLabs for a firm limit.")
+            Text("We estimate one credit per character, including the short delivery notes Folio adds for expression. Your plan’s actual charge may vary. Set a hard key quota in ElevenLabs for a firm limit.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
         }
     }

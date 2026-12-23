@@ -31,7 +31,7 @@ cat Sources/Personas.swift Tests/PersonaChecks.swift > "$scratch/Personas.swift"
 echo 'Compiling isolated Folio checks…'
 bash Tools/compile.sh -swift-version 5 -parse-as-library -target arm64-apple-macos26.0 \
     -module-cache-path "$cache" -module-name FolioOffline -j 4 \
-    Sources/{Palette,Models,AudioEngine,Importer,Writer,Production}.swift \
+    Sources/{Palette,Models,AudioEngine,Importer,Writer,Direction,Production}.swift \
     "$scratch/Eleven.swift" "$scratch/Personas.swift" \
     Tests/{DirectionChecks,WriterChecks,AudioChecks,Offline}.swift -o "$scratch/folio-check"
 repo="$PWD"
