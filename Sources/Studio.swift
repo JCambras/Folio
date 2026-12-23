@@ -145,23 +145,6 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
             return EpisodeGroup(id: episode.episodeID, editions: editions)
         }
     }
-    /// Remove one edition. The others in its group keep their recordings and places.
-    func trash(_ ep: Episode) {
-        guard !Self.recording.contains(ep.episodeID) else {
-            problem = "Stop the recording before removing an edition."
-            return
-        }
-        do {
-            try ep.trashEdition()
-            if current?.id == ep.id {
-                closePlayer()
-                current = nil
-            }
-            library.removeAll { $0.id == ep.id }
-            defaults.removeObject(forKey: "pos." + ep.id.uuidString)
-            if defaults.string(forKey: "lastPlayed") == ep.id.uuidString { defaults.removeObject(forKey: "lastPlayed") }
-        } catch { problem = error.localizedDescription }
-    }
     @Published var current:Episode?
     @Published var script:Draft=Episode.demo.draft {
         didSet {

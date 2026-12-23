@@ -611,6 +611,7 @@ enum Importer {
             guard numbers == prior.numbers, sameLayout(layout, prior.layout) else { return false }
             if text == prior.text { return true }
             guard !numbers.contains(nil) else { return false }
+            // A numbered slide can change a measurement without changing its layout.
             return SourcePiece.sameReading(prior.text, text)
         }
     }

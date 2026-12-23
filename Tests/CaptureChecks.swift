@@ -52,9 +52,9 @@ import CoreText
             try image(["Water flows", "from hills", "to streams", "and rivers", "44"],
                       root.appendingPathComponent("page-7.png"),
                       facing:["Wild birds", "fly south", "in late fall", "for warmth", "45"])
-            for (i, degrees) in [20, 30].enumerated() {
-                try image(["The reactor log for today.", "Temperature is \(degrees) degrees.", "Pressure holds steady.", "The pump keeps running.", "51"],
-                          root.appendingPathComponent("page-\(8+i).png"))
+            for (index, reading) in [20, 30].enumerated() {
+                try image(["The tank reached \(reading) degrees.", "The valve stayed closed.", "46"],
+                          root.appendingPathComponent("page-\(index + 8).png"))
             }
             let encode = Process()
             encode.executableURL = MediaTool.url
@@ -83,9 +83,9 @@ import CoreText
                 throw FolioError("Facing pages must remain separate, in left-to-right reading order")
             }
             guard pieces[8].text.contains("20 degrees"), pieces[9].text.contains("30 degrees") else {
-                throw FolioError("Keep both readings when a numbered slide changes one measurement. Received \(pieces.suffix(2).map(\.text))")
+                throw FolioError("Keep both measurements when the same numbered slide changes.")
             }
-            print("PASS silent video keeps numbered pages in order and one replaceable gap")
+            print("PASS silent video keeps numbered pages in order, changes in measurements and one replaceable gap")
         } catch {
             FileHandle.standardError.write(Data("FAIL \(error.localizedDescription)\n".utf8))
             exit(1)
