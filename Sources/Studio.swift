@@ -148,6 +148,11 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
             }
         }
     }
+    @Published var creationMode = CreationMode.quick
+    @Published var episodePlan = EpisodePlan()
+    var requiresScriptReview: Bool {
+        creationMode == .producer || !episodePlan.isEmpty || reviewPlan || defaults.bool(forKey:"review")
+    }
     @Published private(set) var reviewPlan = false
     @Published var flexible = false
     @Published var seconds:Int=600 {didSet{defaults.set(seconds,forKey:"seconds")}}
@@ -209,7 +214,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
     var titleTime:String{seconds%60==0 ? "\(seconds/60)-minute" : stamp(Double(seconds))}
     var target:WriteOptions{
         let solo=defaults.bool(forKey:"solo")
-        return WriteOptions(seconds:seconds,focus:question.trimmingCharacters(in:.whitespacesAndNewlines),style:defaults.string(forKey:"style") ?? "Conversation",level:defaults.string(forKey:"level") ?? "Everyday",solo:solo,hostA:profile?.hostA ?? "Ellis",hostB:profile?.hostB ?? "June",persona:profile?.instructions ?? "",flexible:flexible)
+        return WriteOptions(seconds:seconds,focus:question.trimmingCharacters(in:.whitespacesAndNewlines),style:defaults.string(forKey:"style") ?? "Conversation",level:defaults.string(forKey:"level") ?? "Everyday",solo:solo,hostA:profile?.hostA ?? "Ellis",hostB:profile?.hostB ?? "June",persona:profile?.instructions ?? "",episodePlan:creationMode == .producer || !episodePlan.isEmpty ? episodePlan : nil,creationMode:creationMode,flexible:flexible)
     }
     init(){
         if let d=defaults.data(forKey:"pair"){profile=try? JSONDecoder().decode(ShowProfile.self,from:d)}
@@ -242,6 +247,8 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
                     question = saved.options.focus
                     seconds = saved.options.seconds
                     flexible = saved.options.flexible == true
+                    episodePlan = saved.options.episodePlan ?? EpisodePlan()
+                    creationMode = saved.options.creationMode ?? .quick
                     reviewPlan = saved.review
                     pieces = saved.pieces
                     removedGaps = saved.removedGaps
@@ -463,16 +470,22 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
     }
 
     private func beginImport() throws {
-        if let saved = brief, !saved.reviewing, saved.items == items,
-           saved.options.focus == target.focus, saved.options.seconds == seconds,
-           saved.options.flexible == flexible, saved.book == selectedBook, saved.jacket == jacket {
-            return
+        // Returning from Sources can change direction without changing evidence.
+        // Keep the original voice snapshot so a provider change still forces review.
+        let prior = brief.flatMap { $0.items == items ? $0 : nil }
+        var saved = CreationBrief(items:items, options:target, book:selectedBook, jacket:jacket,
+                                  review:requiresScriptReview || prior?.review == true,
+                                  voices:prior?.voices ?? RenderSettings(solo:target.solo))
+        if let prior {
+            saved.id = prior.id
+            saved.imported = prior.imported
+            saved.reviewing = prior.reviewing
+            saved.pieces = prior.pieces
+            saved.removedGaps = prior.removedGaps
         }
-        let saved = CreationBrief(items:items, options:target, book:selectedBook, jacket:jacket,
-                                  review:reviewPlan || defaults.bool(forKey:"review"),
-                                  voices:RenderSettings(solo:target.solo))
         try saved.save()
         brief = saved
+        if prior != nil { return }
         pieces = []
         removedGaps = []
         priorPieces = nil
@@ -485,6 +498,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         do { try beginImport() }
         catch { problem = error.localizedDescription; return }
         guard var saved = brief else { return }
+        if saved.reviewing { page = .sources; return }
         let batch = saved.items
         start("Reading your material…"){[self] in
             pieces = saved.pieces
@@ -599,6 +613,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         var draft=try await writeDraft(valid,options,reports())
         try Task.checkCancellation()
         try verifyReview()
+        options.episodePlan?.apply(to:&draft, question:options.focus, solo:options.solo)
         if !jacket.customTitle.isEmpty { draft.title = jacket.customTitle }
         var ep = Episode(pieces: valid, options: options, draft: draft)
         if let brief { ep.id = brief.id }
@@ -608,10 +623,11 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         ep.jacketID = jacket.key
         try retain(ep)
         if brief != nil { try CreationBrief.Checkpoint.script(ep.id).save() }
-        let shouldReview = (brief?.review ?? (reviewPlan || defaults.bool(forKey:"review"))) ||
+        let shouldReview = (brief?.review ?? requiresScriptReview) ||
             (brief.map { $0.voices != RenderSettings(solo:options.solo) } ?? false)
         brief = nil
         selectedBook = nil
+        episodePlan = EpisodePlan()
         question = ""
         previousTake = nil
         items=[];priorItems=nil;removedGaps=[];priorPieces=nil;prior=nil;script=draft;section=0;page = .script

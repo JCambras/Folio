@@ -6,7 +6,7 @@ import SwiftUI
 /// episodes and credentials. No screenshots of the Mac desktop are taken.
 @main @MainActor
 enum SceneChecks {
-    static let scenes = ["studio", "ask", "bookshelf", "loaded", "hosts", "player", "reader", "library", "options"]
+    static let scenes = ["studio", "producer", "ask", "bookshelf", "loaded", "hosts", "player", "reader", "library", "options"]
     static let tabs = ["reader":"Transcript", "guide":"Guide", "sources":"Sources", "chapters":"Chapters"]
     static let sizes = [(1110, 738), (800, 628)]
 
@@ -61,6 +61,7 @@ enum SceneChecks {
         try attachClip(audio,to:&demo)
         try await verifyStudio(demo, out: out)
         try await verifyInterruptedBrief()
+        try await verifyProducerPlan()
         try await verifyAskImport()
         try await verifyLongEpisode()
         try await verifyDeeper(demo)
@@ -109,10 +110,11 @@ enum SceneChecks {
             preferences.set(tabs[scene] ?? "Transcript",forKey:"readerTab")
             if vm.docked { vm.expandPlayer() }
             vm.items = []
+            vm.creationMode = scene == "producer" ? .producer : .quick
             vm.loading = ""
             vm.library = scene == "welcome" ? [] : shelf.reversed() + [demo]
             switch scene {
-            case "loaded", "cover", "docked", "browsing":
+            case "producer", "loaded", "cover", "docked", "browsing":
                 vm.jacket.printID = UUID(uuidString:"2EFD90E4-AE21-4062-972C-0BEC2513D0B1")!
                 vm.jacket.palette = 1
                 vm.page = .create
@@ -268,6 +270,14 @@ enum SceneChecks {
             throw FolioError("Resuming import must reach source review")
         }
         resumed.pieces[1].text = "A correction made at review."
+        let correction = resumed.pieces
+        resumed.home()
+        resumed.creationMode = .producer
+        resumed.create()
+        await resumed.task?.value
+        guard resumed.page == .sources, resumed.pieces == correction else {
+            throw FolioError("Returning in Producer Mode must preserve source corrections")
+        }
         let review = Studio()
         guard review.page == .sources, review.pieces == resumed.pieces, review.reviewPlan else {
             throw FolioError("Reopening must preserve corrected evidence")
@@ -299,11 +309,42 @@ enum SceneChecks {
         let script = Studio()
         guard writes == 1, requests == 0, script.page == .script,
               script.current?.id == review.current?.id, script.current?.bookID == book.id,
-              script.current?.options == studio.target, script.current?.pieces == review.pieces else {
+              script.current?.options == resumed.target, script.current?.pieces == review.pieces else {
             throw FolioError("One approved review must reopen exactly one draft without recording")
         }
         script.home()
         print("PASS import interruption, source corrections and one current review survive reopening")
+    }
+
+    static func verifyProducerPlan() async throws {
+        let studio = Studio()
+        studio.home()
+        studio.creationMode = .producer
+        studio.question = "Which average should we use?"
+        studio.episodePlan.thesis = "A single number can disguise variation."
+        studio.episodePlan.conclusion = "Check how the values are distributed."
+        studio.addText(Episode.demo.pieces[0].text)
+        studio.creationMode = .quick
+        guard studio.requiresScriptReview else { throw FolioError("A hidden Producer plan must still require review") }
+        studio.creationMode = .producer
+        studio.create()
+        studio.stop()
+        await studio.task?.value
+        let resumed = Studio()
+        guard resumed.creationMode == .producer, resumed.question == studio.question,
+              resumed.items == studio.items, resumed.episodePlan == studio.episodePlan else {
+            throw FolioError("Producer plan or material lost across mode switch and restart")
+        }
+        resumed.recordBlock = { _,_,_ in throw FolioError("Producer recorded without approval") }
+        resumed.create()
+        await resumed.task?.value
+        let lines = resumed.script.sections.flatMap { $0.lines.map(\.text) }
+        guard resumed.problem == nil, resumed.page == .script, lines.first == studio.question,
+              lines.dropFirst().first == studio.episodePlan.thesis, lines.last == studio.episodePlan.conclusion else {
+            throw FolioError("The edited plan did not reach the local script")
+        }
+        resumed.home()
+        print("PASS Producer plan survives switching and interrupted import and reaches the editable script")
     }
 
     static func verifyAskImport() async throws {
@@ -318,8 +359,8 @@ enum SceneChecks {
             defaults.set(false,forKey:"useEleven")
             for key in ["voiceA","voiceB","creditCap"] { defaults.removeObject(forKey:key) }
         }
-        enum Route { case typed, prefilled, ordinary }
-        for (route,paid) in [(Route.typed,true),(.typed,false),(.prefilled,true),(.ordinary,false)] {
+        enum Route { case typed, prefilled, producer, ordinary }
+        for (route,paid) in [(Route.typed,true),(.typed,false),(.prefilled,true),(.producer,false),(.ordinary,false)] {
             defaults.set(paid,forKey:"useEleven")
             let studio = Studio()
             // Offline guided reading always adds a notice, which alone would force review.
@@ -344,6 +385,10 @@ enum SceneChecks {
                 studio.question = question
                 studio.openQuestion()
                 studio.home()
+            case .producer:
+                guard studio.creationMode == .quick else { throw FolioError("Studio must start in Quick Create") }
+                studio.creationMode = .producer
+                studio.question = question
             case .ordinary:
                 studio.question = question // A Studio focus alone is not an Ask Folio request.
             }
@@ -358,12 +403,12 @@ enum SceneChecks {
             guard studio.problem == nil, studio.page == .script,
                   studio.current?.options.focus == question, !studio.script.sections.isEmpty,
                   studio.script.notice.isEmpty, requests.isEmpty, studio.current?.spent == 0 else {
-                throw FolioError("Ask Folio → Add files must show editable chapters before narration")
+                throw FolioError("Ask Folio and Producer Mode must show editable chapters before narration")
             }
             studio.render()
             await studio.task?.value
             guard requests == [paid] else { throw FolioError("Record must start the selected voice provider") }
-            print("PASS Ask Folio (\(route)) → Add files waits for Record with \(paid ? "paid" : "local") voices")
+            print("PASS Studio (\(route)) → Add files waits for Record with \(paid ? "paid" : "local") voices")
         }
     }
 

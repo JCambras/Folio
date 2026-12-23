@@ -213,7 +213,6 @@ struct CreatePage: View {
     @AppStorage("useEleven") private var online = false
     @AppStorage("style") private var mode = "Conversation"
     @AppStorage("solo") private var solo = false
-    @AppStorage("review") private var review = false
     @AppStorage("level") private var level = "Everyday"
     private var hasMaterial: Bool { !vm.items.isEmpty }
     private var hostA: String { vm.profile?.hostA ?? "Ellis" }
@@ -228,14 +227,22 @@ struct CreatePage: View {
             let available = g.size.width - gap - (compact ? 62 : 98)
             let w = min(518, available * 0.508, g.size.height - (hasMaterial ? 88 : 50))
             HStack(spacing: gap) {
-                jacket(size: w, compact: compact)
-                    .frame(width: w)
-                    .animation(reduced ? nil : .smooth(duration: 0.32), value: hasMaterial)
+                Group {
+                    if vm.creationMode == .producer {
+                        producerPlan
+                    } else {
+                        jacket(size: w, compact: compact)
+                    }
+                }
+                .frame(width: w)
+                .animation(reduced ? nil : .smooth(duration: 0.32), value: hasMaterial)
                 VStack(alignment: .leading, spacing: compact ? 10 : 16) {
                     VStack(alignment:.leading, spacing:3) {
                         Text("Make a podcast").folioTitle(compact ? 37 : 48)
-                        Text("Anything you want to learn. In the time you have.")
-                            .font(.system(size:compact ? 13 : 15)).foregroundStyle(Color.captionInk)
+                        Picker("Creation mode", selection: $vm.creationMode) {
+                            Text("Quick Create").tag(CreationMode.quick)
+                            Text("Producer Mode").tag(CreationMode.producer)
+                        }.labelsHidden().pickerStyle(.segmented)
                     }
                         .lineLimit(1).minimumScaleFactor(0.76)
                     if let book = vm.selectedBook {
@@ -256,7 +263,7 @@ struct CreatePage: View {
                     settings(compact)
                     VStack(spacing: 9) {
                         Button(action: vm.create) {
-                            Label(review || vm.reviewPlan ? "Write \(vm.titleTime) script" : "Create \(vm.titleTime) podcast", systemImage: review || vm.reviewPlan ? "text.alignleft" : "waveform")
+                            Label(vm.requiresScriptReview ? "Write \(vm.titleTime) script" : "Create \(vm.titleTime) podcast", systemImage: vm.requiresScriptReview ? "text.alignleft" : "waveform")
                                 .lineLimit(1).minimumScaleFactor(0.73)
                         }.buttonStyle(InkButton()).keyboardShortcut(focusing ? nil : .defaultAction)
                         if !vm.note.isEmpty {
@@ -268,6 +275,36 @@ struct CreatePage: View {
                     }
                 }.frame(width: min(467, available - w))
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private var producerPlan: some View {
+        VStack(alignment: .leading, spacing: 15) {
+            HStack {
+                Text("Episode plan").folioTitle(27)
+                Spacer()
+                if hasMaterial {
+                    Button("Edit cover") { editingCover = true }
+                        .popover(isPresented: $editingCover) {
+                            JacketEditor(jacket: $vm.jacket, suggestion: Jacket.suggestion(vm.items))
+                        }
+                }
+            }
+            Text("Your lines open and close the script. Leave fields blank for Folio to write from your sources.")
+                .font(.callout).foregroundStyle(Color.captionInk).fixedSize(horizontal: false, vertical: true)
+            planField("Central question", $vm.question)
+            planField("Opening thesis", $vm.episodePlan.thesis)
+            planField("Conclusion", $vm.episodePlan.conclusion)
+            Label("Review the script before recording.", systemImage: "text.alignleft")
+                .font(.callout).foregroundStyle(Color.lagoon)
+        }.insetCard(20)
+    }
+
+    private func planField(_ title: String, _ value: Binding<String>) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title).fontWeight(.medium)
+            TextField(title, text: value, axis: .vertical)
+                .textFieldStyle(.roundedBorder).lineLimit(2...3).focused($focusing)
         }
     }
 
