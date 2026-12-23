@@ -196,14 +196,31 @@ struct LibraryPage: View {
     private func editionMenu(_ editions: [Episode]) -> some View {
         if editions.count > 1 {
             Menu("\(editions.count) editions") {
-                ForEach(Array(editions.enumerated()), id: \.element.id) { index, edition in
-                    let kind = edition.originalID == nil ? "Original" : "Edition \(editions.count - index)"
-                    let length = edition.finished ? stamp(edition.duration) : "Draft · " + stamp(Double(edition.options.seconds))
-                    Button("\(kind) · \(edition.draft.title) · \(length)") { vm.pick(edition) }
+                ForEach(editions) { edition in
+                    Button(label(edition, in: editions)) { vm.pick(edition) }
+                }
+                Divider()
+                Menu("Move to Trash") {
+                    ForEach(editions) { edition in
+                        Button(label(edition, in: editions), role: .destructive) {
+                            confirmTrash(edition, name: label(edition, in: editions))
+                        }
+                    }
                 }
             }
             .menuStyle(.borderlessButton).fixedSize().foregroundStyle(Color.lapis)
         }
+    }
+
+    private func label(_ edition: Episode, in editions: [Episode]) -> String {
+        let place = editions.count - (editions.firstIndex { $0.id == edition.id } ?? 0)
+        let kind = edition.originalID == nil ? "Original" : "Edition \(place)"
+        let length = edition.finished ? stamp(edition.duration) : "Draft · " + stamp(Double(edition.options.seconds))
+        return "\(kind) · \(edition.draft.title) · \(length)"
+    }
+
+    private func confirmTrash(_ ep: Episode, name: String) {
+        if vm.check("Move this edition to the Trash?", name, "Move to Trash") { vm.trash(ep) }
     }
 
     private func names(_ ep: Episode) -> String {
@@ -216,20 +233,7 @@ struct LibraryPage: View {
             Button("Open") { vm.pick(ep) }
             Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([ep.file ?? ep.dir]) }
             Divider()
-            Button("Move to Trash", role: .destructive) {
-                if vm.check("Move this edition to the Trash?", ep.draft.title, "Move to Trash") {
-                    do {
-                        try ep.trashEdition()
-                        if vm.current?.id == ep.id {
-                            vm.closePlayer()
-                            vm.current = nil
-                        }
-                        vm.library.removeAll { $0.id == ep.id }
-                        vm.defaults.removeObject(forKey: "pos." + ep.id.uuidString)
-                        if lastPlayed == ep.id.uuidString { lastPlayed = "" }
-                    } catch { vm.problem = error.localizedDescription }
-                }
-            }
+            Button("Move to Trash", role: .destructive) { confirmTrash(ep, name: ep.draft.title) }
         } label: {
             Image(systemName: "ellipsis").font(.system(size: 15, weight: .semibold)).frame(width: 25, height: 22)
         }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("Episode actions")

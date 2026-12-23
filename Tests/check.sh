@@ -47,6 +47,10 @@ cd "$scratch"
 ./ffmpeg -nostdin -hide_banner -loglevel error -f lavfi -i "sine=f=300:duration=2" -af "apad=pad_dur=2" fixtures/tail.wav
 ./ffmpeg -nostdin -hide_banner -loglevel error -f lavfi -i "sine=f=300:duration=2" -af "adelay=2000" fixtures/head.wav
 ./ffmpeg -nostdin -hide_banner -loglevel error -f lavfi -i "sine=f=300:duration=2" -af "volume=0.008" fixtures/quiet.wav
+# Core Audio has no WavPack decoder, so these exercise the bundled one.
+for name in voice-1.aiff silent.wav clipped.wav; do
+    ./ffmpeg -nostdin -hide_banner -loglevel error -i "fixtures/$name" -c:a wavpack "fixtures/${name%.*}.wv"
+done
 ./folio-check
 
 bash "$repo/Tools/compile.sh" -swift-version 5 -target arm64-apple-macos26.0 -module-cache-path "$cache" \

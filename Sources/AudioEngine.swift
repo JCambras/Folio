@@ -366,7 +366,7 @@ enum FolioAudio {
 
     // Check speech before normalization can disguise clipped or missing input.
     // Scan in 100 ms windows to keep memory bounded even for long recordings.
-    private static func inspect(_ url: URL, spans: [Double] = [], cancellable: Bool = true) throws {
+    static func inspect(_ url: URL, spans: [Double] = [], cancellable: Bool = true) throws {
         guard let file = try? AVAudioFile(forReading:url) else {
             throw FolioError("Cannot check the audio in \(url.lastPathComponent).")
         }

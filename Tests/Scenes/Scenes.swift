@@ -81,6 +81,7 @@ enum SceneChecks {
         try await verifyLongEpisode()
         try await verifyBilling()
         try await verifyStaleEditionWrites()
+        try verifyOlderDraftRemoval()
         try await verifyDeeper(demo)
         try await verifyPDFCoverage()
         try await verifyRemovedGap()
@@ -1703,6 +1704,31 @@ enum SceneChecks {
         let savedTime = try FolioAudio.duration(mp3)
         precondition(abs(savedTime - sample.duration) < 0.2)
         print("PASS cover selection, undo and persistence, seek math, PNG and tagged MP3 export")
+    }
+
+    static func verifyOlderDraftRemoval() throws {
+        var original = Episode.demo
+        original.id = UUID()
+        original.sample = false
+        original.draft.title = "Six receipts"
+        var newer = original
+        newer.id = UUID()
+        newer.originalID = original.episodeID
+        for edition in [original, newer] { try edition.save() }
+        defer { for edition in [original, newer] { try? FileManager.default.removeItem(at:edition.dir) } }
+        let studio = Studio()
+        studio.pick(newer)
+        guard studio.episodeGroups.first(where: { $0.id == original.id })?.editions.count == 2 else {
+            throw FolioError("Expected two grouped drafts")
+        }
+        studio.trash(original)
+        guard studio.problem == nil, studio.current?.id == newer.id, studio.script == newer.draft,
+              !FileManager.default.fileExists(atPath:original.dir.path),
+              studio.episodeGroups.first(where: { $0.id == original.id })?.editions.map(\.id) == [newer.id],
+              Studio().library.contains(where: { $0.id == newer.id }) else {
+            throw FolioError(studio.problem ?? "Removing an older draft must leave the newer one open and saved")
+        }
+        print("PASS an older draft can be removed without disturbing the newer one")
     }
 
     static func verifyEditions(_ studio: Studio, original: Episode, cut: Episode, recording: URL) async throws {
