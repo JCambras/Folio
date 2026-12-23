@@ -59,6 +59,7 @@ enum SceneChecks {
         precondition(peaks.count > 300)
         try attachClip(audio,to:&demo)
         try await verifyStudio(demo, out: out)
+        try await verifyAskImport()
         vm.current = demo
         vm.script = demo.draft
         vm.deck.duration = demo.duration
@@ -230,6 +231,52 @@ enum SceneChecks {
             """
             try dialogue.write(to: file, atomically: true, encoding: .utf8)
             return file
+        }
+    }
+
+    static func verifyAskImport() async throws {
+        let source = FolioPaths.root.appendingPathComponent("averages.txt")
+        try Episode.demo.pieces[0].text.write(to:source,atomically:true,encoding:.utf8)
+        let defaults = UserDefaults.standard
+        defaults.set(false,forKey:"review")
+        defaults.set(100_000,forKey:"creditCap")
+        defaults.set("first",forKey:"voiceA")
+        defaults.set("second",forKey:"voiceB")
+        defer {
+            defaults.set(false,forKey:"useEleven")
+            for key in ["voiceA","voiceB","creditCap"] { defaults.removeObject(forKey:key) }
+        }
+        for paid in [true,false] {
+            defaults.set(paid,forKey:"useEleven")
+            let studio = Studio()
+            // Offline guided reading always adds a notice, which alone would force review.
+            studio.writeDraft = { _,_,_ in
+                var draft = Episode.demo.draft
+                draft.notice = ""
+                return draft
+            }
+            studio.hasVoiceKey = { true }
+            var requests = [Bool]()
+            studio.recordBlock = { _,settings,_ in
+                requests.append(settings.paid)
+                throw CancellationError() // Stop at the first request, before mixing or playback.
+            }
+            let question = "Why do averages mislead?"
+            studio.openQuestion()
+            studio.question = question
+            studio.home() // Add files returns to Studio before opening the picker.
+            studio.accept([source],explicit:true)
+            studio.create()
+            await studio.task?.value
+            guard studio.problem == nil, studio.page == .script,
+                  studio.current?.options.focus == question, !studio.script.sections.isEmpty,
+                  studio.script.notice.isEmpty, requests.isEmpty, studio.current?.spent == 0 else {
+                throw FolioError("Ask Folio → Add files must show editable chapters before narration")
+            }
+            studio.render()
+            await studio.task?.value
+            guard requests == [paid] else { throw FolioError("Record must start the selected voice provider") }
+            print("PASS Ask Folio → Add files waits for Record with \(paid ? "paid" : "local") voices")
         }
     }
 
