@@ -101,7 +101,7 @@ struct RootView:View{
             return true
         }isTargeted:{dropping=$0}
         .onReceive(NotificationCenter.default.publisher(for:NSApplication.willTerminateNotification)){_ in vm.shutdown()}
-        .sheet(item:$vm.panel,onDismiss:{vm.closeAside()}){p in
+        .sheet(item:$vm.panel){p in
             switch p{
             case .shelfReview: BookReview(vm:vm)
             case .voices:VoiceSettings()
