@@ -126,7 +126,14 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
     @Published var explanation=""
     @Published var originalSource=""
     @Published var question = "" {
-        didSet { if question.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty { reviewPlan = false } }
+        didSet {
+            // Ask can lead through Add files, a drop, or Bookshelf without calling plan(question:).
+            if question.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty {
+                reviewPlan = false
+            } else if page == .ask {
+                reviewPlan = true
+            }
+        }
     }
     @Published private(set) var reviewPlan = false
     @Published var flexible = false
