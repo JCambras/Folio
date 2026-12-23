@@ -33,7 +33,7 @@ bash Tools/compile.sh -swift-version 5 -parse-as-library -target arm64-apple-mac
     -module-cache-path "$cache" -module-name FolioOffline -j 4 \
     Sources/{Palette,Models,AudioEngine,Importer,Writer,Production}.swift \
     "$scratch/Eleven.swift" "$scratch/Personas.swift" \
-    Tests/{WriterChecks,AudioChecks,Offline}.swift -o "$scratch/folio-check"
+    Tests/{DirectionChecks,WriterChecks,AudioChecks,Offline}.swift -o "$scratch/folio-check"
 repo="$PWD"
 cd "$scratch"
 ./ffmpeg -nostdin -hide_banner -loglevel error -f lavfi -i "sine=f=190:sample_rate=22050:duration=17" -ac 1 fixtures/voice-1.aiff

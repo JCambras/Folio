@@ -42,7 +42,7 @@ struct ElevenFixtures {
     precondition(!request.url!.absoluteString.contains(key))
     precondition(!String(decoding:request.httpBody!,as:UTF8.self).contains(key))
     let body = try JSONSerialization.jsonObject(with: request.httpBody!) as! [String:Any]
-    precondition(body["model_id"] as? String == "eleven_v3")
+    precondition(body["model_id"] as? String == "eleven_v4")
     let turns=body["inputs"] as! [[String:String]]
     precondition(turns.map{$0["voice_id"]!} == ["abc","def"])
     precondition(turns.map{$0["text"]!} == lines.map(\.text))
@@ -50,7 +50,7 @@ struct ElevenFixtures {
     let solo = try Eleven.speechRequest(lines,voiceA:"abc",voiceB:"",solo:true,key:key)
     precondition(solo.url!.path == "/v1/text-to-speech/abc")
     let text = try JSONSerialization.jsonObject(with:solo.httpBody!) as! [String:String]
-    precondition(text["model_id"]=="eleven_multilingual_v2")
+    precondition(text["model_id"]=="eleven_v4")
     precondition(text["text"]=="Hi.\nThis is my question?")
     precondition(Eleven.estimatedCredits(lines,solo:true)==24)
     print("PASS dialogue, solo, correct voices, estimated credit counts, no key in URL or body")
