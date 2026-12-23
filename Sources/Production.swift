@@ -579,8 +579,9 @@ struct ClaimReview {
         }
         return section.lines.map { line in
             sentences(line.text).map { statement in
-                if let matches = passages[statement], matches.count == 1 {
-                    return ClaimReview(statement:statement, kind:.quotation, support:matches[0])
+                // The same words on two of the chapter's pages are supported by either one.
+                if let page = passages[statement]?.first {
+                    return ClaimReview(statement:statement, kind:.quotation, support:page)
                 }
                 if statement == line.studyPrompt, statement.hasSuffix("?"), figures(statement).isEmpty {
                     return ClaimReview(statement:statement, kind:.commentary, support:nil)
