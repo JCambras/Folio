@@ -9,9 +9,17 @@ struct FolioError: LocalizedError, Sendable {
 struct BookMatch: Identifiable, Sendable {
     let id = UUID()
     var title: String
-    var author = ""
-    var confidence: Double
+    var author: String
+    let confidence: Double
     var include = false
+    var isLowConfidence: Bool { confidence < 0.85 }
+
+    init(title: String, author: String = "", confidence: Double) {
+        self.title = title
+        self.author = author
+        self.confidence = confidence
+        include = !isLowConfidence
+    }
 }
 struct SourcePiece: Codable, Hashable, Sendable {
     var label: String
