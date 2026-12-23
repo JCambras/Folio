@@ -86,7 +86,10 @@ import Foundation
         try episode.save()
         let settings = RenderSettings()
         let plan = Producer.plan(episode,settings)
-        guard settings.paid, let opening = plan.first else { throw FolioError("Missing fixture plan") }
+        guard settings.paid, let opening = plan.first,
+              let next = plan.dropFirst().first(where:{ $0.file != opening.file }) else {
+            throw FolioError("Expected two distinct fixture requests")
+        }
 
         VoiceFixtureURLProtocol.seen = []
         VoiceFixtureURLProtocol.responseCode = 503
@@ -111,9 +114,20 @@ import Foundation
         try silence.write(to:opening.file)
         precondition(!opening.cached && opening.uncertain)
         VoiceFixtureURLProtocol.bytes = try Data(contentsOf:FolioPaths.root.appendingPathComponent("voice-2.mp3"))
-        try await Producer.render(opening,settings,solo:false)
+        let stopped = Task {
+            VoiceFixtureURLProtocol.cancelAfterWrite = true
+            defer { VoiceFixtureURLProtocol.cancelAfterWrite = false }
+            try await Producer.render(opening,settings,solo:false)
+            precondition(Task.isCancelled && opening.cached && !opening.uncertain)
+            try await Producer.render(next,settings,solo:false)
+        }
+        do { try await stopped.value; fatalError("Recording continued after Stop") }
+        catch is CancellationError {}
+        precondition(opening.cached && !FileManager.default.fileExists(atPath:opening.marker.path))
+        precondition(VoiceFixtureURLProtocol.seen.count == 3 && !next.cached)
         try await Producer.render(opening,settings,solo:false)
         precondition(VoiceFixtureURLProtocol.seen.count == 3 && opening.cached && !opening.uncertain)
+        print("PASS a late stop keeps the valid paid reply, skips the next request and reuses the recording")
         for part in plan { try await Producer.render(part,settings,solo:false) }
         precondition(VoiceFixtureURLProtocol.seen.count == 2 + Set(plan.map(\.file)).count)
         let finished = try await Producer.master(episode,blocks:plan,config:settings)
@@ -169,5 +183,37 @@ import Foundation
         let retained = try Data(contentsOf:original.file!)
         precondition(retained == originalBytes)
         print("PASS script preview, one simulated request for an edited chapter and a checked mix with the original intact")
+        try await otherCuts(of:original,settings:settings)
+    }
+
+    static func otherCuts(of original: Episode, settings: RenderSettings) async throws {
+        var cut = Episode(pieces:original.pieces,options:original.options,draft:original.draft)
+        cut.draft.sections.removeLast()
+        cut.draft.sections[1].lines[0].text = "A revised middle."
+        precondition(Producer.review(Producer.plan(cut,settings)).reusable == 0)
+        cut.originalID = original.episodeID
+        try cut.save()
+        let plan = Producer.plan(cut,settings)
+        let review = Producer.review(plan)
+        precondition(review.reusable == 1 && review.pending.map(\.section) == [1] && review.credits == 17)
+        cut.repairedPassageID = UUID()
+        precondition(Producer.review(Producer.plan(cut,settings)).reusable == 1)
+        UserDefaults.standard.set("alternate",forKey:"voiceA")
+        precondition(Producer.review(Producer.plan(cut,RenderSettings())).pending.count == 2)
+        UserDefaults.standard.set(settings.a,forKey:"voiceA")
+
+        let prior = Producer.plan(original,settings)
+        try Data().write(to:prior[1].marker)
+        try FileManager.default.removeItem(at:prior[1].file)
+        precondition(Producer.review(Producer.plan(cut,settings)).pending.first?.uncertain == true)
+        VoiceFixtureURLProtocol.seen = []
+        for block in plan { try await Producer.render(block,settings,solo:false) }
+        let finished = try await Producer.master(cut,blocks:plan,config:settings)
+        precondition(VoiceFixtureURLProtocol.seen.count == 1 && finished.marks.count == 2)
+        precondition(!FileManager.default.fileExists(atPath:plan[0].file.path))
+        precondition(FileManager.default.fileExists(atPath:prior[1].marker.path))
+        try Data("broken".utf8).write(to:prior[0].file)
+        precondition(Producer.review(Producer.plan(cut,settings)).pending.map(\.section) == [0])
+        print("PASS other cuts reuse only intact matching paid audio and preserve unresolved charges")
     }
 }
