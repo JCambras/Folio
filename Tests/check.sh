@@ -17,12 +17,15 @@ chmod +x "$scratch/ffmpeg"
 
 # Compile the real API code in an isolated fixture with credentials stubbed and
 # every HTTP exchange handled in memory by the URL protocol test double.
-# Refuse to continue if either injection no longer matches the app sources.
+# A fixture can stop the current task just after the provider writes its reply.
+# Refuse to continue if an injection no longer matches the app sources.
 sed -e 's/let config = URLSessionConfiguration.ephemeral/let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [VoiceFixtureURLProtocol.self]/' \
+    -e 's/try data.write(to:url, options:.atomic)/&; VoiceFixtureURLProtocol.afterWrite()/' \
     -e 's/ElevenKeychain.read()/"dummy-test"/g' \
     -e 's/try replacement.isEmpty ? "dummy-test"/replacement.isEmpty ? "dummy-test"/' \
     Sources/Eleven.swift > "$scratch/Eleven.swift"
 grep -Fq 'config.protocolClasses = [VoiceFixtureURLProtocol.self]' "$scratch/Eleven.swift"
+grep -Fq 'VoiceFixtureURLProtocol.afterWrite()' "$scratch/Eleven.swift"
 grep -Fq 'key:"dummy-test")' "$scratch/Eleven.swift"
 if grep -Fq 'ElevenKeychain.read()' "$scratch/Eleven.swift"; then exit 1; fi
 cat Tests/ElevenChecks.swift >> "$scratch/Eleven.swift"

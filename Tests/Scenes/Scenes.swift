@@ -67,6 +67,7 @@ enum SceneChecks {
         try await verifyOfflineEpisode()
         try await verifyLongEpisode()
         try await verifyBilling()
+        try await verifyStaleEditionWrites()
         try await verifyDeeper(demo)
         try await verifyPDFCoverage()
         try await verifyRemovedGap()
@@ -318,9 +319,119 @@ enum SceneChecks {
               saved.removedGaps.map(\.passageID) == [skipped] else {
             throw FolioError("Appending after Back must preserve corrections and skips and return to review")
         }
+        resumed.home()
+        resumed.addText("Another note.")
+        resumed.create()
+        await resumed.task?.value
+        resumed.correctSource(0, text:"Correction made after adding a file.")
+        let latest = resumed.pieces
+        resumed.home()
+        resumed.undoMove()
+        guard Studio().pieces == Array(latest.dropLast()) else {
+            throw FolioError("Undo Add reverted a later correction to an existing capture")
+        }
+        resumed.undoMove()
+        guard Studio().pieces == latest else { throw FolioError("Redo Add lost a reviewed capture") }
+    }
+
+    static func verifyStaleImport() async throws {
+        defer { try? FileManager.default.removeItem(at:CreationBrief.file) }
+        let importing = Studio()
+        importing.addText("Material removed during import.")
+        importing.addText("Material removed during import.")
+        importing.create()
+        // Both windows run on MainActor. Clear the checkpoint synchronously
+        // before the pending import task gets a chance to publish its result.
+        let other = Studio()
+        other.items = []
+        guard try CreationBrief.load() == nil else { throw FolioError("Clear did not remove the pending import") }
+        await importing.task?.value
+        guard importing.problem != nil, try CreationBrief.load() == nil else {
+            throw FolioError("A stale import restored private material after Clear")
+        }
+    }
+
+    static func verifyReorderedReview() async throws {
+        defer { try? FileManager.default.removeItem(at:CreationBrief.file) }
+        let studio = Studio()
+        studio.home()
+        studio.creationMode = .producer
+        studio.addText("First evidence from a project meeting.")
+        studio.addText("Private note to remove.")
+        studio.addText("Last evidence from a project meeting.")
+        let root = FolioPaths.root
+        let first = root.appendingPathComponent("first/page.jpg")
+        let last = root.appendingPathComponent("last/page.jpg")
+        studio.accept([first], explicit:true)
+        studio.create()
+        await studio.task?.value
+        guard studio.page == .sources, studio.pieces.count == 4 else { throw FolioError("Expected source review") }
+        studio.correctSource(0, text:"First evidence with the corrected number.")
+        let originals = studio.pieces
+        studio.skipSource(3)
+        studio.home()
+        studio.priorItems = studio.items
+        studio.items.remove(at:1)
+        studio.priorItems = studio.items
+        studio.items.swapAt(0,1)
+        let reordered = Studio()
+        guard reordered.page == .sources,
+              reordered.pieces.map(\.passageID) == [originals[2].passageID, originals[0].passageID],
+              reordered.pieces.last?.text == originals[0].text,
+              !reordered.items.contains(where:{ $0.body == "Private note to remove." }) else {
+            throw FolioError("Reordering or removing a file must retain the other reviewed passages after restart")
+        }
+        reordered.home()
+        reordered.accept([last], explicit:true)
+        reordered.priorItems = reordered.items
+        reordered.items.swapAt(1,3) // New file before a previously reviewed one.
+        reordered.create()
+        reordered.stop()
+        await reordered.task?.value
+        let resumed = Studio()
+        resumed.create()
+        await resumed.task?.value
+        guard resumed.page == .sources, resumed.pieces.count == 3,
+              resumed.pieces.last?.passageID == originals[0].passageID,
+              resumed.pieces.last?.text == originals[0].text,
+              case .pending(let saved)? = try CreationBrief.load(),
+              saved.removedGaps.map(\.passageID) == [originals[3].passageID],
+              saved.pieces[1].isGap, saved.pieces[1].label != saved.removedGaps.first?.label else {
+            throw FolioError("Resume must keep the skipped namesake distinct from the new gap")
+        }
+        let review = Studio()
+        var offered = [String]()
+        try await review.makeScript { offered = $0; return false }
+        guard offered.count == 2, Set(offered).count == 2 else { throw FolioError("Ambiguous omission approval") }
+        review.home()
+        review.priorItems = review.items
+        review.items = []
+        guard try CreationBrief.load() == nil, Studio().items.isEmpty else {
+            throw FolioError("Cleared private material reappeared on restart")
+        }
+        review.undoMove()
+        guard Studio().pieces == saved.pieces else { throw FolioError("Undo Clear lost reviewed corrections") }
+        let current = Studio()
+        current.correctSource(1, text:"The newly added page confirms the revised timeline.")
+        resumed.correctSource(1, text:"An edit from the stale review.")
+        guard resumed.problem != nil, Studio().pieces == current.pieces else {
+            throw FolioError("A stale review replaced a more recent correction")
+        }
+        let skipped = saved.removedGaps[0].label
+        try await current.makeScript { $0 == [skipped] }
+        guard let episode = current.current, episode.gaps == saved.removedGaps,
+              episode.transcript().contains("Skipped " + skipped),
+              episode.transcript(true).contains("Skipped " + skipped) else {
+            throw FolioError("Repair must leave only the skipped namesake in the transcript and guide")
+        }
+        current.home()
+        try FileManager.default.removeItem(at:episode.dir)
+        print("PASS reordered, removed, skipped and cleared sources survive interruption without mixing up namesakes")
     }
 
     static func verifyInterruptedBrief() async throws {
+        try await verifyStaleImport()
+        try await verifyReorderedReview()
         try await verifyAppendedReview()
         try await verifyPendingPhoto()
         let studio = Studio()
@@ -765,6 +876,76 @@ enum SceneChecks {
         }
         print("PASS deleted edition charges and uncertainty survive relaunch")
         print("PASS paid approval, changed voice, interrupted delivery, cache loss and episode cap")
+
+        // Another editor saves while a paid response is in flight.
+        defaults.set(0,forKey:"creditCap")
+        var fresh = Episode.demo
+        fresh.id = UUID()
+        fresh.sample = false
+        try fresh.save()
+        defer { try? FileManager.default.removeItem(at:fresh.dir) }
+        relaunched.pick(fresh)
+        relaunched.confirmCredits = { _ in true }
+        var delivered = 0
+        relaunched.recordBlock = { block,_,_ in
+            delivered += 1
+            var other = fresh
+            other.draft.title = "Newer work"
+            try other.save()
+            try FileManager.default.copyItem(at:clip,to:block.file)
+        }
+        relaunched.render(preview:true)
+        await relaunched.task?.value
+        guard delivered == 1, relaunched.problem != nil,
+              Episode.library().first(where:{ $0.id == fresh.id })?.draft.title == "Newer work" else {
+            throw FolioError("A late paid response must not overwrite a newer draft")
+        }
+        relaunched.render(preview:true)
+        await relaunched.task?.value
+        guard delivered == 1, relaunched.problem != nil,
+              Episode.library().first(where:{ $0.id == fresh.id })?.draft.title == "Newer work" else {
+            throw FolioError("Stale preview must stop before saving or resending")
+        }
+        print("PASS late audio and stale retries preserve the newer draft")
+    }
+
+    static func verifyStaleEditionWrites() async throws {
+        var draft = Episode.demo
+        draft.sample = false
+        try draft.save()
+        defer { try? FileManager.default.removeItem(at:draft.dir) }
+        let editor = Studio()
+        editor.pick(draft)
+        draft.spent = 17
+        draft.outstanding = "pending.mp3"
+        try draft.save()
+        editor.script.title = "Second draft"
+        var finished = try editor.applyEdits()
+        guard finished.spent == 17, finished.outstanding == draft.outstanding else {
+            throw FolioError("Saving an edit must preserve another window’s pending request")
+        }
+        let archive = try Data(contentsOf:finished.archive)
+        try attachClip(URL(fileURLWithPath:"Assets/demo-0.mp3"), to:&finished)
+        try finished.save()
+        editor.undoScript()
+        guard editor.problem != nil, editor.script == finished.draft,
+              try Data(contentsOf:finished.archive) == archive,
+              Episode.library().first(where:{ $0.id == finished.id })?.file == finished.file else {
+            throw FolioError("Undo in a stale editor must preserve the newer recording and undo history")
+        }
+
+        let sample = Episode.demo
+        try sample.save()
+        let listener = Studio()
+        listener.pick(sample)
+        listener.explain()
+        // Both run on the main actor. Remove the edition before the answer task runs.
+        try FileManager.default.removeItem(at:sample.dir)
+        await listener.asideTask?.value
+        guard !FileManager.default.fileExists(atPath:sample.dir.path), !listener.explanation.isEmpty else {
+            throw FolioError("An explanation must not recreate a removed edition")
+        }
+        print("PASS stale Undo and explanations leave newer and removed editions alone")
     }
 
     static func verifyDeeper(_ sample: Episode) async throws {
@@ -1028,6 +1209,13 @@ enum SceneChecks {
         for episode in [draft, reopened] {
             guard episode.pieces == [pages[0], pages[2]], episode.omissions == [gap],
                   let sources = episode.coverageNote, !sources.contains("%") else { throw FolioError("Missing source coverage") }
+            for tab in [ReaderTab.sources, .transcript, .guide] {
+                let pane = ReaderPane(episode:episode, current:0, deck:studio.deck,
+                                      tab:.constant(tab), browsing:.constant(nil), close:{})
+                guard pane.coverageNotice == sources else {
+                    throw FolioError("Missing skipped source in " + tab.rawValue)
+                }
+            }
             for output in [sources, episode.transcript(), episode.transcript(true)] {
                 guard output.contains("Partial source"), output.contains("Coverage unknown"),
                       output.components(separatedBy: gap).count == 2
