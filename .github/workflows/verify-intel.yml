@@ -43,4 +43,4 @@ jobs:
         if: ${{ !cancelled() && hashFiles('Tools/compile.sh') != '' }}
         run: |
           bash Tools/compile.sh -O -swift-version 5 -parse-as-library -target arm64-apple-macos26.0 -j 4 -module-name Folio Sources/*.swift -o "$RUNNER_TEMP/Folio"
-          lipo -verify_arch arm64 "$RUNNER_TEMP/Folio"
+          lipo "$RUNNER_TEMP/Folio" -verify_arch arm64
