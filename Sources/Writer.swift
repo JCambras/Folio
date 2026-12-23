@@ -404,7 +404,7 @@ enum Writer {
         return Scene(section:SectionDraft(title:title,lines:lines,source:labels(source),passageIDs:ids(source)),key:key,question:ask+"\nAnswer — "+key)
     }
 
-    private static func compose(_ ps: [Passage], index: Int, total: Int, target: Int, previous: [Scene], options o: WriteOptions, after heard: [SectionDraft], progress: @escaping @Sendable (String)->Void) async throws -> Scene? {
+    private static func compose(_ ps: [Passage], index: Int, total: Int, target: Int, previous: [Scene], options o: WriteOptions, after heard: [SectionDraft], model: ModelRequest, progress: @escaping @Sendable (String)->Void) async throws -> Scene? {
         let evidence = String(ps.map(\.text).joined(separator:" ").prefix(2950))
         let chapter = "\(index+1) of \(total)"
         let hook = String(previous.first?.section.lines.first(where: { $0.text.contains("?") })?.text.prefix(165) ?? "")
