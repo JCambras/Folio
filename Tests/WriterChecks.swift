@@ -115,6 +115,16 @@ struct WriterFixtures {
             let claim = ClaimReview.review(draft.sections[0],in:[source])[0][0]
             precondition(claim.kind == .quotation && claim.statement == "The river moved 18 tons of sediment.")
         }
+        let notes = [SourcePiece(label:"Launch",text:"launch depends on legal review"),
+                     SourcePiece(label:"Finance",text:"finance approved the budget")]
+        let meeting = try await Writer.write(sources:notes,options:brief) { _ in }
+        let statements = meeting.sections.flatMap { ClaimReview.review($0,in:notes).flatMap { $0 } }
+        precondition(statements.count == notes.count)
+        for note in notes {
+            precondition(statements.contains {
+                $0.kind == .quotation && $0.statement == note.text && $0.support?.passageID == note.passageID
+            })
+        }
         let prefix = Array(repeating:"sediment",count:78).joined(separator:" ")
         let tail = "the river moved 18 tons."
         let long = SourcePiece(label:"Transcript",text:prefix + " " + tail)

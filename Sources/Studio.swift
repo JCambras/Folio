@@ -249,7 +249,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
     var target:WriteOptions{
         var result = currentOptions
         // Keep the brief's direction unless the user edits that setting after reopening.
-        guard let initial = defaultsAtResume, let saved = brief, saved.items == items else { return result }
+        guard let initial = defaultsAtResume, let saved = brief, items.starts(with:saved.items) else { return result }
         if result.style == initial.style { result.style = saved.options.style }
         if result.level == initial.level { result.level = saved.options.level }
         if result.solo == initial.solo { result.solo = saved.options.solo }
@@ -528,20 +528,25 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
     private func beginImport() throws {
         // Returning from Sources can change direction without changing evidence.
         // Keep the original voice snapshot so a provider change still forces review.
-        let prior = brief.flatMap { $0.items == items ? $0 : nil }
+        let prior = brief.flatMap { items.starts(with:$0.items) ? $0 : nil }
         var saved = CreationBrief(items:items, options:target, book:selectedBook, jacket:jacket,
                                   review:requiresScriptReview || prior?.review == true,
                                   voices:prior?.voices ?? RenderSettings(solo:target.solo))
         if let prior {
             saved.id = prior.id
             saved.imported = prior.imported
-            saved.reviewing = prior.reviewing
+            let appended = items.count > prior.items.count
+            saved.reviewing = prior.reviewing && !appended
+            saved.returnToReview = prior.returnToReview == true || (prior.reviewing && appended)
             saved.pieces = prior.pieces
             saved.removedGaps = prior.removedGaps
         }
         try saved.save()
         brief = saved
-        if prior != nil { return }
+        if prior != nil {
+            if !saved.reviewing { priorPieces = nil }
+            return
+        }
         pieces = []
         removedGaps = []
         priorPieces = nil
@@ -559,6 +564,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         start("Reading your material…"){[self] in
             pieces = saved.pieces
             var seen = Set(pieces.map(\.text))
+            var nextOrder = ((pieces + removedGaps).compactMap(\.sourceOrder).max() ?? -1) + 1
             for (idx,item) in batch.enumerated().dropFirst(saved.imported){
                 try Task.checkCancellation();progress=Double(idx)/Double(batch.count)
                 let found:[SourcePiece]
@@ -574,7 +580,8 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
                 try Task.checkCancellation()
                 for var part in found{
                     part.captureID = item.id
-                    part.sourceOrder = pieces.count
+                    part.sourceOrder = nextOrder
+                    nextOrder += 1
                     if !part.text.isEmpty && !seen.insert(part.text).inserted{part.warning="This text matches another passage. Review or remove the duplicate."}
                     pieces.append(part)
                 }
@@ -600,7 +607,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
             try saved.save()
             brief = saved
             progress=nil;page = .sources
-            if !pieces.isEmpty && !pieces.contains(where:{!$0.warning.isEmpty || $0.isGap}){try await makeScript()}
+            if saved.returnToReview != true && !pieces.isEmpty && !pieces.contains(where:{!$0.warning.isEmpty || $0.isGap}){try await makeScript()}
         }
     }
     // Qualify collisions before review so the same names reach the writer,
