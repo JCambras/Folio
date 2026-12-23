@@ -1,0 +1,20 @@
+Compiling isolated Folio checks…
+PASS dialogue, solo, correct voices, estimated credit counts, no key in URL or body
+PASS validation of bad voices, empty text, long requests, unsafe headers
+PASS paged voice retrieval, duplicate filtering, voice choice, key-free sample request
+PASS single submit, atomic save, 10 HTTP error scenarios without leaked detail or retries
+PASS malformed recording rejected and insufficient credits identified
+PASS 10 examples, 10 guest interviews, speaker assignments, outliers, style isolation, VTT and profile persistence
+Reading mode · 300s · 731 words · chapters 4
+Reading mode · 1200s · 2911 words · chapters 14
+Reading mode · 300s · 731 words · chapters 4
+Reading mode · 40s · 102 words · chapters 1
+PASS quantitative lesson preserves steps, values, units, both speakers and the original reason
+PASS visual and spoken evidence combined, timestamps kept out of speech
+PASS 5- and 20-minute script budgets, solo mode, source selection, low evidence, quiz, alternative and cancellation
+PASS optional musical ending without runtime drift
+MP3 test tones · 300 seconds at 1.00x · 300.042 seconds measured
+MP3 test tones · 1200 seconds at 1.00x · 1200.039 seconds measured
+MP3 test tones · 300 seconds at 1.04x · 288.496 seconds measured
+PASS master timing, malformed input and cancellation without damaging the previous mix
+All offline checks passed.

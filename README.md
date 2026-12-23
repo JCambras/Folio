@@ -4,6 +4,21 @@
 
 **Anything you want to learn. In the time you have.**
 
+## Project archive · December 23, 2026
+
+The root contains the native Mac app and tests from [PR #5](https://github.com/JCambras/Folio/pull/5), including the Undo fix at [fb8ebe5](https://github.com/JCambras/Folio/commit/fb8ebe52c282f93b07bcb1e18fb00c8ddca69bf5). This branch collects the project history. Build from the root using the instructions below.
+
+| Material | Where to look |
+| --- | --- |
+| Current app | [Source](Sources) · [Tests](Tests) · [Assets and credits](Assets) · [Quick start](Folio-Quick-Start.html) |
+| Product decisions | [56 decisions](docs/Folio-Product-Specification.md) · [Glossary](CONTEXT.md) · [Proposed architecture](docs/episode-creation.md) · [Backlog](https://github.com/JCambras/Folio/issues/1) |
+| Design studies | [Studio, Bookshelf and Ask Folio](Design/Creation-Prototype.html) · [Library](Design/Library-Prototype.html) · [Early studio](Design/Early-Studio.html) · [Studio image](Design/Folio-Studio.png) |
+| Original work | [Build brief](docs/Folio-Build-Prompt.md) · [1.0 source](Archive/1.0) · [Earlier quick start](Archive/Folio-Quick-Start.html) |
+
+The design documents describe goals and earlier behavior. The HTML studies simulate parts of creation. Open them from a local checkout. Run `python3 Tools/creation_preview.py` for a portable A/B/C preview or `python3 Tools/preview.py` for the 1.3 preview. Both use the original audio in Assets.
+
+The 1.0 folder is historical and omits the bundled FFmpeg executable. Use the current setup script for the root app. Keep installers, locally installed helpers, personal sources, credentials and generated recordings outside Git.
+
 ![Folio Studio in dark mode with the sample episode.](Design/Studio.png)
 
 Drop in book pages, a lecture or your notes, choose a duration and press Return. Folio reads the sources, drafts a conversation or solo lesson, and records it with Mac voices or your ElevenLabs account. Start with **Play sample** to hear a 92-second lesson about six lunch bills and one very expensive order of oysters.

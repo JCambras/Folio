@@ -1,0 +1,25 @@
+Folio · Local visual checks
+Synthetic fixtures only. Looking for soup, evaporates and tea.
+
+Reading slide.mp4…
+PASS · slide.mp4 · 3/3 expected terms
+slide.mp4 · 00:00 — [On screen · 00:00] A warm bowl of soup steams above the kitchen table. When water cools, less of it evaporates. Try the same experiment with two cups of tea. Where does the steam go? 58
+
+Reading normal.png…
+PASS · normal.png · 3/3 expected terms
+normal.png — A warm bowl of soup steams above the kitchen table.
+When water cools, less of it evaporates.
+Try the same experiment with two cups of tea.
+Where does the steam go?
+58
+
+Reading rotated.png…
+PASS · rotated.png · 3/3 expected terms
+rotated.png — A warm bowl of soup steams above the kitchen table.
+When water cools, less of it evaporates.
+Try the same experiment with two cups of tea.
+Where does the steam go?
+58
+
+Complete · 3 of 3 passed
+Closing automatically in ten seconds.

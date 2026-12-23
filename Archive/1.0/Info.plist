@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+<key>CFBundleName</key><string>Folio</string>
+<key>CFBundleDisplayName</key><string>Folio</string>
+<key>CFBundleExecutable</key><string>Folio</string>
+<key>CFBundleIdentifier</key><string>com.cambras.folio.studio</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleShortVersionString</key><string>1.0</string>
+<key>CFBundleIconFile</key><string>Folio.icns</string>
+<key>CFBundleDevelopmentRegion</key><string>en</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>LSApplicationCategoryType</key><string>public.app-category.education</string>
+<key>LSMinimumSystemVersion</key><string>26.0</string>
+<key>NSHighResolutionCapable</key><true/>
+<key>NSPrincipalClass</key><string>NSApplication</string>
+<key>NSSpeechRecognitionUsageDescription</key><string>Folio transcribes imported audio and video using on-device speech recognition.</string>
+<key>NSHumanReadableCopyright</key><string>Folio · Personal podcast studio</string>
+</dict>
+</plist>

@@ -1,0 +1,212 @@
+import Foundation
+import CryptoKit
+
+func stamp(_ seconds: Double) -> String {
+    let n = max(0,Int(seconds.isFinite ? seconds.rounded() : 0))
+    return String(format:"%d:%02d",n/60,n%60)
+}
+func requestedSeconds(_ raw: String) -> Int? {
+    let t=raw.lowercased().trimmingCharacters(in:.whitespaces).replacingOccurrences(of:"minutes",with:"").replacingOccurrences(of:"min",with:"").replacingOccurrences(of:"m",with:"").trimmingCharacters(in:.whitespaces)
+    let bits=t.components(separatedBy:":")
+    guard bits.count<3,let m=Int(bits[0]),(0...600).contains(m),let s=bits.count==2 ? Int(bits[1]) : 0,(0...59).contains(s),m+s>0 else{return nil}
+    return m*60+s
+}
+struct Episode:Identifiable,Codable,Sendable {
+    var id=UUID()
+    var created=Date()
+    var pieces:[SourcePiece]
+    var options:WriteOptions
+    var draft:Draft
+    var filename:String?
+    var marks:[Double]=[]
+    var duration:Double=0
+    var position:Double=0
+    var spent:Int=0
+    var answers:[String:String]=[:]
+    var sample:Bool=false
+    var voiceNote:String=""
+    var dir:URL { FolioPaths.root.appendingPathComponent("Episodes").appendingPathComponent(id.uuidString) }
+    var file:URL? { guard let n=filename,!n.contains("/"),!n.hasPrefix(".") else{return nil};return dir.appendingPathComponent(n) }
+    var archive:URL {dir.appendingPathComponent("Previous.json")}
+    func previous()->Episode? {
+        guard let data=try? Data(contentsOf:archive),let older=try? JSONDecoder().decode(Episode.self,from:data),older.id==id else{return nil}
+        return older
+    }
+    func preserve()throws{try JSONEncoder().encode(self).write(to:archive,options:.atomic)}
+    var key:String {sample ? "sample" : id.uuidString}
+    var finished:Bool { if let file {return FileManager.default.fileExists(atPath:file.path)};return false }
+    var words:Int{draft.sections.reduce(0){$0+$1.lines.reduce(0){$0+$1.text.split(whereSeparator:{$0.isWhitespace}).count}}}
+    var timeNote:String? {
+        guard !sample,duration>0,abs(duration-Double(options.seconds)) > min(Double(options.seconds)*0.05,30) else{return nil}
+        return "Requested "+stamp(Double(options.seconds))+" · Finished "+stamp(duration)+". Adjust the script or make a new cut to change the length."
+    }
+    func transcript(_ guide:Bool=false)->String{
+        var lines=["# "+draft.title,"",finished ? stamp(duration)+" · "+voiceNote : "Draft · "+String(words)+" words",""]
+        if guide{
+            lines += ["## What to remember"]+draft.takeaways.map{"- "+$0}+["","## Check yourself"]+draft.quiz+["","## Listening map"]
+        }
+        for (i,section) in draft.sections.enumerated(){
+            let t=marks.indices.contains(i) ? stamp(marks[i])+"   " : ""
+            lines.append((guide ? "- ":"## ")+t+section.title)
+            if !guide {for line in section.lines {lines.append("\n**"+(line.host==1 ? options.hostB : options.hostA)+"**  "+line.text)}}
+            lines.append("Source — "+section.source+"\n")
+        }
+        return lines.joined(separator:"\n")
+    }
+    func save()throws{
+        try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
+        try JSONEncoder().encode(self).write(to:dir.appendingPathComponent("Episode.json"),options:.atomic)
+    }
+    static func library()->[Episode]{
+        let parent=FolioPaths.root.appendingPathComponent("Episodes")
+        return ((try? FileManager.default.contentsOfDirectory(at:parent,includingPropertiesForKeys:nil)) ?? []).compactMap{url -> Episode? in
+            guard let data=try? Data(contentsOf:url.appendingPathComponent("Episode.json")),let ep=try? JSONDecoder().decode(Self.self,from:data),url.lastPathComponent==ep.id.uuidString else{return nil}
+            return ep
+        }.sorted{$0.created>$1.created}
+    }
+    static var demo:Episode {
+        let a=SectionDraft(title:"The lunch crowd",lines:[
+            SpokenLine(host:0,text:"Five people are having lunch. A billionaire walks in. Suddenly the average customer is worth millions."),
+            SpokenLine(host:1,text:"And I'm still splitting the fries. If you owned the place, would you raise the price of lunch?"),
+            SpokenLine(host:0,text:"Let's look at the receipts. Five lunches at ten dollars each. Our sixth customer orders a hundred dollars’ worth of oysters."),
+            SpokenLine(host:1,text:"That's a hundred and fifty dollars across six people. The mean bill is twenty-five dollars. Nobody actually paid twenty-five dollars.")],source:"Folio Originals · Six receipts")
+        let b=SectionDraft(title:"The middle bill",lines:[
+            SpokenLine(host:0,text:"Line up those six bills from smallest to largest. The two in the middle are both ten dollars. Their average is the median. Ten dollars."),
+            SpokenLine(host:1,text:"And if the oyster fan orders another hundred dollars’ worth?"),
+            SpokenLine(host:0,text:"The mean climbs. The two bills in the middle don't budge. The median only cares which values occupy those middle spots."),
+            SpokenLine(host:1,text:"So the median is more useful for understanding what a typical diner spent here. But the owner still wants to pay the rent.")],source:"Folio Originals · Six receipts")
+        let c=SectionDraft(title:"A different question",lines:[
+            SpokenLine(host:0,text:"Exactly. Tomorrow a table of six orders the original six meals again. Can we predict sales by multiplying the median by six?"),
+            SpokenLine(host:1,text:"That gives me sixty dollars. I'm missing ninety dollars, and probably a very happy oyster supplier."),
+            SpokenLine(host:0,text:"Multiply the mean by six instead. Twenty-five times six is one hundred and fifty. You get the total back."),
+            SpokenLine(host:1,text:"So before you ask for an average, ask which job you want it to do. Are we describing a diner, or balancing the till?")],source:"Folio Originals · Six receipts")
+        let sections=[a,b,c]
+        let draft=Draft(title:"The trouble with averages",sections:sections,takeaways:["The mean gives equal shares of the total.","The median is the middle of an ordered list.","Choose a measure that serves the question."],quiz:["What did the six customers spend in total? $150.","Which bill represents the middle? $10.","Which measure recovers total sales when multiplied by six? The mean."],notice:"")
+        var ep=Episode(pieces:[SourcePiece(label:a.source,text:sections.flatMap{$0.lines.map(\.text)}.joined(separator:" "))],options:WriteOptions(seconds:92,focus:"",style:"Conversation",level:"Everyday",solo:false,hostA:"Ellis",hostB:"June",persona:""),draft:draft)
+        ep.sample=true
+        return ep
+    }
+}
+struct RenderSettings:Sendable {
+    let paid:Bool, a:String,b:String,pronunciation:String,name:String,cap:Int
+    init(sample:Bool=false,solo:Bool=false){
+        let p=UserDefaults.standard
+        paid = !sample && p.bool(forKey:"useEleven")
+        a=paid ? p.string(forKey:"voiceA") ?? "" : ""
+        b=paid && !solo ? p.string(forKey:"voiceB") ?? "" : ""
+        pronunciation=sample ? "" : (p.string(forKey:"pronounce") ?? "")
+        let al=p.string(forKey:"voiceALabel") ?? "Host one",bl=p.string(forKey:"voiceBLabel") ?? "Host two"
+        name=paid ? "ElevenLabs · "+al+(solo ? "" : " & "+bl) : "Mac voices"
+        cap=p.integer(forKey:"creditCap")
+    }
+    func spoken(_ text:String)->String{
+        var s=text
+        for line in pronunciation.split(separator:"\n"){
+            let parts=line.components(separatedBy:"=").map{$0.trimmingCharacters(in:.whitespaces)}
+            if parts.count==2,!parts[0].isEmpty,!parts[1].isEmpty {s=s.replacingOccurrences(of:parts[0],with:parts[1],options:[.caseInsensitive])}
+        }
+        return s
+    }
+}
+struct Block:Sendable {
+    var section:Int
+    var lines:[SpokenLine]
+    var file:URL
+    var estimate:Int
+    var marker:URL {file.appendingPathExtension("pending")}
+    var cached:Bool {
+        guard ((try? file.resourceValues(forKeys:[.fileSizeKey]).fileSize) ?? 0)>100 else{return false}
+        return ((try? FolioAudio.duration(file)) ?? 0)>0.04
+    }
+    var uncertain:Bool { !cached && (FileManager.default.fileExists(atPath:marker.path) || FileManager.default.fileExists(atPath:file.path)) }
+}
+enum Producer {
+    static func chunks(_ lines:[SpokenLine],limit:Int=1640)->[[SpokenLine]]{
+        var groups=[[SpokenLine]](),group=[SpokenLine](),count=0
+        func flush(){if !group.isEmpty{groups.append(group);group=[];count=0}}
+        for line in lines {
+            var text=line.text.trimmingCharacters(in:.whitespacesAndNewlines)
+            while !text.isEmpty {
+                var clipped=String(text.prefix(limit))
+                if text.count>limit,let end=clipped.lastIndex(where:{$0.isWhitespace}){clipped=String(clipped[..<end])}
+                if count+clipped.count>limit || group.count>=20{flush()}
+                group.append(SpokenLine(host:line.host,text:clipped))
+                count+=clipped.count
+                text=String(text.dropFirst(clipped.count)).trimmingCharacters(in:.whitespacesAndNewlines)
+            }
+        }
+        flush()
+        return groups
+    }
+    static func plan(_ ep:Episode,_ config:RenderSettings)->[Block]{
+        let folder=ep.dir.appendingPathComponent("Segments")
+        var result=[Block]()
+        for (i,section) in ep.draft.sections.enumerated(){
+            var lines=section.lines.map{SpokenLine(host:ep.options.solo ? 0:$0.host,text:config.spoken($0.text))}
+            // A short opening can be auditioned separately, then reused verbatim.
+            if i==0 && !ep.sample {
+                var prefix=[SpokenLine](),wc=0
+                while let l=lines.first,wc<55 {
+                    let words=l.text.split(whereSeparator:{$0.isWhitespace})
+                    if wc>0 && wc+words.count>90{break}
+                    if words.count>90 {
+                        let split=words[72].startIndex
+                        prefix.append(SpokenLine(host:l.host,text:String(l.text[..<split])))
+                        lines[0].text=String(l.text[split...]);break
+                    }
+                    prefix.append(lines.removeFirst());wc+=words.count
+                }
+                result += make(prefix,i,folder,ep.options.solo,config)
+            }
+            result += make(lines,i,folder,ep.options.solo,config)
+        }
+        return result
+    }
+    private static func make(_ lines:[SpokenLine],_ index:Int,_ folder:URL,_ solo:Bool,_ config:RenderSettings)->[Block]{
+        chunks(lines).map{ group in
+            let encoder=JSONEncoder();encoder.outputFormatting=[.sortedKeys]
+            var data=Data("folio2|\(config.paid)|\(config.a)|\(config.b)|\(solo)|".utf8)
+            data.append((try? encoder.encode(group)) ?? Data())
+            let hash=SHA256.hash(data:data).map{String(format:"%02x",$0)}.joined()
+            return Block(section:index,lines:group,file:folder.appendingPathComponent(hash+(config.paid ? ".mp3":".wav")),estimate:config.paid ? Eleven.estimatedCredits(group,solo:solo):0)
+        }
+    }
+    static func render(_ b:Block,_ config:RenderSettings,solo:Bool)async throws{
+        try Task.checkCancellation()
+        if b.cached{return}
+        try FileManager.default.createDirectory(at:b.file.deletingLastPathComponent(),withIntermediateDirectories:true)
+        let temp=b.file.deletingLastPathComponent().appendingPathComponent(UUID().uuidString+"."+b.file.pathExtension)
+        defer {try? FileManager.default.removeItem(at:temp)}
+        if config.paid {
+            try Data("Verify this request in ElevenLabs before retrying.".utf8).write(to:b.marker,options:.atomic)
+            try await Eleven.render(b.lines,voiceA:config.a,voiceB:config.b,solo:solo,to:temp)
+        }else{
+            try await FolioAudio.speak(b.lines,to:temp,rate:1)
+        }
+        guard ((try? temp.resourceValues(forKeys:[.fileSizeKey]).fileSize) ?? 0)>100, ((try? FolioAudio.duration(temp)) ?? 0)>0.04 else{throw FolioError("No audio returned. Check your voice selection.")}
+        if FileManager.default.fileExists(atPath:b.file.path){try FileManager.default.removeItem(at:b.file)}
+        try FileManager.default.moveItem(at:temp,to:b.file)
+        try? FileManager.default.removeItem(at:b.marker)
+    }
+    static func master(_ ep:Episode,blocks:[Block],config:RenderSettings)async throws->Episode {
+        var out=ep
+        let urls=blocks.map(\.file)
+        let ext=config.paid ? "mp3" : FolioAudio.preferredExtension
+        let audio=ep.dir.appendingPathComponent(UUID().uuidString+"."+ext)
+        let estimated=urls.reduce(0){$0+((try? FolioAudio.duration($1)) ?? 0)}
+        let diff=estimated/Double(max(1,ep.options.seconds))
+        let speed=(ep.sample || estimated==0 || diff<0.82 || diff>1.18) ? 1.0 : min(1.08,max(0.92,diff))
+        let lengths=try await FolioAudio.mix(urls,to:audio,speed:speed,music:!ep.sample && UserDefaults.standard.bool(forKey:"music"))
+        guard lengths.count==blocks.count else{throw FolioError("Audio chapters didn’t align. Please try mixing again.")}
+        let seconds=(try? FolioAudio.duration(audio)) ?? lengths.reduce(0,+)
+        guard seconds>0 else{throw FolioError("The mixed episode was empty. Your sections are saved.")}
+        let scale=seconds/max(lengths.reduce(0,+),0.1)
+        var marks=[Double](),pos=0.0
+        for (b,l) in zip(blocks,lengths){
+            while marks.count<=b.section{marks.append(pos)}
+            pos += l*scale
+        }
+        out.marks=marks;out.duration=seconds;out.filename=audio.lastPathComponent;out.position=0;out.voiceNote=config.name
+        return out
+    }
+}
