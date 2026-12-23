@@ -191,9 +191,8 @@ extension SourcePiece {
     }
     private static func decisive(_ text: String) -> [String] {
         // Drop the punctuation around a word, but keep a leading decimal point. A dose of .5 mg is not 5 mg.
-        text.lowercased().split(whereSeparator:\.isWhitespace).map { word in
-                String(word.drop { "(\"“;:".contains($0) }.reversed().drop { ".,;:)\"”".contains($0) }.reversed())
-            }
+        text.lowercased().split(whereSeparator:\.isWhitespace)
+            .map { String($0.drop { "(\"“;:".contains($0) }.reversed().drop { ".,;:)\"”".contains($0) }.reversed()) }
             .filter { word in
                 word == "-" || word.contains { $0.isNumber || "+−=<>≤≥×÷±".contains($0) }
                     || ["no","not","never","nor","without","cannot"].contains(word) || word.hasSuffix("n't") || word.hasSuffix("n’t")
