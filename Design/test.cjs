@@ -27,6 +27,8 @@ assert(!ui.promptText.value.includes('veryPrivate'));for(let str of ['Annika (so
 ui.brief.close();ui.sample.onclick();assert(!ui.player.hidden);assert.equal(ui.kind.textContent,'Reading mode');ui.next.onclick();const saved=ui.line.textContent;ui.explain.onclick();assert.notEqual(saved,ui.line.textContent);
 ui.next.onclick();ui.next.onclick();assert.equal(ui.line.textContent,saved);ui.play.onclick();assert(!run('playing'));ui.play.onclick();assert(run('playing'));
 for (let i=0;i<9;i++){ui.next.onclick()};assert(run('done'));ui.play.onclick();assert.equal(run('i'),0);back.onclick();assert(ui.player.hidden);assert.equal(run('playing'),false);
+// June’s last line begins at 24.49 seconds in demo-2.mp3. An earlier pause belongs to Ellis.
+assert.equal(JSON.parse(html.match(/const turnTimes=(.*?);/)[1])[2][3],24.49);
 console.log('Passed: IDs, art routine, 4 presets, invalid and custom inputs, settings, file deduplication, type filters, confirmation, full prompt and privacy, reading fallback, explanation return, pause, restart, back.')
 ;(async()=>{
 const db={};

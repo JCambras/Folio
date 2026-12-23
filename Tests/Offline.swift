@@ -8,6 +8,7 @@ import Foundation
               FileManager.default.fileExists(atPath: destination + "/.isolated"),
               ProcessInfo.processInfo.environment["FOLIO_READING_MODE"] == "1"
         else { throw FolioError("Use Tests/check.sh to provide an isolated scratch directory.") }
+        try DirectionFixtures.main()
         try await ElevenFixtures.main()
         try await recordingRoundTrip()
         try await PersonaFixtures.main()

@@ -118,7 +118,7 @@ struct RenderSettings:Sendable {
 }
 struct Block:Sendable {
     var section:Int
-    var lines:[SpokenLine]
+    var lines:[SpokenLine]  // As recorded. ElevenLabs lines carry delivery notes.
     var file:URL
     var estimate:Int
     var reviewPriorRequest = false
@@ -151,6 +151,7 @@ enum Producer {
         let folder=ep.dir.appendingPathComponent("Segments")
         var result=[Block]()
         for (i,section) in ep.draft.sections.enumerated(){
+            let mood=Direction.mood(of:section.lines,style:ep.options.style)
             var lines=section.lines.map{SpokenLine(host:ep.options.solo ? 0:$0.host,text:config.spoken($0.text))}
             // A short opening can be auditioned separately, then reused verbatim.
             if i==0 && !ep.sample {
@@ -165,9 +166,9 @@ enum Producer {
                     }
                     prefix.append(lines.removeFirst());wc+=words.count
                 }
-                result += make(prefix,i,folder,ep.options.solo,config)
+                result += make(prefix,i,folder,ep.options.solo,config,mood,opening:true)
             }
-            result += make(lines,i,folder,ep.options.solo,config)
+            result += make(lines,i,folder,ep.options.solo,config,mood)
         }
         // Editing a line or switching voices gives the next request a new hash.
         // Account for unresolved responses from the previous plan in this episode.
@@ -186,10 +187,12 @@ enum Producer {
             return !prior.cached
         }
     }
-    private static func make(_ lines:[SpokenLine],_ index:Int,_ folder:URL,_ solo:Bool,_ config:RenderSettings)->[Block]{
-        chunks(lines).map{ group in
+    private static func make(_ lines:[SpokenLine],_ index:Int,_ folder:URL,_ solo:Bool,_ config:RenderSettings,_ mood:Direction.Mood,opening:Bool=false)->[Block]{
+        chunks(lines).enumerated().map{ part,script in
+            let group=config.paid ? Direction.perform(script,mood:mood,opensEpisode:opening && part==0,solo:solo) : script
             let encoder=JSONEncoder();encoder.outputFormatting=[.sortedKeys]
-            var data=Data("folio2|\(config.paid)|\(config.a)|\(config.b)|\(solo)|".utf8)
+            // A different ElevenLabs model needs a new recording. Mac voice names stay the same.
+            var data=Data(((config.paid ? "folio3|\(Eleven.model)|" : "folio2|false|")+"\(config.a)|\(config.b)|\(solo)|").utf8)
             data.append((try? encoder.encode(group)) ?? Data())
             let hash=SHA256.hash(data:data).map{String(format:"%02x",$0)}.joined()
             return Block(section:index,lines:group,file:folder.appendingPathComponent(hash+(config.paid ? ".mp3":".wav")),estimate:config.paid ? Eleven.estimatedCredits(group,solo:solo):0)

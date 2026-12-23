@@ -11,6 +11,16 @@ on:
       - 'Info.plist'
       - 'Folio-Quick-Start.html'
       - '.github/workflows/studio.yml'
+  pull_request:
+    paths:
+      - 'Sources/**'
+      - 'Assets/**'
+      - 'Tests/**'
+      - 'Tools/*.sh'
+      - '*.sh'
+      - 'Info.plist'
+      - 'Folio-Quick-Start.html'
+      - '.github/workflows/studio.yml'
   workflow_dispatch:
 concurrency:
   group: folio-studio-${{ github.ref }}
