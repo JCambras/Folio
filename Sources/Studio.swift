@@ -126,7 +126,14 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
     @Published var explanation=""
     @Published var originalSource=""
     @Published var question = "" {
-        didSet { if question.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty { reviewPlan = false } }
+        didSet {
+            // Ask can lead through Add files, a drop, or Bookshelf without calling plan(question:).
+            if question.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty {
+                reviewPlan = false
+            } else if page == .ask {
+                reviewPlan = true
+            }
+        }
     }
     @Published private(set) var reviewPlan = false
     @Published var flexible = false
@@ -146,6 +153,9 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
     var fromStudio=true
     var wasPlaying=false
     var tempClipboard=[URL]()
+    var writeDraft = Writer.write
+    var hasVoiceKey = { Eleven.hasKey }
+    var recordBlock: @MainActor (Block, RenderSettings, Bool) async throws -> Void = Producer.render
     let defaults=UserDefaults.standard
     let deck=Deck()
     let narration=AVSpeechSynthesizer()
@@ -252,7 +262,11 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         page = destination
         note = ""
     }
-    func openQuestion() { navigate(to:.ask) }
+    func openQuestion() {
+        navigate(to:.ask)
+        // A prefilled Studio focus can leave Ask Folio without another text edit.
+        if page == .ask && !target.focus.isEmpty { reviewPlan = true }
+    }
     func plan(question: String) {
         home()
         guard page == .create, !active else { return }
@@ -413,7 +427,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         }
         let options=target
         loading="Planning the lesson…"
-        var draft=try await Writer.write(sources:valid,options:options,progress:reports())
+        var draft=try await writeDraft(valid,options,reports())
         try Task.checkCancellation()
         if !jacket.customTitle.isEmpty { draft.title = jacket.customTitle }
         var ep = Episode(pieces: valid, options: options, draft: draft)
@@ -474,7 +488,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         let total=pending.reduce(0){$0+$1.estimate}
         let uncertain=pending.contains{$0.uncertain}
         if cfg.paid && total>0 {
-            guard Eleven.hasKey,!cfg.a.isEmpty,ep.options.solo || (!cfg.b.isEmpty && cfg.b != cfg.a) else{throw FolioError("Open Voices, connect your key and choose a different voice for each host.")}
+            guard hasVoiceKey(),!cfg.a.isEmpty,ep.options.solo || (!cfg.b.isEmpty && cfg.b != cfg.a) else{throw FolioError("Open Voices, connect your key and choose a different voice for each host.")}
             if uncertain || cfg.cap==0 || ep.spent+total>cfg.cap || !ep.draft.notice.isEmpty {
                 let context=uncertain ? "A previous request may have been billed. Check your ElevenLabs history before retrying. A retry could charge you twice.\n\n" : ""
                 let text=context+"Send the uncached script to ElevenLabs for \(cfg.name)? This step is estimated at \(total) credits. This project has already requested about \(ep.spent) credits. Your account determines the final cost. A key quota at ElevenLabs sets a firm limit."
@@ -493,7 +507,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
                     guard approved.remove(block.file) != nil else{throw FolioError("A previously cached part changed. Review the refreshed estimate before resuming.")}
                     updated.spent+=block.estimate;try retain(updated)
                 }
-                try await Producer.render(block,cfg,solo:ep.options.solo)
+                try await recordBlock(block,cfg,ep.options.solo)
             }
         }
         try Task.checkCancellation()
