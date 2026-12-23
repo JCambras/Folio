@@ -511,14 +511,27 @@ enum Writer {
             }
         }
         progress("Preparing the listening guide")
-        let picks = scenes.count<=3 ? Array(scenes.indices) : [0,scenes.count/2,scenes.count-1]
-        let takeaways = picks.map { scenes[$0].key }
+        let chapters = scenes.map { scene in
+            var chapter = scene.section
+            chapter.keyIdea = scene.key
+            chapter.recall = scene.question
+            return chapter
+        }
+        let guide = Writer.guide(for:chapters)
+        return Draft(title:first.section.title, sections:chapters, takeaways:guide.takeaways, quiz:guide.quiz, notice:notice.joined(separator:" "))
+    }
+
+    static func guide(for sections: [SectionDraft]) -> (takeaways: [String], quiz: [String]) {
+        let picks = sections.count<=3 ? Array(sections.indices) : [0,sections.count/2,sections.count-1]
+        let takeaways = picks.map { sections[$0].keyIdea ?? sections[$0].title }
         var answers = Set<String>()
-        var quiz = picks.map { scenes[$0].question }.filter { answer in
+        var quiz = picks.map { index in
+            sections[index].recall ?? "How would you explain “\(sections[index].title)” in your own words?"
+        }.filter { answer in
             answers.insert((answer.components(separatedBy:"Answer — ").last ?? answer).lowercased()).inserted
         }
         if quiz.count < 3 {
-            let clues = scenes.flatMap { s in sentences(s.section.lines.map(\.text).joined(separator:" ")) }
+            let clues = sections.flatMap { s in sentences(s.lines.map(\.text).joined(separator:" ")) }
                 .filter { !$0.hasSuffix("?") && length($0)>=3 && length($0)<=47 && !$0.hasPrefix("Picture the moment") }
                 .sorted { abs(length($0)-13)<abs(length($1)-13) }
             for clue in clues.prefix(60) {
@@ -529,13 +542,7 @@ enum Writer {
                 quiz.append("Complete the thought. "+clue.replacingCharacters(in:range,with:"_____")+"\nAnswer — "+noun)
             }
         }
-        let chapters = scenes.map { scene in
-            var chapter = scene.section
-            chapter.keyIdea = scene.key
-            chapter.recall = scene.question
-            return chapter
-        }
-        return Draft(title:first.section.title, sections:chapters, takeaways:takeaways, quiz:quiz, notice:notice.joined(separator:" "))
+        return (takeaways,quiz)
     }
 
     static func alternative(section: SectionDraft, sources: [SourcePiece], options: WriteOptions) async throws -> String {
@@ -581,5 +588,27 @@ enum Writer {
             return "Try working backwards. Start here. \(content.last ?? "") Now connect that to an earlier detail. \(content.first ?? "") Which part would change if you reversed the assumption?"
         }
         return "Try a quick thought experiment. Take this statement. \(content.first ?? spoken) What would you expect to see if the opposite were true? Now go back and listen for the difference."
+    }
+}
+
+extension Draft {
+    mutating func removeChapter(at index: Int) {
+        guard sections.count > 1, sections.indices.contains(index) else { return }
+        let originalCount = sections.count
+        sections.remove(at:index)
+
+        // Use one-to-one legacy guides without changing the retained chapters.
+        // Supplemental prompts do not correspond to chapter positions.
+        var chapters = sections
+        if takeaways.count == originalCount && sections.allSatisfy({ $0.keyIdea == nil }) {
+            takeaways.remove(at:index)
+            for i in sections.indices { chapters[i].keyIdea = takeaways[i] }
+        }
+        if quiz.count == originalCount && sections.allSatisfy({ $0.recall == nil }),
+           !quiz.contains(where: { $0.hasPrefix("Complete the thought. ") }) {
+            quiz.remove(at:index)
+            for i in sections.indices { chapters[i].recall = quiz[i] }
+        }
+        (takeaways,quiz) = Writer.guide(for:chapters)
     }
 }

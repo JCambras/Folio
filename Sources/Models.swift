@@ -41,25 +41,6 @@ struct Draft: Codable, Hashable, Sendable {
     var takeaways: [String]
     var quiz: [String]
     var notice: String
-
-    mutating func removeChapter(at index: Int) {
-        guard sections.count > 1, sections.indices.contains(index) else { return }
-        let originalCount = sections.count
-        sections.remove(at:index)
-        let picks = sections.count <= 3 ? Array(sections.indices) : [0, sections.count / 2, sections.count - 1]
-        // Older drafts only saved episode-level guides. Keep those items when
-        // they map one-to-one, otherwise rebuild from the remaining chapters.
-        if takeaways.count == originalCount && sections.allSatisfy({ $0.keyIdea == nil }) {
-            takeaways.remove(at:index)
-        } else {
-            takeaways = picks.map { sections[$0].keyIdea ?? sections[$0].title }
-        }
-        if quiz.count == originalCount && sections.allSatisfy({ $0.recall == nil }) {
-            quiz.remove(at:index)
-        } else {
-            quiz = picks.map { sections[$0].recall ?? "How would you explain “" + sections[$0].title + "” in your own words?" }
-        }
-    }
 }
 struct SectionDraft: Codable, Hashable, Sendable {
     var title: String
