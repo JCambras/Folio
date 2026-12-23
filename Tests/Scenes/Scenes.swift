@@ -706,6 +706,13 @@ enum SceneChecks {
         for episode in [draft, reopened] {
             guard episode.pieces == [pages[0], pages[2]], episode.omissions == [gap],
                   let sources = episode.coverageNote, !sources.contains("%") else { throw FolioError("Missing source coverage") }
+            for tab in [ReaderTab.sources, .transcript, .guide] {
+                let pane = ReaderPane(episode:episode, current:0, deck:studio.deck,
+                                      tab:.constant(tab), browsing:.constant(nil), close:{})
+                guard pane.coverageNotice == sources else {
+                    throw FolioError("Missing skipped source in " + tab.rawValue)
+                }
+            }
             for output in [sources, episode.transcript(), episode.transcript(true)] {
                 guard output.contains("Partial source"), output.contains("Coverage unknown"),
                       output.components(separatedBy: gap).count == 2
