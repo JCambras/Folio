@@ -68,8 +68,8 @@ import Foundation
             let candidate = try await Producer.master(ep,blocks:blocks,config:local)
             try candidate.save()
             finished = candidate.finished
-        } catch let rejection as FolioError {
-            guard rejection.message.contains("5:00") else { throw rejection }
+        } catch let rejection as MixOverrun {
+            guard rejection.limit == 300 else { throw rejection }
         }
         try require(!finished && Episode.library().first?.finished == false,
                     "A 5:38 source exceeding the five-minute limit stays a draft")
@@ -81,16 +81,45 @@ import Foundation
                     "Take your time can keep a complete 5:38 recording for a five-minute target")
         ep.options.seconds = 2400
         try require(ep.options.limit == 2580, "A flexible 40-minute plan allows at most 43 minutes")
-        ep.options.seconds = 92
+        ep.options.seconds = 93
         ep.options.flexible = false
         let originals = (0..<3).map { Block(section:$0,lines:[],file:URL(fileURLWithPath:"Assets/demo-\($0).mp3"),estimate:0) }
         let tight = try await Producer.master(ep,blocks:originals,config:local)
-        try require(tight.duration <= 92 && tight.duration > 90 && tight.marks.count == 3,
+        try require(tight.duration <= 93 && tight.duration > 92 && tight.marks.count == 3,
                     "Allow for encoder padding without cutting the last chapter")
         ep.options.seconds = 300
         var exact = blocks
         exact[0].file = FolioPaths.root.appendingPathComponent("exact.wav")
-        let five = try await Producer.master(ep,blocks:exact,config:local)
-        try require((299...300).contains(five.duration), "Five minutes of speech fits after MP3 encoding")
+        do {
+            _ = try await Producer.master(ep,blocks:exact,config:local)
+            throw FolioError("Encoder padding must count toward the five-minute limit")
+        } catch let overrun as MixOverrun {
+            try require(overrun.seconds > 300 && overrun.seconds < 300.15, "Even MP3 padding alone can exceed the limit")
+        }
+
+        ep.options.seconds = 1020
+        try ep.save()
+        let parts = [1011,2,8].enumerated().map { i, duration in
+            Block(section:i,lines:ep.draft.sections[i].lines,
+                  file:FolioPaths.root.appendingPathComponent("\(duration).wav"),estimate:0)
+        }
+        do {
+            _ = try await Producer.master(ep,blocks:parts,config:local)
+            throw FolioError("A 17:01 mix cannot fit a strict 17:00 limit")
+        } catch let overrun as MixOverrun {
+            try require((1021...1021.15).contains(overrun.seconds) && overrun.limit == 1020,
+                        "Opening, secondary chapter and conclusion play at their recorded pace")
+        }
+        guard let cut = Producer.shorterDraft(ep.draft) else { throw FolioError("Expected a shorter draft") }
+        try require(cut.draft.sections == [ep.draft.sections[0],ep.draft.sections[2]],
+                    "Only the secondary chapter is removed")
+        ep.draft = cut.draft
+        try ep.save()
+        var shortened = [parts[0],parts[2]]
+        shortened[1].section = 1
+        let compliant = try await Producer.master(ep,blocks:shortened,config:local)
+        try require((1019...1019.15).contains(compliant.duration) && compliant.marks.count == 2 &&
+                    abs(compliant.marks[1]-1011) < 0.15 && compliant.draft == ep.draft,
+                    "The complete eight-second ending fits after a fresh mix at the same speed")
     }
 }
