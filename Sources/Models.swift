@@ -32,6 +32,16 @@ struct SourcePiece: Codable, Hashable, Sendable {
     }
 }
 struct WriteOptions: Codable, Hashable, Sendable {
+    var cast: HostCast?
+    func withHosts(_ profile: ShowProfile?) -> Self {
+        guard let profile else { return self }
+        var options = self
+        options.hostA = profile.hostA
+        options.hostB = profile.hostB
+        options.persona = profile.instructions
+        options.cast = profile.cast
+        return options
+    }
     var seconds: Int
     var focus: String
     var style: String
@@ -78,12 +88,31 @@ struct Continuation: Codable, Hashable, Sendable {
     var title: String
     var heard: [SectionDraft]
 }
+enum OriginalHost: String, CaseIterable, Codable, Sendable {
+    case eleanor = "Eleanor", marcus = "Marcus", sophie = "Sophie", james = "James", maya = "Maya"
+    case jack = "Jack", olivia = "Olivia", theo = "Theo", grace = "Grace", finn = "Finn"
+}
+
+struct MacVoices: Codable, Hashable, Sendable {
+    var a: String?
+    var b: String?
+    func identifier(_ host: Int) -> String? { host == 0 ? a : b }
+}
+
+struct HostCast: Codable, Hashable, Sendable {
+    var first: OriginalHost?
+    var second: OriginalHost?
+    var voices: MacVoices?
+    func speaker(_ index: Int) -> OriginalHost? { index == 0 ? first : second }
+}
+
 struct ShowProfile: Identifiable, Codable, Hashable, Sendable {
     var id: UUID = UUID()
     var name: String
     var hostA: String
     var hostB: String
     var instructions: String
+    var cast: HostCast?
 }
 enum FolioPaths {
     static let root: URL = {
