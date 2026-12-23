@@ -521,6 +521,12 @@ enum Writer {
         return Draft(title:first.section.title, sections:chapters, takeaways:guide.takeaways, quiz:guide.quiz, notice:notice.joined(separator:" "))
     }
 
+    static let supplementPrefix = "Complete the thought. "
+
+    static func isSupplement(_ question: String) -> Bool {
+        question.hasPrefix(supplementPrefix)
+    }
+
     static func guide(for sections: [SectionDraft]) -> (takeaways: [String], quiz: [String]) {
         let picks = sections.count<=3 ? Array(sections.indices) : [0,sections.count/2,sections.count-1]
         let takeaways = picks.map { sections[$0].keyIdea ?? sections[$0].title }
@@ -539,7 +545,7 @@ enum Writer {
                 guard let noun = topics(clue).first(where:{ n in !answers.contains(n.lowercased()) }),
                       let range = clue.range(of:noun,options:.caseInsensitive) else {continue}
                 answers.insert(noun.lowercased())
-                quiz.append("Complete the thought. "+clue.replacingCharacters(in:range,with:"_____")+"\nAnswer — "+noun)
+                quiz.append(supplementPrefix+clue.replacingCharacters(in:range,with:"_____")+"\nAnswer — "+noun)
             }
         }
         return (takeaways,quiz)
@@ -604,8 +610,9 @@ extension Draft {
             takeaways.remove(at:index)
             for i in sections.indices { chapters[i].keyIdea = takeaways[i] }
         }
-        if quiz.count == originalCount && sections.allSatisfy({ $0.recall == nil }),
-           !quiz.contains(where: { $0.hasPrefix("Complete the thought. ") }) {
+        if quiz.count >= originalCount, sections.allSatisfy({ $0.recall == nil }),
+           !quiz.prefix(originalCount).contains(where: Writer.isSupplement),
+           quiz.dropFirst(originalCount).allSatisfy(Writer.isSupplement) {
             quiz.remove(at:index)
             for i in sections.indices { chapters[i].recall = quiz[i] }
         }
