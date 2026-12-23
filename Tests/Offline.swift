@@ -10,6 +10,7 @@ import Foundation
         else { throw FolioError("Use Tests/check.sh to provide an isolated scratch directory.") }
         try DirectionFixtures.main()
         try await ElevenFixtures.main()
+        try await PaceFixtures.main()
         try await recordingRoundTrip()
         try await PersonaFixtures.main()
         try editedGuide()

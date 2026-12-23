@@ -168,6 +168,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
     var tempClipboard=[URL]()
     var writeDraft = Writer.write
     var hasVoiceKey = { Eleven.hasKey }
+    var acceptLength:((Double)->Bool)?
     var recordBlock: @MainActor (Block, RenderSettings, Bool) async throws -> Void = Producer.render
     let defaults=UserDefaults.standard
     let deck=Deck()
@@ -510,6 +511,16 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         var blocks=Producer.plan(ep,cfg)
         guard !blocks.isEmpty else{throw FolioError("Your script has no spoken lines.")}
         if preview{blocks=Array(blocks.prefix(1))}
+        // Ask before the next charge if the finished episode is on course to miss its limit.
+        var longer=false
+        func settled()->Bool{
+            guard !preview,!longer,let expected=Producer.overrun(ep,blocks,cfg) else{return true}
+            let warning=Producer.lengthWarning(expected,ep,blocks)
+            longer=acceptLength?(expected) ?? check(warning.title,warning.detail,warning.accept,negative:"Keep script")
+            if !longer{note="Your script and recorded parts are saved. Trim it or remove a chapter, then record again."}
+            return longer
+        }
+        guard settled() else{return}
         var approved=Set<URL>()
         let pending=blocks.filter{!$0.cached && approved.insert($0.file).inserted}
         let total=pending.reduce(0){$0+$1.estimate}
@@ -531,6 +542,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
             loading="Recording part \(idx+1) of \(blocks.count)";progress=Double(idx)/Double(blocks.count+1)
             if !block.cached{
                 if cfg.paid{
+                    guard settled() else{return}
                     guard approved.remove(block.file) != nil else{throw FolioError("A previously cached part changed. Review the refreshed estimate before resuming.")}
                     updated.spent+=block.estimate;try retain(updated)
                 }
@@ -566,6 +578,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
                 if retimed.count==blocks.count && abs(next-seconds)<abs(natural-seconds){finalBlocks=retimed}
             }
         }
+        if longer{updated=Producer.allowed(updated,finalBlocks)}
         loading="Checking the final mix…"
         updated=try await Producer.master(updated,blocks:finalBlocks,config:cfg)
         if ep.finished {try ep.preserve();prior=ep}
@@ -608,7 +621,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         start("Writing a new take…"){[self] in
             var opt=e.options
             let chosen=s.references(in:e.pieces)
-            opt.seconds=max(15,Int(Double(s.lines.reduce(0){$0+$1.text.split(separator:" ").count})/2.42))
+            opt.seconds=max(15,Int(Double(s.lines.reduce(0){$0+$1.text.split(separator:" ").count})*60/RenderSettings(solo:opt.solo).pace))
             opt.focus=opt.focus+" Revisit this idea with a fresh example: "+s.title
             let d=try await Writer.write(sources:chosen.isEmpty ? e.pieces:chosen,options:opt,progress:reports())
             try Task.checkCancellation()

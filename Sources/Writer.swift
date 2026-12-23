@@ -458,7 +458,8 @@ enum Writer {
         let input = try prepare(sources,focus:options.focus)
         var useModel = available
         let sourceWords = input.reduce(0) { $0+$1.words }
-        let requested = max(4,Int((Double(options.seconds)*145.0/60.0).rounded()))
+        let pace = RenderSettings(solo:options.solo).pace
+        let requested = max(4,Int((Double(options.seconds)*pace/60).rounded()))
         // A very short clip should not become a panel discussion that invents a story.
         let usable = min(requested, useModel ? sourceWords+min(sourceWords*6/10,requested/2) : sourceWords+min(sourceWords/10,requested/10))
         // Keep per-session context small enough for both writing and source checking.
@@ -500,7 +501,7 @@ enum Writer {
         } else if readOnly > 0 {
             notice.append("\(readOnly) of \(scenes.count) sections use guided readings where a reliable rewrite wasn’t available.")
         }
-        let estimated = max(1,Int((Double(spent)*60/145).rounded()))
+        let estimated = max(1,Int((Double(spent)*60/pace).rounded()))
         let timeMargin=UserDefaults.standard.bool(forKey:"useEleven") ? min(32,max(3,options.seconds/10)) : max(3,options.seconds/6)
         if abs(estimated-options.seconds)>timeMargin || (usable<requested && estimated<options.seconds-min(30,max(3,options.seconds/12))) {
             let display=String(format:"%d:%02d",estimated/60,estimated%60)

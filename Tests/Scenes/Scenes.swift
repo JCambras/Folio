@@ -60,6 +60,7 @@ enum SceneChecks {
         try attachClip(audio,to:&demo)
         try await verifyStudio(demo, out: out)
         try await verifyAskImport()
+        try await verifyLongEpisode()
         try await verifyRemovedGap()
         vm.current = demo
         vm.script = demo.draft
@@ -294,6 +295,56 @@ enum SceneChecks {
             guard requests == [paid] else { throw FolioError("Record must start the selected voice provider") }
             print("PASS Ask Folio (\(route)) → Add files waits for Record with \(paid ? "paid" : "local") voices")
         }
+    }
+
+    /// The opening clip lasts about 30 seconds, so three chapters cannot fit a 30-second limit.
+    static func verifyLongEpisode() async throws {
+        let defaults = UserDefaults.standard
+        let keys = ["useEleven","voiceA","voiceB","creditCap",Pace.store]
+        defaults.set(true,forKey:"useEleven")
+        defaults.set("first",forKey:"voiceA")
+        defaults.set("second",forKey:"voiceB")
+        defaults.set(100_000,forKey:"creditCap")
+        defaults.removeObject(forKey:Pace.store)
+        defer { for key in keys { defaults.removeObject(forKey:key) } }
+
+        var episode = Episode.demo
+        episode.id = UUID()
+        episode.sample = false
+        episode.options.seconds = 30
+        try episode.save()
+        let blocks = Producer.plan(episode,RenderSettings())
+        let clip = URL(fileURLWithPath:"Assets/demo-0.mp3")
+        let studio = Studio()
+        studio.hasVoiceKey = { true }
+        var sent = 0, asked = 0, answer = false
+        studio.acceptLength = { _ in asked += 1; return answer }
+        studio.recordBlock = { block,_,_ in
+            sent += 1
+            try FileManager.default.createDirectory(at:block.file.deletingLastPathComponent(),withIntermediateDirectories:true)
+            try FileManager.default.copyItem(at:clip,to:block.file)
+        }
+        studio.pick(episode)
+        studio.render()
+        await studio.task?.value
+        guard studio.problem == nil, sent == 1, asked == 1, studio.current?.spent == blocks[0].estimate,
+              studio.current?.finished == false, studio.script == episode.draft, !studio.note.isEmpty else {
+            throw FolioError("An episode that will run long must stop after the opening and keep the script")
+        }
+        print("PASS a long paid episode stops after the opening, before the rest is charged")
+
+        answer = true
+        studio.render()
+        await studio.task?.value
+        guard studio.problem == nil, sent == blocks.count, asked == 2, let done = studio.current,
+              done.finished, done.duration > 30, done.duration <= done.options.limit,
+              done.spent == blocks.reduce(0,{ $0 + $1.estimate }) else {
+            throw FolioError(studio.problem ?? "Accepting the longer length must finish the episode without charging twice")
+        }
+        studio.closePlayer()
+        try FileManager.default.removeItem(at:done.dir)
+        defaults.removeObject(forKey:"lastPlayed")
+        print("PASS accepting the longer length finishes the episode and asks only once")
     }
 
     static func verifyRemovedGap() async throws {

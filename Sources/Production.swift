@@ -107,6 +107,9 @@ struct RenderSettings:Sendable {
         name=paid ? "ElevenLabs · "+al+(solo ? "" : " & "+bl) : "Mac voices"
         cap=p.integer(forKey:"creditCap")
     }
+    /// Names what sets the reading pace. Mac voices follow Folio’s own.
+    var voices:String? { paid ? "\(Eleven.model)|\(a)|\(b)" : nil }
+    var pace:Double { Pace.planned(voices) }
     func spoken(_ text:String)->String{
         var s=text
         for line in pronunciation.split(separator:"\n"){
@@ -122,6 +125,7 @@ struct Block:Sendable {
     var file:URL
     var estimate:Int
     var reviewPriorRequest = false
+    var words:Int { lines.reduce(0){$0+Direction.spokenWords($1.text)} }
     var marker:URL {file.appendingPathExtension("pending")}
     var cached:Bool {
         guard ((try? file.resourceValues(forKeys:[.fileSizeKey]).fileSize) ?? 0)>100 else{return false}
@@ -146,6 +150,37 @@ enum Producer {
         }
         flush()
         return groups
+    }
+    /// The most the final mix may quicken a recording to meet its limit.
+    static let quickest = 1.08
+    /// The expected length, when a paid episode is on course to miss its limit.
+    /// Uses finished parts first, then the pace of these voices. Returns nil if there is nothing to go on.
+    static func overrun(_ ep:Episode,_ blocks:[Block],_ config:RenderSettings)->Double? {
+        guard config.paid, !ep.sample else { return nil }
+        let recorded = blocks.filter(\.cached)
+        let seconds = recorded.reduce(0){$0+((try? FolioAudio.duration($1.file)) ?? 0)}
+        let spoken = recorded.reduce(0){$0+$1.words}
+        let measured = spoken < 30 || seconds <= 0 ? nil : Double(spoken)*60/seconds
+        guard let pace = Pace.learned(config.voices) ?? measured else { return nil }
+        let left = blocks.reduce(0){$0+$1.words}-spoken
+        let expected = seconds+Double(left)*60/pace
+        return expected > ep.options.limit*quickest ? expected : nil
+    }
+    static func lengthWarning(_ expected:Double,_ ep:Episode,_ blocks:[Block])->(title:String,detail:String,accept:String) {
+        let done = blocks.filter(\.cached).count
+        let basis = done == 0 ? "That’s how quickly these voices have read before. Nothing has been sent to ElevenLabs." :
+            done < blocks.count ? "That’s based on the parts already recorded, which are saved. The rest hasn’t been sent to ElevenLabs." :
+            "Every part is already recorded, so finishing it uses no more credits."
+        return ("This episode may run "+stamp(expected),
+                "Your limit is "+stamp(ep.options.limit)+". "+basis+" Keep the script to trim it or remove a chapter.",
+                "Let it run "+stamp(expected))
+    }
+    /// The listener agreed to a longer episode, so make room for what was recorded.
+    static func allowed(_ ep:Episode,_ blocks:[Block])->Episode {
+        let length = blocks.reduce(0){$0+((try? FolioAudio.duration($1.file)) ?? 0)}
+        var longer = ep
+        if length > ep.options.limit-1 { longer.options.seconds = Int(length.rounded(.up))+1 }
+        return longer
     }
     static func plan(_ ep:Episode,_ config:RenderSettings)->[Block]{
         let folder=ep.dir.appendingPathComponent("Segments")
@@ -214,6 +249,7 @@ enum Producer {
         if FileManager.default.fileExists(atPath:b.file.path){try FileManager.default.removeItem(at:b.file)}
         try FileManager.default.moveItem(at:temp,to:b.file)
         try? FileManager.default.removeItem(at:b.marker)
+        if config.paid,let seconds=try? FolioAudio.duration(b.file){Pace.hear(words:b.words,seconds:seconds,voices:config.voices)}
     }
     static func master(_ ep:Episode,blocks:[Block],config:RenderSettings)async throws->Episode {
         var out=ep
@@ -225,7 +261,7 @@ enum Producer {
         let estimated=urls.reduce(0){$0+((try? FolioAudio.duration($1)) ?? 0)}
         // Leave room for MP3 frame padding, then measure the actual output.
         let diff=estimated/max(0.5, ep.options.limit - 0.35)
-        let speed = ep.sample ? 1.0 : min(1.08, max(1.0, diff))
+        let speed = ep.sample ? 1.0 : min(quickest, max(1.0, diff))
         let lengths=try await FolioAudio.mix(urls,to:audio,speed:speed,music:!ep.sample && UserDefaults.standard.bool(forKey:"music"))
         guard lengths.count==blocks.count else{throw FolioError("Audio chapters didn’t align. Please try mixing again.")}
         let seconds=try FolioAudio.duration(audio)

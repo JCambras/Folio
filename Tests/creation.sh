@@ -11,7 +11,7 @@ ln -s "$PWD/Assets/ffmpeg" "$scratch/ffmpeg"
 "$scratch/ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i "sine=f=180:sample_rate=22050:duration=300" "$FOLIO_TEST_ROOT/exact.wav"
 bash Tools/compile.sh -swift-version 5 -parse-as-library -target arm64-apple-macos26.0 -j 4 \
     -module-cache-path "${FOLIO_CACHE:-$scratch/modules}" \
-    Sources/{Palette,Models,AudioEngine,Eleven,Direction,Production,Writer,ReaderIndex}.swift Tests/CreationChecks.swift -o "$scratch/FolioCreationChecks"
+    Sources/{Palette,Models,AudioEngine,Eleven,Direction,Pace,Production,Writer,ReaderIndex}.swift Tests/CreationChecks.swift -o "$scratch/FolioCreationChecks"
 "$scratch/FolioCreationChecks"
 bash Tools/compile.sh -swift-version 5 -parse-as-library -target arm64-apple-macos26.0 -j 4 \
     -module-cache-path "${FOLIO_CACHE:-$scratch/modules}" \

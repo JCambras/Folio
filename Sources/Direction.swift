@@ -62,6 +62,10 @@ enum Direction {
         }
     }
 
+    static func spokenWords(_ performed: String) -> Int {
+        performed.split { $0.isWhitespace }.filter { !($0.hasPrefix("[") && $0.hasSuffix("]")) }.count
+    }
+
     private static func moment(_ sentence: String, startsLine: Bool) -> Moment? {
         let trimmed = sentence.trimmingCharacters(in:.whitespacesAndNewlines)
         let ending = trimmed.reversed().prefix { stops.contains($0) || closers.contains($0) }
