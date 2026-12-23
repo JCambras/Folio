@@ -618,7 +618,9 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
             guard proceed else { return }
         }
         try verifyReview()
-        let options=brief?.options ?? target
+        // Source review preserves imported evidence. Writing uses the
+        // listener's latest preferences, including changes made at review.
+        let options = target
         loading="Planning the lesson…"
         var draft=try await writeDraft(valid,options,reports())
         try Task.checkCancellation()
@@ -632,7 +634,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         ep.jacketID = jacket.key
         try retain(ep)
         if brief != nil { try CreationBrief.Checkpoint.script(ep.id).save() }
-        let shouldReview = (brief?.review ?? (reviewPlan || defaults.bool(forKey:"review"))) ||
+        let shouldReview = brief?.review == true || reviewPlan || defaults.bool(forKey:"review") ||
             (brief.map { $0.voices != RenderSettings(solo:options.solo) } ?? false)
         brief = nil
         defaultsAtResume = nil
