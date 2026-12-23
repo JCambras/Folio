@@ -146,8 +146,8 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
     var runner:UUID?
     var priorJacket: Jacket?
     var priorItems:[InputItem]? { willSet { priorJacket = newValue == nil ? nil : jacket } }
-    private var removedGaps = [String]()
-    private(set) var priorPieces: (pieces: [SourcePiece], removedGaps: [String])?
+    private var removedGaps = [SourcePiece]()
+    private(set) var priorPieces: (pieces: [SourcePiece], removedGaps: [SourcePiece])?
 
     func rememberSources() {
         priorPieces = (pieces, removedGaps)
@@ -156,9 +156,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
     func removeSource(_ index: Int) {
         rememberSources()
         let removed = pieces.remove(at: index)
-        if removed.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            removedGaps.append(removed.label)
-        }
+        if removed.isGap { removedGaps.append(removed) }
     }
     var resumeAfterExplanation=false
     var asideTask:Task<Void,Never>?
@@ -179,7 +177,8 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
     var titleTime:String{seconds%60==0 ? "\(seconds/60)-minute" : stamp(Double(seconds))}
     var target:WriteOptions{
         let solo=defaults.bool(forKey:"solo")
-        return WriteOptions(seconds:seconds,focus:question.trimmingCharacters(in:.whitespacesAndNewlines),style:defaults.string(forKey:"style") ?? "Conversation",level:defaults.string(forKey:"level") ?? "Everyday",solo:solo,hostA:profile?.hostA ?? "Ellis",hostB:profile?.hostB ?? "June",persona:profile?.instructions ?? "",flexible:flexible)
+        return WriteOptions(seconds:seconds,focus:question.trimmingCharacters(in:.whitespacesAndNewlines),style:defaults.string(forKey:"style") ?? "Conversation",level:defaults.string(forKey:"level") ?? "Everyday",solo:solo,hostA:"Ellis",hostB:"June",persona:"",flexible:flexible)
+            .withHosts(profile)
     }
     init(){
         if let d=defaults.data(forKey:"pair"){profile=try? JSONDecoder().decode(ShowProfile.self,from:d)}
@@ -405,11 +404,14 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
                     catch{found=[SourcePiece(label:item.label,text:"",warning:error.localizedDescription)]}
                 }else{found=[SourcePiece(label:item.label,text:item.body ?? "")]}
                 for var part in found{
+                    part.captureID = item.id
+                    part.sourceOrder = pieces.count
                     if !part.text.isEmpty && !seen.insert(part.text).inserted{part.warning="This text matches another passage. Review or remove the duplicate."}
                     pieces.append(part)
                 }
             }
             try Task.checkCancellation()
+            distinguishSourceLabels()
             if pieces.count>1 {
                 var previousScan:Int?
                 for i in pieces.indices {
@@ -424,6 +426,17 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
             if !pieces.isEmpty && !pieces.contains(where:{!$0.warning.isEmpty || $0.text.isEmpty}){try await makeScript()}
         }
     }
+    // Qualify collisions before review so the same names reach the writer,
+    // approval prompt and exports. Prefixes preserve printed page suffixes.
+    private func distinguishSourceLabels() {
+        let groups = Dictionary(grouping: pieces.indices, by: { pieces[$0].label })
+        for indices in groups.values where indices.count > 1 {
+            for index in indices {
+                pieces[index].label = "Item \(index + 1) · " + pieces[index].label
+            }
+        }
+    }
+
     func replaceSource(_ index:Int){
         let open=NSOpenPanel()
         guard open.runModal() == .OK,let url=open.url else{return}
@@ -432,17 +445,28 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
 
     func replaceSource(_ index: Int, with url: URL) {
         start("Reading replacement…"){[self] in
-            let new=try await Importer.read(url,progress:reports());rememberSources()
-            pieces.replaceSubrange(index...index,with:new)
+            var new = try await Importer.read(url, progress: reports())
+            guard !new.isEmpty else { throw FolioError("No replacement material found.") }
+            rememberSources()
+            let original = pieces[index]
+            for i in new.indices { new[i].captureID = original.captureID }
+            new[0].passageID = original.passageID
+            new[0].sourceOrder = original.sourceOrder
+            new[0].label = original.label
+            pieces.replaceSubrange(index...index, with: new)
+            distinguishSourceLabels()
         }
     }
     func write(){start("Planning the lesson…"){[self] in try await makeScript()}}
     func makeScript(confirmOmission: (([String]) -> Bool)? = nil) async throws {
-        let valid=pieces.filter{!$0.text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty}
+        let valid = pieces.filter { !$0.isGap }
         guard !valid.isEmpty else{throw FolioError("No readable source yet. Replace a page or paste text.")}
-        let unresolved = pieces.filter { $0.text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty }.map(\.label)
-        var seen = Set<String>()
-        let missing = (removedGaps + unresolved).filter { seen.insert($0).inserted }
+        var seen = Set(valid.compactMap(\.passageID))
+        let gaps = (removedGaps + pieces.filter(\.isGap)).filter { piece in
+            guard let id = piece.passageID else { return true }
+            return seen.insert(id).inserted
+        }.sorted { ($0.sourceOrder ?? Int.max) < ($1.sourceOrder ?? Int.max) }
+        let missing = gaps.map(\.label)
         if !missing.isEmpty {
             let proceed = confirmOmission?(missing) ?? check(
                 "Skip \(missing.count) unreadable item(s)?",
@@ -457,6 +481,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         if !jacket.customTitle.isEmpty { draft.title = jacket.customTitle }
         var ep = Episode(pieces: valid, options: options, draft: draft)
         ep.bookID = selectedBook?.id
+        ep.gaps = gaps.isEmpty ? nil : gaps
         ep.omissions = missing.isEmpty ? nil : missing
         ep.jacketID = jacket.key
         try retain(ep)
@@ -631,6 +656,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
             let data=try await Writer.draft(sources:e.pieces,options:o,after:e.follows?.heard ?? [],progress:reports())
             var copy=Episode(pieces:e.pieces,options:o,draft:data)
             copy.bookID = e.bookID
+            copy.gaps = e.gaps
             copy.omissions = e.omissions
             copy.jacketID = e.jacketID
             copy.follows = e.follows
@@ -646,6 +672,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
             let data=try await Writer.draft(sources:e.pieces,options:o,after:next.heard,progress:reports())
             var copy=Episode(pieces:e.pieces,options:o,draft:data)
             copy.bookID = e.bookID
+            copy.gaps = e.gaps
             copy.omissions = e.omissions
             copy.jacketID = e.key
             copy.follows = next
@@ -656,6 +683,9 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         guard let e=current else{return}
         let hits=s.references(in:e.pieces)
         originalSource=(hits.isEmpty ? e.pieces:hits).map{$0.label+"\n\n"+$0.text}.joined(separator:"\n\n————\n\n")
+        if s.hasAmbiguousReference(in: e.pieces) {
+            originalSource = "Ambiguous source label in this older draft. Showing all episode sources.\n\n" + originalSource
+        }
         panel = .source
     }
     func explain(){
