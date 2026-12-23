@@ -32,7 +32,9 @@ struct SourcePiece: Codable, Hashable, Sendable {
     }
 }
 struct WriteOptions: Codable, Hashable, Sendable {
-    var seconds: Int
+    var seconds: Int {
+        didSet { if seconds != oldValue && flexible == true { flexible = false } }
+    }
     var focus: String
     var style: String
     var level: String
@@ -41,7 +43,8 @@ struct WriteOptions: Codable, Hashable, Sendable {
     var hostB: String
     var persona: String
     var flexible: Bool? = nil  // Older drafts default to Fit my time.
-    var limit: Double { Double(seconds) + (flexible == true ? min(Double(seconds) / 5, 180) : 0) }
+    var flexibleLimit: Int { seconds + min(seconds / 5, 180) }
+    var limit: Double { Double(flexible == true ? flexibleLimit : seconds) }
 }
 struct Draft: Codable, Hashable, Sendable {
     var title: String

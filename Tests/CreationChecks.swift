@@ -80,6 +80,8 @@ import Foundation
         try require(allowed.finished && (337...340).contains(allowed.duration),
                     "Take your time can keep a complete 5:38 recording for a five-minute target")
         ep.options.seconds = 2400
+        try require(ep.options.limit == 2400, "Changing the requested time releases the previous extension")
+        ep.options.flexible = true
         try require(ep.options.limit == 2580, "A flexible 40-minute plan allows at most 43 minutes")
         ep.options.seconds = 92
         ep.options.flexible = false
