@@ -148,7 +148,7 @@ struct SpokenLine: Codable, Hashable, Sendable {
     var text: String
     var studyPrompt: String? = nil
     struct Review: Codable, Hashable, Sendable {
-        enum Reading: String, Codable, Sendable { case paraphrase, interpretation }
+        enum Reading: String, Codable, Sendable { case paraphrase, interpretation, commentary }
         let statement: String
         let passageID: UUID
         let excerpt: String

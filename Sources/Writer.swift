@@ -22,6 +22,7 @@ enum Writer {
         var section: SectionDraft
         let key: String
         let question: String
+        var hasStudyQuestion = false
     }
 
     private static func length(_ text: String) -> Int {
@@ -42,13 +43,12 @@ enum Writer {
         return tokenizer.tokens(for: text.startIndex..<text.endIndex).map { cleaned(String(text[$0])) }.filter { !$0.isEmpty }
     }
 
-    // Only normalize imported evidence. A listener's edited words must match exactly.
+    // Preserve uppercase qualifiers, bare times and numbers. A line beginning
+    // with “DO NOT” is evidence, even when it looks like an OCR heading.
     static func evidenceSentences(_ source: SourcePiece) -> [String] {
         let text = source.withoutFrameMarkers
-            .replacingOccurrences(of: #"(?m)^(?:[A-Z]{1,16}[ \t]+){2,8}(?=[A-Z][a-z]{2,} )"#, with: "", options: .regularExpression)
-            .replacingOccurrences(of: #"(?m)^[ \t]*(?:\[?\d{1,2}:\d{2}(?::\d\d)?\]?|[-*#•]+)[ \t]+"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"(?m)^[ \t]*(?:\[\d{1,2}:\d{2}(?::\d\d)?\]|•|[-*#]+(?=[ \t]+\p{L}))[ \t]+"#, with: "", options: .regularExpression)
             .replacingOccurrences(of: #"(?m)(\p{Ll})-\r?\n(\p{Ll})"#, with: "$1$2", options: .regularExpression)
-            .replacingOccurrences(of: #"(?m)^\d{1,4}[ \t]*$"#, with: "", options: .regularExpression)
         return sentences(text)
     }
 
@@ -339,7 +339,7 @@ enum Writer {
             say(host,p.text)
         }
         if !o.solo && Set(lines.map(\.host)).count<2{return nil}
-        return Scene(section:SectionDraft(title:String(titles[index%3]),lines:lines,source:labels(chosen),passageIDs:ids(chosen)),key:key.text,question:question+"\nAnswer — "+key.text)
+        return Scene(section:SectionDraft(title:String(titles[index%3]),lines:lines,source:labels(chosen),passageIDs:ids(chosen)),key:key.text,question:question+"\nAnswer — "+key.text,hasStudyQuestion:true)
     }
 
     private static let system = """
@@ -519,15 +519,16 @@ enum Writer {
         let ask=source.question.components(separatedBy:"\nAnswer — ").first ?? ""
         let isQuestion=ask.hasSuffix("?") && !ask.contains("____") && !lines.contains{$0.text==ask}
         if !options.solo && !lines.contains(where:{$0.text.contains("?")}) && isQuestion {
-            lines.insert(SpokenLine(host:1-first.host,text:ask),at:0)
+            lines.insert(SpokenLine(host:1-first.host,text:ask,studyPrompt:source.hasStudyQuestion ? ask : nil),at:0)
         }
         let gap=target-length(lines)
         let raw=lines.map(\.text).joined(separator:" ").lowercased()
         if gap>=14 && words<target && last && !raw.contains(source.key.lowercased()) {
-            let lead=isQuestion && !raw.contains(ask.lowercased()) ? ask:"What should I check before I try this myself?"
+            let useRecall = isQuestion && !raw.contains(ask.lowercased())
+            let lead = useRecall ? ask : "What should I check before I try this myself?"
             let response=source.key
             if length(lead)+length(response) <= gap+max(5,target/13) {
-                lines.append(SpokenLine(host:options.solo ? 0:1-ending.host,text:lead))
+                lines.append(SpokenLine(host:options.solo ? 0:1-ending.host,text:lead,studyPrompt:!useRecall || source.hasStudyQuestion ? lead : nil))
                 lines.append(SpokenLine(host:options.solo ? 0:ending.host,text:response))
             }
         }

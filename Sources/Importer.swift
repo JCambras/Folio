@@ -348,6 +348,25 @@ enum Importer {
         return best
     }
 
+    private static func pageColumns(_ lines: [Line], image: CGImage, rotation: CGImagePropertyOrientation) -> [[Line]] {
+        let landscape = rotation == .up || rotation == .down ? image.width > image.height : image.width < image.height
+        if landscape, lines.count >= 8 {
+            // A genuine gutter separates independent columns. Avoid cutting through a long central line.
+            let left = lines.filter { $0.box.maxX <= 0.51 }
+            let right = lines.filter { $0.box.minX >= 0.49 && $0.box.maxX > 0.51 }
+            if left.count + right.count == lines.count, min(left.count, right.count) >= 4 {
+                return [left, right]
+            }
+        }
+        return [lines]
+    }
+
+    private static func pageNumber(_ ordered: [Line]) -> Int? {
+        let borders = ordered.filter { $0.box.midY > 0.9 || $0.box.midY < 0.1 }
+        let edges = Array(ordered.prefix(1)) + Array(ordered.suffix(1))
+        return (borders + edges).compactMap { Int($0.text.trimmingCharacters(in: trim)) }.first { (1...5000).contains($0) }
+    }
+
     private static func readPhoto(_ image: CGImage, label: String, fixPerspective: Bool) async throws -> [SourcePiece] {
         var reading = Reading()
         var lastError = ""
@@ -356,18 +375,8 @@ enum Importer {
             try Task.checkCancellation()
             lastError = error.localizedDescription
         }
-        let lines = reading.lines
         let rotation = reading.rotation
-        let landscape = rotation == .up || rotation == .down ? image.width > image.height : image.width < image.height
-        var columns = [lines]
-        if landscape, lines.count >= 8 {
-            // A genuine gutter separates independent columns. Avoid cutting through a long central line.
-            let left = lines.filter { $0.box.maxX <= 0.51 }
-            let right = lines.filter { $0.box.minX >= 0.49 && $0.box.maxX > 0.51 }
-            if left.count + right.count == lines.count, min(left.count, right.count) >= 4 {
-                columns = [left, right]
-            }
-        }
+        let columns = pageColumns(reading.lines, image:image, rotation:rotation)
 
         var results: [SourcePiece] = []
         for (n, column) in columns.enumerated() {
@@ -375,9 +384,7 @@ enum Importer {
             let body = ordered.map(\.text).joined(separator: "\n")
                 .replacingOccurrences(of: #"(?<=\p{Ll})-\n(?=\p{Ll})"#, with: "", options: .regularExpression)
             let suffix = columns.count == 2 ? (n == 0 ? " · left" : " · right") : ""
-            let borders = ordered.filter { $0.box.midY > 0.9 || $0.box.midY < 0.1 }
-            let edges = Array(ordered.prefix(1))+Array(ordered.suffix(1))
-            let number = (borders+edges).compactMap { Int($0.text.trimmingCharacters(in: trim)) }.first { (1...5000).contains($0) }
+            let number = pageNumber(ordered)
             let source = label + suffix + (fixPerspective ? (number.map { " · p. \($0)" } ?? "") : "")
             let weak = column.filter { $0.confidence < 0.56 }.count
             let warning = body.count < 28 || weak * 4 > column.count ? "Low-confidence scan. Check the extracted text." : ""
@@ -422,6 +429,7 @@ enum Importer {
     private struct Stamp: Sendable {
         var time: Double
         var text: String
+        var side = ""
     }
 
     private static func timecode(_ seconds: Double) -> String {
@@ -595,14 +603,14 @@ enum Importer {
     private struct Slide {
         let layout: [UInt8]
         let text: String
-        let number: Int?
+        let numbers: [Int?]
         let quality: Double
-        var start: Int
+        var passages: Range<Int> = 0..<0
 
         func repeats(_ prior: Slide) -> Bool {
-            guard number == prior.number, sameLayout(layout, prior.layout) else { return false }
+            guard numbers == prior.numbers, sameLayout(layout, prior.layout) else { return false }
             if text == prior.text { return true }
-            guard number != nil else { return false }
+            guard !numbers.contains(nil) else { return false }
             let words = Set(text.lowercased().split(separator: " "))
             let earlier = Set(prior.text.lowercased().split(separator: " "))
             let common = words.intersection(earlier).count
@@ -667,31 +675,34 @@ enum Importer {
                 unreadable += 1
                 visualError = error.localizedDescription
             }
-            let ordered = reading.lines.filter { $0.confidence >= 0.53 }.sorted { $0.box.midY > $1.box.midY }
-            let text = ordered.map(\.text).joined(separator: " ")
-            let edges = Array(ordered.prefix(1)) + Array(ordered.suffix(1))
-            let number = edges.compactMap { Int($0.text.trimmingCharacters(in: trim)) }.first { (1...5000).contains($0) }
+            let readable = reading.lines.filter { $0.confidence >= 0.53 }
+            let columns = pageColumns(readable, image:frame, rotation:reading.rotation)
+                .map { $0.sorted { $0.box.midY > $1.box.midY } }
+            let pages = columns.map { $0.map(\.text).joined(separator:" ") }
+            let text = pages.joined(separator:" ")
             let layout = signature(frame)
             // Vision often gives equally confident readings after enhancement.
             // Favor the clearer original when recognition scores are close.
             let contrast = Double((layout.max() ?? 0) - (layout.min() ?? 0)) / 255
-            var slide = Slide(layout: layout, text: text, number: number,
-                              quality: score(ordered) * (1 + 0.1 * contrast), start: events.count)
+            var slide = Slide(layout: layout, text: text, numbers: columns.map(pageNumber),
+                              quality: score(readable) * (1 + 0.1 * contrast))
             if let previous = prior, slide.repeats(previous) {
                 guard slide.quality > previous.quality else { continue }
                 // Replace only the OCR passage. An independently generated
                 // diagram description still belongs to its original timestamp.
-                if previous.text.count >= 5 || !hasSpeech {
-                    events.remove(at: previous.start)
-                }
-                slide.start = events.count
+                events.removeSubrange(previous.passages)
             }
-            prior = slide
+            let start = events.count
             if text.count >= 5 {
-                events.append(Stamp(time: time, text: "[On screen · \(timecode(time))] " + text))
+                for (index, page) in pages.enumerated() {
+                    let side = pages.count == 1 ? "" : (index == 0 ? " · left" : " · right")
+                    events.append(Stamp(time:time, text:"[On screen · \(timecode(time))] " + page, side:side))
+                }
             } else if !hasSpeech {
                 events.append(Stamp(time: time, text: ""))
             }
+            slide.passages = start..<events.count
+            prior = slide
             if time - lastVisual >= visualInterval && (text.count < 70 || text.localizedCaseInsensitiveContains("figure")) {
                 lastVisual = time
                 if let description = await describe(frame, rotation: reading.rotation, video: true) {
@@ -787,7 +798,7 @@ enum Importer {
         var pieces: [SourcePiece]
         if silentPages {
             pieces = entries.map { event in
-                let label = url.lastPathComponent + " · " + timecode(event.time)
+                let label = url.lastPathComponent + " · " + timecode(event.time) + event.side
                 return SourcePiece(label:label, text:event.text,
                     warning:event.text.isEmpty ? "No readable text here. Replace this page, type the missing text or continue without it." : "")
             }
