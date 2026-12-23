@@ -1088,7 +1088,17 @@ final class Deck:NSObject,ObservableObject,AVAudioPlayerDelegate {
                 }
             }
             guard !Task.isCancelled,var e=self.current,e.id==ep.id else{return}
-            self.explanation=answer;e.answers[hash]=answer;try? self.retain(e)
+            if e.answers[hash] != answer {
+                e.answers[hash] = answer
+                do {
+                    try self.retain(e)
+                } catch {
+                    self.panel = nil
+                    self.problem = "This explanation couldn’t be saved. " + error.localizedDescription
+                    return
+                }
+            }
+            self.explanation = answer
             self.speakExplanation()
         }
     }

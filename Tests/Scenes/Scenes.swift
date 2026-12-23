@@ -1399,6 +1399,29 @@ enum SceneChecks {
             studio.problem = nil
             studio.deck.pause()
         }
+        // Exercise the real atomic write against a directory in this isolated fixture.
+        let manifest = a.dir.appendingPathComponent("Episode.json")
+        let backup = a.dir.appendingPathComponent("SavedManifest.json")
+        let files = FileManager.default
+        studio.writeExplanation = { _, _, _ in "An answer that cannot be saved." }
+        for playing in [true, false] {
+            studio.deck.seek(10)
+            if playing { studio.deck.play() }
+            try files.moveItem(at:manifest,to:backup)
+            try files.createDirectory(at:manifest,withIntermediateDirectories:false)
+            studio.explain()
+            let moment = studio.deck.elapsed
+            await studio.asideTask?.value
+            try files.removeItem(at:manifest)
+            try files.moveItem(at:backup,to:manifest)
+            guard studio.panel == nil, studio.problem?.contains("saved") == true,
+                  finish == nil, studio.current?.answers == a.answers,
+                  studio.deck.playing == playing, studio.deck.elapsed == moment else {
+                throw FolioError("A failed cache write must end the explanation and restore playback")
+            }
+            studio.problem = nil
+            studio.deck.pause()
+        }
         studio.writeExplanation = Writer.alternative
         for playing in [true, false] {
             for cancel in [false, true] {
