@@ -418,8 +418,11 @@ enum SceneChecks {
         try FileManager.default.createDirectory(at:opening.file.deletingLastPathComponent(),withIntermediateDirectories:true)
         try FileManager.default.copyItem(at:fixture,to:opening.file)
         guard opening.cached else { throw FolioError("Expected a cached opening for offline preview") }
-        try await local.produce(shorter,preview:true)
-        guard local.isExcerpt else { throw FolioError("Preview did not open") }
+        local.render(preview:true)
+        await local.task?.value
+        guard !local.active, local.problem == nil, local.isExcerpt else {
+            throw FolioError(local.problem ?? "Preview did not open")
+        }
         local.section = 1
         local.removeChapter()
         let edited = try local.applyEdits()
@@ -454,12 +457,12 @@ enum SceneChecks {
             try FileManager.default.copyItem(at:fixture,to:block.file)
             guard block.cached else { throw FolioError("Missing local recording fixture") }
         }
-        do {
-            try await reopened.produce(renamed,preview:false)
-            throw FolioError("Expected the overlong mix to be rejected")
-        } catch let failure as FolioError {
-            guard failure.message.contains("The mix exceeds") else { throw failure }
+        reopened.render()
+        await reopened.task?.value
+        guard !reopened.active, reopened.problem?.contains("The mix exceeds") == true else {
+            throw FolioError(reopened.problem ?? "Expected the overlong mix to be rejected")
         }
+        reopened.problem = nil
         guard renamed.previous()?.draft == original.draft else {
             throw FolioError("A rejected mix must not replace the prior edition on disk")
         }
