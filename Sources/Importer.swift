@@ -611,10 +611,7 @@ enum Importer {
             guard numbers == prior.numbers, sameLayout(layout, prior.layout) else { return false }
             if text == prior.text { return true }
             guard !numbers.contains(nil) else { return false }
-            let words = Set(text.lowercased().split(separator: " "))
-            let earlier = Set(prior.text.lowercased().split(separator: " "))
-            let common = words.intersection(earlier).count
-            return common >= 4 && common * 5 >= min(words.count, earlier.count) * 4
+            return SourcePiece.sameReading(prior.text, text)
         }
     }
 
