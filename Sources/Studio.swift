@@ -262,7 +262,11 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         page = destination
         note = ""
     }
-    func openQuestion() { navigate(to:.ask) }
+    func openQuestion() {
+        navigate(to:.ask)
+        // A prefilled Studio focus can leave Ask Folio without another text edit.
+        if page == .ask && !target.focus.isEmpty { reviewPlan = true }
+    }
     func plan(question: String) {
         home()
         guard page == .create, !active else { return }
