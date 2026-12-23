@@ -431,6 +431,7 @@ enum SceneChecks {
         try await verifyStaleImport()
         try await verifyReorderedReview()
         try await verifyAppendedReview()
+        try await verifyPreferencesAfterImport()
         try await verifyPendingPhoto()
         let studio = Studio()
         studio.defaults.set("secret-sentinel",forKey:"apiKey")
@@ -625,6 +626,47 @@ enum SceneChecks {
         }
         try FileManager.default.removeItem(at:episode.dir)
         print("PASS unsupported style-only figure blocks preview until corrected")
+    }
+
+    static func verifyPreferencesAfterImport() async throws {
+        let defaults = UserDefaults.standard
+        let previous = ["review", "level", "useEleven"].map { ($0, defaults.object(forKey:$0)) }
+        defer { for (key, value) in previous { defaults.set(value,forKey:key) } }
+        defaults.set(false,forKey:"review")
+        defaults.set(false,forKey:"useEleven")
+        defaults.set("Everyday",forKey:"level")
+        let studio = Studio()
+        studio.home()
+        let evidence = "Ice floats because it is less dense than liquid water."
+        studio.addText(evidence)
+        studio.addText(evidence)
+        studio.create()
+        await studio.task?.value
+        guard studio.page == .sources, case .pending(let checkpoint)? = try CreationBrief.load(),
+              !checkpoint.review else { throw FolioError("Expected an import that paused without script review enabled") }
+        defaults.set("Advanced",forKey:"level")
+        defaults.set(true,forKey:"review")
+        var requestedLevel: String?
+        var requests = 0
+        studio.writeDraft = { sources, options, _ in
+            requestedLevel = options.level
+            var draft = Episode.demo.draft
+            draft.notice = ""
+            draft.sections = [.init(title:"Ice",lines:[.init(host:0,text:evidence)],source:sources[0].label)]
+            draft.sections[0].passageIDs = sources[0].passageID.map { [$0] }
+            return draft
+        }
+        studio.recordBlock = { _,_,_ in requests += 1; throw CancellationError() }
+        studio.write(revision:studio.reviewRevision)
+        await studio.task?.value
+        guard requestedLevel == "Advanced", studio.current?.options.level == "Advanced",
+              studio.page == .script, studio.problem == nil, requests == 0 else {
+            throw FolioError("Honor writing preferences and script review changed during source review")
+        }
+        let saved = studio.current
+        studio.home()
+        if let saved { try FileManager.default.removeItem(at:saved.dir) }
+        print("PASS source review honors new writing and narration preferences")
     }
 
     static func verifyAskImport() async throws {
