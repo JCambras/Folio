@@ -255,6 +255,8 @@ enum SceneChecks {
         options.hostA = "Ada"
         options.hostB = "Max"
         options.persona = "Use examples"
+        options.cast = HostCast(first: .eleanor, second: .marcus,
+                                voices: MacVoices(a: "fixture-voice-a", b: "fixture-voice-b"))
         options.style = "Close reading"
         options.level = "Advanced"
         options.solo.toggle()
@@ -488,15 +490,40 @@ enum SceneChecks {
         answer = true
         studio.render()
         await studio.task?.value
-        guard studio.problem == nil, sent == blocks.count, asked == 2, let done = studio.current,
-              done.finished, done.duration > 30, done.duration <= done.options.limit,
-              done.spent == blocks.reduce(0,{ $0 + $1.estimate }) else {
-            throw FolioError(studio.problem ?? "Accepting the longer length must finish the episode without charging twice")
+        guard studio.problem == nil, sent == 1, asked == 2, let cut = studio.current,
+              !cut.finished, cut.options.seconds == 30, cut.draft.sections.count == 2,
+              cut.draft.sections.last == episode.draft.sections.last,
+              Episode.library().first(where:{ $0.id == cut.id })?.draft == cut.draft else {
+            throw FolioError(studio.problem ?? "Shortening must save the conclusion and stop before a paid retry")
+        }
+        var retryCost = 0
+        studio.confirmCredits = { retryCost = $0; return false }
+        var retry = cut
+        retry.options.seconds = 300
+        try studio.retain(retry)
+        studio.render()
+        await studio.task?.value
+        guard retryCost > 0, sent == 1, studio.current?.spent == cut.spent else {
+            throw FolioError("Declining the new estimate must block paid retries even below the credit cap")
+        }
+
+        // All segments are now cached. Require an actual mix, even when
+        // the duration estimate alone predicts it will be over budget.
+        for block in Producer.plan(cut,RenderSettings()) where !block.cached {
+            try FileManager.default.copyItem(at:clip,to:block.file)
+        }
+        answer = false
+        try studio.retain(cut)
+        studio.render()
+        await studio.task?.value
+        guard asked == 3, sent == 1, studio.current?.finished == false,
+              Episode.library().first(where:{ $0.id == cut.id })?.draft == cut.draft else {
+            throw FolioError("A second overrun must retain the shortened draft without another charge")
         }
         studio.closePlayer()
-        try FileManager.default.removeItem(at:done.dir)
+        try FileManager.default.removeItem(at:cut.dir)
         defaults.removeObject(forKey:"lastPlayed")
-        print("PASS accepting the longer length finishes the episode and asks only once")
+        print("PASS a shorter draft is recoverable without authorizing more narration")
     }
 
     static func verifyDeeper(_ sample: Episode) async throws {
@@ -868,9 +895,13 @@ enum SceneChecks {
             try FileManager.default.copyItem(at:fixture,to:block.file)
             guard block.cached else { throw FolioError("Missing local recording fixture") }
         }
+        var declined = false
+        reopened.acceptLength = { _ in declined = true; return false }
         reopened.render()
         await reopened.task?.value
-        guard !reopened.active, reopened.problem?.contains("The mix exceeds") == true else {
+        guard declined, !reopened.active, reopened.problem == nil,
+              reopened.note.contains("The complete mix runs"),
+              reopened.script == renamed.draft, reopened.current?.draft == renamed.draft else {
             throw FolioError(reopened.problem ?? "Expected the overlong mix to be rejected")
         }
         reopened.problem = nil
