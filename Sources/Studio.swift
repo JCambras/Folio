@@ -537,6 +537,16 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         if next.isEmpty {
             try FileManager.default.removeItem(at:CreationBrief.file)
         } else {
+            // Undo changes the file list. Keep subsequent review work on
+            // surviving captures, including a capture with no passages left.
+            if let current = brief, current.id == prior.id, current.revision != prior.revision,
+               current.reviewing {
+                saved = current
+                let restoring = prior.completed.subtracting(current.completed)
+                saved.importedIDs = current.completed.union(restoring)
+                saved.pieces += prior.pieces.filter { $0.captureID.map(restoring.contains) == true }
+                saved.removedGaps += prior.removedGaps.filter { $0.captureID.map(restoring.contains) == true }
+            }
             saved.reviseInputs(next)
             try saved.save()
         }
@@ -621,7 +631,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
                     pieces = saved.pieces
                     removedGaps = saved.removedGaps
                 }
-                try saved.save()
+                try saved.saveImportProgress()
                 brief = saved
             }
             try Task.checkCancellation()
@@ -639,7 +649,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
             saved.reviewing = true
             saved.pieces = pieces
             saved.removedGaps = removedGaps
-            try saved.save()
+            try saved.saveImportProgress()
             brief = saved
             progress=nil;page = .sources
             if saved.returnToReview != true && !pieces.isEmpty && !pieces.contains(where:{!$0.warning.isEmpty || $0.isGap}){try await makeScript()}
