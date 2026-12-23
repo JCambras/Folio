@@ -16,9 +16,12 @@ struct SourcePage:View {
                 }
                 Button("Undo",action:vm.undoMove).disabled(vm.priorPieces==nil)
                 let revision = vm.reviewRevision
-                Button("Write episode") { vm.write(revision:revision) }.buttonStyle(InkButton(small:true)).disabled(vm.pieces.isEmpty)
+                Button("Write episode") { vm.write(revision:revision) }.buttonStyle(InkButton(small:true)).disabled(!vm.pieces.contains { !$0.isGap })
             }
-            Text("Correct uncertain text or replace a page. Only the text below will be used.").foregroundStyle(.secondary)
+            Text(vm.sourceCoverage + "  Correct the text below, replace a source or skip it.").foregroundStyle(.secondary)
+            if !vm.pieces.contains(where: { !$0.isGap }) {
+                Text("Add readable text or replace a source before writing.").foregroundStyle(.secondary)
+            }
             HStack(alignment:.top,spacing:22){
                 ScrollView{
                     LazyVStack(spacing:5){
@@ -26,9 +29,12 @@ struct SourcePage:View {
                             let p=vm.pieces[i]
                             Button{index=i}label:{
                                 HStack{Text("\(i+1)").monospacedDigit().foregroundStyle(.secondary)
-                                    Text(p.label).lineLimit(2).truncationMode(.middle)
+                                    VStack(alignment: .leading) {
+                                        Text(p.label).lineLimit(2).truncationMode(.middle)
+                                        Text(p.reviewStatus).font(.caption).foregroundStyle(.secondary)
+                                    }
                                     Spacer()
-                                    if !p.warning.isEmpty || p.text.isEmpty{Image(systemName:"exclamationmark.circle.fill").foregroundStyle(.orange)}
+                                    if !p.warning.isEmpty || p.isGap { Image(systemName:"exclamationmark.circle.fill").foregroundStyle(.orange) }
                                 }.padding(10).contentShape(Rectangle()).background(i == index ? Color.blueWash : Color.clear,in:RoundedRectangle(cornerRadius:8))
                             }.buttonStyle(.plain)
                         }
@@ -41,10 +47,15 @@ struct SourcePage:View {
                             Button{move(1)}label:{Image(systemName:"arrow.down")}.disabled(index+1>=vm.pieces.count).help("Move later")
                             Spacer()
                             Button("Replace"){vm.replaceSource(index)}
-                            Button("Remove",role:.destructive){vm.removeSource(index);index=max(0,min(index,vm.pieces.count-1))}
+                            Button("Skip"){vm.skipSource(index);index=max(0,min(index,vm.pieces.count-1))}
+                                .disabled(vm.pieces.count == 1).help("List this item as skipped in the episode.")
+                            if !vm.pieces[index].isGap {
+                                Button("Remove",role:.destructive){vm.removeSource(index);index=max(0,min(index,vm.pieces.count-1))}
+                                    .disabled(vm.pieces.count == 1).help("Remove a duplicate from the source list.")
+                            }
                         }
                         if !vm.pieces[index].warning.isEmpty{Text(vm.pieces[index].warning).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)}
-                        TextEditor(text:Binding(get:{vm.pieces.indices.contains(index) ? vm.pieces[index].text:""},set:{if vm.pieces.indices.contains(index){vm.pieces[index].text=$0}})).font(.system(size:15)).scrollContentBackground(.hidden).insetCard(12).id(index)
+                        TextEditor(text:Binding(get:{vm.pieces.indices.contains(index) ? vm.pieces[index].text:""},set:{vm.correctSource(index, text:$0)})).font(.system(size:15)).scrollContentBackground(.hidden).insetCard(12).id(index)
                     }
                 }else{ContentUnavailableView("Add a source in the studio",systemImage:"doc")}
             }

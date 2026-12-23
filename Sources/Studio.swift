@@ -151,8 +151,25 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
     var reviewRevision: UUID? { brief?.revision }
     private(set) var priorPieces: (pieces: [SourcePiece], removedGaps: [SourcePiece])?
 
+    var sourceCoverage: String { SourcePiece.coverage(pieces + removedGaps) }
+
     func rememberSources() {
         priorPieces = (pieces, removedGaps)
+    }
+
+    func correctSource(_ index: Int, text: String) {
+        guard pieces.indices.contains(index) else { return }
+        var corrected = pieces[index]
+        corrected.text = text
+        corrected.warning = ""
+        pieces[index] = corrected
+    }
+
+    func skipSource(_ index: Int) {
+        rememberSources()
+        var skipped = pieces.remove(at: index)
+        skipped.text = ""
+        removedGaps.append(skipped)
     }
 
     func removeSource(_ index: Int) {
@@ -495,7 +512,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
             try saved.save()
             brief = saved
             progress=nil;page = .sources
-            if !pieces.isEmpty && !pieces.contains(where:{!$0.warning.isEmpty || $0.text.isEmpty}){try await makeScript()}
+            if !pieces.isEmpty && !pieces.contains(where:{!$0.warning.isEmpty || $0.isGap}){try await makeScript()}
         }
     }
     // Qualify collisions before review so the same names reach the writer,
@@ -521,7 +538,10 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
             guard !new.isEmpty else { throw FolioError("No replacement material found.") }
             rememberSources()
             let original = pieces[index]
-            for i in new.indices { new[i].captureID = original.captureID }
+            for i in new.indices {
+                new[i].captureID = original.captureID
+                new[i].pdfLocation = new.count == 1 ? original.pdfLocation : nil
+            }
             new[0].passageID = original.passageID
             new[0].sourceOrder = original.sourceOrder
             new[0].label = original.label
@@ -554,7 +574,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         let missing = gaps.map(\.label)
         if !missing.isEmpty {
             let proceed = confirmOmission?(missing) ?? check(
-                "Skip \(missing.count) unreadable item(s)?",
+                "Skip \(missing.count) source item(s)?",
                 missing.joined(separator: "\n") + "\n\nSkipped items will appear in Sources, the transcript and the listening guide.",
                 "Use readable material", negative:"Review")
             guard proceed else { return }

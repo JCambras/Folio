@@ -30,7 +30,35 @@ struct SourcePiece: Codable, Hashable, Sendable {
     var passageID: UUID? = UUID()
     var captureID: UUID? = UUID()
     var sourceOrder: Int?
+    struct PDFLocation: Codable, Hashable, Sendable {
+        let page: Int
+        let total: Int
+    }
+    var pdfLocation: PDFLocation?
+
+    // Only count fully enumerated documents. A page may have separate
+    // columns and a diagram, so a passage count is not a page count.
+    static func coverage(_ items: [SourcePiece]) -> String {
+        let unknown = "Coverage unknown."
+        guard !items.isEmpty, items.allSatisfy({ $0.captureID != nil && $0.pdfLocation != nil }) else { return unknown }
+        var total = 0, readable = 0
+        for document in Dictionary(grouping: items, by: \.captureID).values {
+            let pages = Dictionary(grouping: document, by: \.pdfLocation)
+            guard document.allSatisfy({ item in
+                guard let location = item.pdfLocation else { return false }
+                return location.total == pages.count && (1...pages.count).contains(location.page)
+            }) else { return unknown }
+            total += pages.count
+            for page in pages.values where !page.contains(where: \.isGap) {
+                guard page.allSatisfy({ $0.warning.isEmpty }) else { return unknown }
+                readable += 1
+            }
+        }
+        return "\(readable) of \(total) PDF pages readable (\(readable * 100 / total)%)"
+    }
+
     var isGap: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    var reviewStatus: String { isGap ? "Missing" : (warning.isEmpty ? "Readable" : "Uncertain") }
     var scanNumber:Int? {
         guard label.contains(" · p. ") else{return nil}
         return Int(label.components(separatedBy:" · p. ").last ?? "")
