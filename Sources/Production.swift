@@ -221,13 +221,50 @@ struct Block:Sendable {
     var reviewPriorRequest = false
     var words:Int { lines.reduce(0){$0+Direction.spokenWords($1.text)} }
     var marker:URL {file.appendingPathExtension("pending")}
-    var cached:Bool {
-        guard ((try? file.resourceValues(forKeys:[.fileSizeKey]).fileSize) ?? 0)>100 else{return false}
-        return ((try? FolioAudio.duration(file)) ?? 0)>0.04
+    var cachedSeconds:Double? {
+        guard ((try? file.resourceValues(forKeys:[.fileSizeKey]).fileSize) ?? 0)>100,
+              let seconds = try? FolioAudio.duration(file), seconds.isFinite, seconds > 0.04 else { return nil }
+        return seconds
     }
+    var cached:Bool { cachedSeconds != nil }
     var uncertain:Bool { !cached && (reviewPriorRequest || FileManager.default.fileExists(atPath:marker.path) || FileManager.default.fileExists(atPath:file.path)) }
 }
+struct RecordingReview: Sendable {
+    var pending = [Block]()
+    var savedSeconds = 0.0
+    var reusable = 0
+    var details = [String]()
+    var credits: Int { pending.reduce(0) { $0 + $1.estimate } }
+    var summary: String {
+        "Record \(pending.count) · Reuse \(reusable) · \(stamp(savedSeconds)) of narration saved · Est. \(credits) credits"
+    }
+}
+
 enum Producer {
+    /// Predict the work before forking an edition. Repeated passages only
+    /// require one recording, even when that recording is missing.
+    static func review(_ blocks: [Block]) -> RecordingReview {
+        var result = RecordingReview()
+        var first = [URL:Int]()
+        for (index,block) in blocks.enumerated() {
+            let action: String
+            if let seconds = block.cachedSeconds {
+                result.savedSeconds += seconds
+                result.reusable += 1
+                action = "Reuse · " + stamp(seconds)
+            } else if let earlier = first[block.file] {
+                action = "Repeat part \(earlier)"
+            } else {
+                first[block.file] = index + 1
+                result.pending.append(block)
+                action = "Record · \(block.estimate) credits"
+            }
+            let excerpt = block.lines.first?.text.prefix(65) ?? ""
+            result.details.append("Part \(index + 1) · Chapter \(block.section + 1) · \(action)\n\(excerpt)")
+        }
+        return result
+    }
+
     static func chunks(_ lines:[SpokenLine],limit:Int=1640)->[[SpokenLine]]{
         var groups=[[SpokenLine]](),group=[SpokenLine](),count=0
         func flush(){if !group.isEmpty{groups.append(group);group=[];count=0}}
