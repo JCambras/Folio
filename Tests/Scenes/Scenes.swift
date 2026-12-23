@@ -402,6 +402,9 @@ enum SceneChecks {
             throw FolioError("A repeated file must appear only once")
         }
         let pages = Array(studio.pieces.prefix(2))
+        guard Set(pages.compactMap(\.captureID)).count == 2 else {
+            throw FolioError("Each imported file needs a distinct capture identity")
+        }
         studio.pieces.append(pages[1])
         var offered = [String]()
         try await studio.makeScript { offered = $0; return false }
@@ -413,6 +416,7 @@ enum SceneChecks {
         try await studio.makeScript { $0 == [pages[1].label] }
         guard let saved = studio.current, let reopened = Episode.library().first(where: { $0.id == saved.id }),
               reopened.pieces.first?.passageID == pages[0].passageID,
+              reopened.pieces.first?.captureID == pages[0].captureID, reopened.gaps == [pages[1]],
               reopened.omissions == [pages[1].label], let note = reopened.coverageNote else {
             throw FolioError("Repairing one page must leave the other gap after reopening")
         }
@@ -508,6 +512,8 @@ enum SceneChecks {
                   let saved = studio.current, saved.id != draft.id,
                   let complete = Episode.library().first(where: { $0.id == saved.id }),
                   complete.pieces.count == 3, complete.pieces[1].text.contains(restored),
+                  complete.pieces[1].passageID == pages[1].passageID,
+                  complete.pieces[1].captureID == pages[1].captureID,
                   complete.omissions == nil, complete.coverageNote == nil,
                   !complete.transcript().contains("Partial source"),
                   !complete.transcript(true).contains("Partial source")

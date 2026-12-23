@@ -34,10 +34,20 @@ struct Episode:Identifiable,Codable,Sendable {
     }
     func preserve()throws{try JSONEncoder().encode(self).write(to:archive,options:.atomic)}
     var bookID: UUID?
+    var gaps: [SourcePiece]?
     var omissions: [String]?
     var coverageNote: String? {
-        guard let omissions, !omissions.isEmpty else { return nil }
-        return "Partial source. Skipped " + omissions.joined(separator:", ") + "."
+        let skipped = gaps?.map(\.label) ?? omissions ?? []
+        var notes = [String]()
+        if !skipped.isEmpty {
+            notes.append("Partial source. Skipped " + skipped.joined(separator: ", ") + ".")
+        }
+        // Earlier saves collapsed duplicate gap names, even when only one
+        // label remains. Their original count cannot be reconstructed.
+        if (!skipped.isEmpty && gaps == nil) || draft.sections.contains(where: { $0.hasAmbiguousReference(in: pieces) }) {
+            notes.append("Ambiguous source labels in this older draft. Same-named items may be indistinguishable.")
+        }
+        return notes.isEmpty ? nil : notes.joined(separator: " ")
     }
     var jacketID: String?
     var follows: Continuation?

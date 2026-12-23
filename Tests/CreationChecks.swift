@@ -14,6 +14,7 @@ import Foundation
             UserDefaults.standard.set(false,forKey:"useEleven")
             try await timing()
             try await duplicatePages()
+            try legacyEvidence()
             try interruptedRequest()
         } catch {
             FileHandle.standardError.write(Data("FAIL \(error.localizedDescription)\n".utf8))
@@ -42,6 +43,22 @@ import Foundation
                     "Billing checks stay within the affected project and provider")
         try FileManager.default.copyItem(at:URL(fileURLWithPath:"Assets/demo-0.mp3"),to:first.file)
         try require(!Producer.plan(episode,paid)[0].uncertain,"Valid saved audio resolves an interrupted file move")
+    }
+    static func legacyEvidence() throws {
+        let json = #"[{"label":"page.jpg","text":"Rain","warning":""},{"label":"page.jpg","text":"Snow","warning":""}]"#
+        var episode = Episode.demo
+        episode.pieces = try JSONDecoder().decode([SourcePiece].self, from: Data(json.utf8))
+        let section = SectionDraft(title: "Weather", lines: [], source: "page.jpg")
+        episode.draft.sections = [section]
+        episode.omissions = ["page.jpg"]
+        try require(section.references(in: episode.pieces).isEmpty,
+                    "A legacy name alone cannot select between two pages")
+        try require(episode.coverageNote?.contains("Ambiguous") == true &&
+                    episode.transcript().contains("Ambiguous") && episode.transcript(true).contains("Ambiguous"),
+                    "Earlier drafts disclose ambiguous names in Sources and both exports")
+        episode.omissions = nil
+        try require(episode.transcript().contains("Ambiguous"),
+                    "Legacy chapter references remain uncertain even with no known gap")
     }
     static func duplicatePages() async throws {
         let first = SourcePiece(label:"page.jpg", text:String(repeating:"A whale uses echolocation to estimate the distance to moving prey by timing an echo in deep ocean water while hunting in the dark. ", count:6))
