@@ -258,9 +258,14 @@ private struct StatementEvidence: View {
                         let match = claim.candidates[index]
                         Text(sourceName(match.piece)).bold()
                         Text(match.excerpt).textSelection(.enabled)
-                        HStack {
-                            Button("Confirm paraphrase") { confirm(match.approval(.paraphrase)) }
-                            Button("Confirm interpretation") { confirm(match.approval(.interpretation)) }
+                        if match.isQuestion {
+                            Button("Confirm question as commentary") { confirm(match.approval(.commentary)) }
+                                .help("Only confirm if the passage supports the premise of the question.")
+                        } else {
+                            HStack {
+                                Button("Confirm paraphrase") { confirm(match.approval(.paraphrase)) }
+                                Button("Confirm interpretation") { confirm(match.approval(.interpretation)) }
+                            }
                         }
                     }
                 } else {

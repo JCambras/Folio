@@ -64,6 +64,31 @@ struct WriterFixtures {
         precondition(chapter.lines.map(\.host) == [0,1,0,1,1])
         precondition(chapter.keyIdea == answer && chapter.references(in:[page]).first?.passageID == page.passageID)
         precondition(!edited.notice.contains("Guided reading"))
+        // Check the same statements the recorder sees, including the follow-up
+        // that shares only “water” with the report.
+        var checked = chapter
+        let dialogueChecks = ClaimReview.review(chapter, in:[page])
+        for index in [0, 2] {
+            let pending = dialogueChecks[index][0]
+            precondition(pending.kind == .unsupported)
+            guard let match = pending.candidates.first(where: { $0.excerpt == answer }) else {
+                throw FolioError("The question needs a source to review before recording.")
+            }
+            checked.lines[index].reviews = [match.approval(.commentary)]
+        }
+        let restored = try JSONDecoder().decode(SectionDraft.self, from:JSONEncoder().encode(checked))
+        let approved = ClaimReview.review(restored, in:[page])
+        precondition(approved.joined().allSatisfy { $0.kind == .quotation || $0.kind == .commentary })
+        precondition(approved[2][0].kind == .commentary && approved[2][0].support?.passageID == page.passageID)
+        var changed = page
+        changed.text = changed.text.replacingOccurrences(of:answer,with:"Water stayed in the tank.")
+        precondition(ClaimReview.review(restored, in:[changed])[2][0].kind == .unsupported)
+        for text in ["So how much helium was lost?", "How much water was lost in 1994?",
+                     "Why was twice as much water lost?", "Water was lost?", "Water was lost."] {
+            checked.lines[2].text = text
+            let result = ClaimReview.review(checked, in:[page])[2][0]
+            precondition(result.kind == .unsupported && result.candidates.isEmpty)
+        }
         print("PASS dialogue drops filler while preserving the question, speakers, quotation, measurement and conclusion")
         let unresolved = exchange + "\nA: What happened next?"
         let fallback = try await Writer.draft(sources:[page],options:dialogue,after:[],model:{ _,_,_,_ in unresolved }) { _ in }
@@ -93,6 +118,16 @@ struct WriterFixtures {
         precondition(turns.contains{$0.text.contains("subtract the original increase in dollars")})
         precondition(calc.takeaways.first?.contains("different starting number")==true)
         precondition(Set(turns.map(\.host)).count==2)
+        let rates = SourcePiece(label:"Accounts", text:"""
+        The first shop sold 25 bicycles from the old warehouse in June.
+        The second shop sold another 25 bicycles from the new warehouse in July.
+        Together those two shops sold a total of 50 bicycles over the summer.
+        The owner calculated that the first shop accounted for 50 percent of sales.
+        """)
+        let worked = try await Writer.write(sources:[rates], options:a) { _ in }
+        let workedChecks = ClaimReview.review(worked.sections[0],in:[rates])
+        precondition(workedChecks.first?.first?.kind == .commentary)
+        precondition(workedChecks.joined().allSatisfy { $0.kind != .unsupported })
         precondition(SourcePiece(label:"test.png · p. 56",text:"").scanNumber==56)
         print("PASS quantitative lesson preserves steps, values, units, both speakers and the original reason")
         let video=SourcePiece(label:"Test.mov · 00:00",text:"[On screen · 00:00] SIX LUNCH BILLS Table seven ordered oysters. Five bills of ten dollars and one of a hundred dollars. Five people are having lunch. A billionaire walks in. Suddenly, the average customer is worth millions. Five lunches at $10 each. Our 6th customer orders $100 worth of oysters. That's $150 across 6 people. The mean bill is $25. Nobody actually paid $25.")
@@ -107,6 +142,18 @@ struct WriterFixtures {
         precondition(ClaimReview.review(reading,in:[frame])[0][0].kind == .quotation)
         reading.lines[0].text = "The river moved 12 tons of sediment."
         precondition(ClaimReview.review(reading,in:[frame])[0][0].kind == .unsupported)
+        for text in ["DO NOT Apply heat to the tank.", "12:30 is the last train home.", "DO NOT Use this valve when the tank is full."] {
+            let warning = SourcePiece(label:"Notice", text:text)
+            let guided = try await Writer.write(sources:[warning],options:brief) { _ in }
+            var chapter = guided.sections[0]
+            let original = ClaimReview.review(chapter,in:[warning])[0][0]
+            precondition(original.kind == .quotation && original.statement == text)
+            chapter.lines[0].text = text.replacingOccurrences(of:"DO NOT ",with:"").replacingOccurrences(of:"12:30 ",with:"")
+            precondition(ClaimReview.review(chapter,in:[warning])[0][0].kind == .unsupported)
+        }
+        let report = SourcePiece(label:"Weather",text:"The forecast for\n2026\nwas updated.\n- 15 degrees was recorded at dawn.")
+        let weather = Writer.evidenceSentences(report).joined(separator:" ")
+        precondition(weather.contains("2026") && weather.contains("- 15 degrees"))
         for text in ["[00:12] The river moved 18 tons of sediment.",
                      "• The river moved 18 tons of sediment.",
                      "The river moved 18 tons of sedi-\nment."] {

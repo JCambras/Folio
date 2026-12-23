@@ -310,18 +310,63 @@ enum FolioAudio {
         _ = try await mix(pieces, to: url, speed: 1)
     }
 
+    // Planning revisits earlier segments before each paid request. Cache only
+    // successful scans, never a path alone. A replacement changes the inode,
+    // and editing a file then restoring its modification date changes ctime.
+    private static let checkedDurations: NSCache<NSString, NSNumber> = {
+        let cache = NSCache<NSString, NSNumber>()
+        cache.countLimit = 1_024
+        return cache
+    }()
+
+    private struct RecordingVersion: Equatable {
+        let file: String
+        let key: NSString
+
+        init(_ url: URL) throws {
+            var info = stat()
+            guard stat(url.path, &info) == 0, info.st_size > 100 else {
+                throw FolioError("No audio returned. Check your voice selection.")
+            }
+            let modified = info.st_mtimespec, changed = info.st_ctimespec
+            file = "\(info.st_dev):\(info.st_ino):\(info.st_size):\(modified.tv_sec):\(modified.tv_nsec)"
+            key = "\(file):\(changed.tv_sec):\(changed.tv_nsec)" as NSString
+        }
+    }
+
     static func checkedRecordingDuration(_ url: URL) throws -> Double {
-        guard ((try? url.resourceValues(forKeys:[.fileSizeKey]).fileSize) ?? 0) > 100,
-              let seconds = try? duration(url), seconds.isFinite, seconds > 0.04 else {
+        let version = try RecordingVersion(url)
+        if let seconds = checkedDurations.object(forKey:version.key) { return seconds.doubleValue }
+        let seconds = try validateRecording(url, version:version, cancellable:true)
+        checkedDurations.setObject(NSNumber(value:seconds),forKey:version.key)
+        return seconds
+    }
+
+    // Finish a paid reply already received, even if Stop was pressed during
+    // the write. Studio checks cancellation before the next part or the mix.
+    static func publishRecording(_ temp: URL, to destination: URL, paid: Bool) throws -> Double {
+        let version = try RecordingVersion(temp)
+        let seconds = try validateRecording(temp, version:version, cancellable:!paid)
+        guard rename(temp.path, destination.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue:errno) ?? .EIO) }
+        // A rename can change ctime. Use the version Studio will read.
+        if let published = try? RecordingVersion(destination), published.file == version.file {
+            checkedDurations.setObject(NSNumber(value:seconds),forKey:published.key)
+        }
+        return seconds
+    }
+
+    private static func validateRecording(_ url: URL, version: RecordingVersion, cancellable: Bool) throws -> Double {
+        guard let seconds = try? duration(url), seconds.isFinite, seconds > 0.04 else {
             throw FolioError("No audio returned. Check your voice selection.")
         }
-        try inspect(url, spans:[seconds])
+        try inspect(url, spans:[seconds], cancellable:cancellable)
+        guard try RecordingVersion(url) == version else { throw FolioError("The recording changed during validation.") }
         return seconds
     }
 
     // Check speech before normalization can disguise clipped or missing input.
     // Scan in 100 ms windows to keep memory bounded even for long recordings.
-    private static func inspect(_ url: URL, spans: [Double] = []) throws {
+    private static func inspect(_ url: URL, spans: [Double] = [], cancellable: Bool = true) throws {
         guard let file = try? AVAudioFile(forReading:url) else {
             throw FolioError("Cannot check the audio in \(url.lastPathComponent).")
         }
@@ -335,7 +380,7 @@ enum FolioAudio {
         var strongest = [Float](repeating:0,count:spans.count)
         var quietSeconds = 0.0
         while file.framePosition < file.length {
-            try Task.checkCancellation()
+            if cancellable { try Task.checkCancellation() }
             let remaining = file.length - file.framePosition
             try file.read(into:buffer, frameCount:AVAudioFrameCount(min(Int64(window),remaining)))
             guard buffer.frameLength > 0, let channels = buffer.floatChannelData else { break }
