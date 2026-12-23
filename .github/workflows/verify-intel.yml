@@ -1,0 +1,46 @@
+name: Temporary Intel verification
+on:
+  push:
+    branches: ['ci/folio-verify-intel']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: macos-26-intel
+    timeout-minutes: 25
+    env:
+      FOLIO_CACHE: ${{ github.workspace }}/build/modules
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Prepare Intel test environment
+        id: setup
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcrun --sdk macosx --show-sdk-version
+          mkdir -p "$FOLIO_CACHE"
+          wheel="$RUNNER_TEMP/ffmpeg.whl"
+          curl -fsSL --retry 2 -o "$wheel" https://files.pythonhosted.org/packages/da/58/87ef68ac83f4c7690961bce288fd8e382bc5f1513860fc7f90a9c1c1c6bf/imageio_ffmpeg-0.6.0-py3-none-macosx_10_9_intel.macosx_10_9_x86_64.whl
+          echo "9d2baaf867088508d4a3458e61eeb30e945c4ad8016025545f66c4b5aaef0a61  $wheel" | shasum -a 256 -c -
+          unzip -p "$wheel" 'imageio_ffmpeg/binaries/ffmpeg-*' > Assets/ffmpeg
+          chmod +x Assets/ffmpeg
+          Assets/ffmpeg -version
+          sed -i '' 's/arm64-apple/x86_64-apple/g' Tests/{check,creation,captures}.sh Tests/Scenes/render.sh
+      - name: Offline checks
+        run: bash Tests/check.sh
+      - name: Creation
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: bash Tests/creation.sh
+      - name: Capture
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: bash Tests/captures.sh
+      - name: Studio
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: bash Tests/Scenes/render.sh build/scenes studio
+      - name: Cross-compile Apple silicon app
+        if: ${{ !cancelled() && hashFiles('Tools/compile.sh') != '' }}
+        run: |
+          bash Tools/compile.sh -O -swift-version 5 -parse-as-library -target arm64-apple-macos26.0 -j 4 -module-name Folio Sources/*.swift -o "$RUNNER_TEMP/Folio"
+          lipo "$RUNNER_TEMP/Folio" -verify_arch arm64
