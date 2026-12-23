@@ -18,6 +18,7 @@ struct InputItem: Identifiable, Sendable, Codable, Equatable {
     var label:String
     var url:URL?
     var body:String?
+    var clipboardPhoto: Data?
 }
 @MainActor
 final class Deck:NSObject,ObservableObject,AVAudioPlayerDelegate {
@@ -159,7 +160,8 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
     var runner:UUID?
     var priorJacket: Jacket?
     var priorItems:[InputItem]? { willSet { priorJacket = newValue == nil ? nil : jacket } }
-    private var removedGaps = [SourcePiece]() { didSet { saveReview() } }
+    // Update both lists before the pieces observer writes their single checkpoint.
+    private var removedGaps = [SourcePiece]()
     private var brief: CreationBrief?
     var reviewRevision: UUID? { brief?.revision }
     private(set) var priorPieces: (pieces: [SourcePiece], removedGaps: [SourcePiece])?
@@ -180,22 +182,23 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
 
     func skipSource(_ index: Int) {
         rememberSources()
-        var skipped = pieces.remove(at: index)
+        var skipped = pieces[index]
         skipped.text = ""
         removedGaps.append(skipped)
+        pieces.remove(at: index)
     }
 
     func removeSource(_ index: Int) {
         rememberSources()
-        let removed = pieces.remove(at: index)
-        if removed.isGap { removedGaps.append(removed) }
+        if pieces[index].isGap { removedGaps.append(pieces[index]) }
+        pieces.remove(at: index)
     }
     var resumeAfterExplanation=false
     var asideTask:Task<Void,Never>?
     var selectedInfo=0
     var fromStudio=true
     var wasPlaying=false
-    var tempClipboard=[URL]()
+    private var defaultsAtResume: WriteOptions?
     var writeDraft = Writer.write
     var hasVoiceKey = { Eleven.hasKey }
     var acceptLength:((Double)->Bool)?
@@ -207,6 +210,20 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
     var active:Bool{!loading.isEmpty}
     var titleTime:String{seconds%60==0 ? "\(seconds/60)-minute" : stamp(Double(seconds))}
     var target:WriteOptions{
+        var result = currentOptions
+        // Keep the brief's direction unless the user edits that setting after reopening.
+        guard let initial = defaultsAtResume, let saved = brief, saved.items == items else { return result }
+        if result.style == initial.style { result.style = saved.options.style }
+        if result.level == initial.level { result.level = saved.options.level }
+        if result.solo == initial.solo { result.solo = saved.options.solo }
+        if result.hostA == initial.hostA && result.hostB == initial.hostB && result.persona == initial.persona {
+            result.hostA = saved.options.hostA
+            result.hostB = saved.options.hostB
+            result.persona = saved.options.persona
+        }
+        return result
+    }
+    private var currentOptions:WriteOptions{
         let solo=defaults.bool(forKey:"solo")
         return WriteOptions(seconds:seconds,focus:question.trimmingCharacters(in:.whitespacesAndNewlines),style:defaults.string(forKey:"style") ?? "Conversation",level:defaults.string(forKey:"level") ?? "Everyday",solo:solo,hostA:profile?.hostA ?? "Ellis",hostB:profile?.hostB ?? "June",persona:profile?.instructions ?? "",flexible:flexible)
     }
@@ -247,6 +264,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
                     page = saved.reviewing ? .sources : .create
                     note = saved.reviewing ? "Continue reviewing your sources." : "Your import was interrupted. Create to continue."
                     brief = saved
+                    defaultsAtResume = currentOptions
                 }
             }
         } catch { problem = "Could not reopen the active brief. " + error.localizedDescription }
@@ -295,12 +313,14 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         let pb=NSPasteboard.general
         if let urls=pb.readObjects(forClasses:[NSURL.self],options:[.urlReadingFileURLsOnly:true]) as? [URL],!urls.isEmpty{accept(urls);return}
         if let image=NSImage(pasteboard:pb),let bytes=image.tiffRepresentation{
-            do{let u=FileManager.default.temporaryDirectory.appendingPathComponent("Folio-"+UUID().uuidString+".tiff")
-                try bytes.write(to:u);tempClipboard.append(u);priorItems=items;items.append(InputItem(label:"Pasted photo \(items.count+1)",url:u))
-            }catch{problem=error.localizedDescription}
+            addPhoto(bytes)
             return
         }
         if let text=pb.string(forType:.string),!text.isEmpty{addText(text)}else{panel = .paste}
+    }
+    func addPhoto(_ bytes: Data) {
+        priorItems = items
+        items.append(InputItem(label:"Pasted photo \(items.count+1)", clipboardPhoto:bytes))
     }
     func addText(_ text:String){
         guard !text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else{return}
@@ -309,8 +329,8 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
     func undoMove(){
         if page == .sources, let old = priorPieces {
             rememberSources()
-            pieces = old.pieces
             removedGaps = old.removedGaps
+            pieces = old.pieces
         }
         else if let old = priorItems {
             let previous = priorJacket
@@ -320,7 +340,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         }
         objectWillChange.send()
     }
-    func shutdown(){if page == .script && current?.draft != script{_ = try? applyEdits()};deck.pause();asideTask?.cancel();task?.cancel();for u in tempClipboard{try? FileManager.default.removeItem(at:u)}}
+    func shutdown(){if page == .script && current?.draft != script{_ = try? applyEdits()};deck.pause();asideTask?.cancel();task?.cancel()}
     func keepDraft()->Bool{
         if page == .script && current?.draft != script{
             do{_ = try applyEdits()}catch{problem=error.localizedDescription;return false}
@@ -491,7 +511,11 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
             for (idx,item) in batch.enumerated().dropFirst(saved.imported){
                 try Task.checkCancellation();progress=Double(idx)/Double(batch.count)
                 let found:[SourcePiece]
-                if let url=item.url{
+                if let bytes = item.clipboardPhoto {
+                    do { found = try await Importer.readClipboardPhoto(bytes, label:item.label) }
+                    catch is CancellationError { throw CancellationError() }
+                    catch { found = [SourcePiece(label:item.label,text:"",warning:error.localizedDescription)] }
+                }else if let url=item.url{
                     do{found=try await Importer.read(url,progress:reports())}
                     catch is CancellationError{throw CancellationError()}
                     catch{found=[SourcePiece(label:item.label,text:"",warning:error.localizedDescription)]}
@@ -610,6 +634,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         let shouldReview = (brief?.review ?? (reviewPlan || defaults.bool(forKey:"review"))) ||
             (brief.map { $0.voices != RenderSettings(solo:options.solo) } ?? false)
         brief = nil
+        defaultsAtResume = nil
         selectedBook = nil
         question = ""
         previousTake = nil
