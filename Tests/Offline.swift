@@ -48,6 +48,14 @@ import Foundation
         var legacy = saved
         legacy.removeChapter(at:1)
         precondition(legacy.takeaways == ["Sediment","Ice"] && legacy.quiz == ["River?","Glacier?"])
+        var repeated = saved
+        repeated.sections[0].lines = river.lines
+        let retained = repeated.sections[0]
+        repeated.removeChapter(at:1)
+        precondition(repeated.quiz.count == 3 && Writer.isSupplement(repeated.quiz[2]))
+        repeated.removeChapter(at:1)
+        precondition(repeated.sections == [retained] && repeated.quiz.first == "River?")
+        precondition(repeated.takeaways == ["Sediment"] && !repeated.quiz.contains("Glacier?"))
         var sparse = saved
         sparse.takeaways = ["Lava"]
         sparse.quiz = ["Island?"]

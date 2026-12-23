@@ -338,8 +338,12 @@ enum SceneChecks {
         try await studio.makeScript { prompts.append($0); return false }
         guard prompts == [[gap]], studio.page == .sources, studio.pieces == [pages[0], pages[2]]
         else { throw FolioError("Removing a gap must still offer review with the exact timestamp") }
-        try await studio.makeScript { $0 == [gap] }
-        guard let draft = studio.current, let reopened = Episode.library().first(where: { $0.id == draft.id })
+        studio.start("Writing with the approved gap") {
+            try await studio.makeScript { $0 == [gap] }
+        }
+        await studio.task?.value
+        guard !studio.active, studio.problem == nil, studio.page == .script,
+              let draft = studio.current, let reopened = Episode.library().first(where: { $0.id == draft.id })
         else { throw FolioError("Missing approved draft") }
         for episode in [draft, reopened] {
             guard episode.pieces == [pages[0], pages[2]], episode.omissions == [gap],
@@ -367,8 +371,12 @@ enum SceneChecks {
             } else {
                 studio.pieces[1].text = restored
             }
-            try await studio.makeScript { _ in preconditionFailure("Resolved gaps need no confirmation") }
-            guard let saved = studio.current, saved.id != draft.id,
+            studio.start("Writing from repaired pages") {
+                try await studio.makeScript { _ in preconditionFailure("Resolved gaps need no confirmation") }
+            }
+            await studio.task?.value
+            guard !studio.active, studio.problem == nil, studio.page == .script,
+                  let saved = studio.current, saved.id != draft.id,
                   let complete = Episode.library().first(where: { $0.id == saved.id }),
                   complete.pieces.count == 3, complete.pieces[1].text.contains(restored),
                   complete.omissions == nil, complete.coverageNote == nil,
@@ -536,8 +544,11 @@ enum SceneChecks {
         try FileManager.default.createDirectory(at:opening.file.deletingLastPathComponent(),withIntermediateDirectories:true)
         try FileManager.default.copyItem(at:fixture,to:opening.file)
         guard opening.cached else { throw FolioError("Expected a cached opening for offline preview") }
-        try await local.produce(shorter,preview:true)
-        guard local.isExcerpt else { throw FolioError("Preview did not open") }
+        local.render(preview:true)
+        await local.task?.value
+        guard !local.active, local.problem == nil, local.isExcerpt else {
+            throw FolioError(local.problem ?? "Preview did not open")
+        }
         local.section = 1
         local.removeChapter()
         let edited = try local.applyEdits()
@@ -572,12 +583,12 @@ enum SceneChecks {
             try FileManager.default.copyItem(at:fixture,to:block.file)
             guard block.cached else { throw FolioError("Missing local recording fixture") }
         }
-        do {
-            try await reopened.produce(renamed,preview:false)
-            throw FolioError("Expected the overlong mix to be rejected")
-        } catch let failure as FolioError {
-            guard failure.message.contains("The mix exceeds") else { throw failure }
+        reopened.render()
+        await reopened.task?.value
+        guard !reopened.active, reopened.problem?.contains("The mix exceeds") == true else {
+            throw FolioError(reopened.problem ?? "Expected the overlong mix to be rejected")
         }
+        reopened.problem = nil
         guard renamed.previous()?.draft == original.draft else {
             throw FolioError("A rejected mix must not replace the prior edition on disk")
         }
