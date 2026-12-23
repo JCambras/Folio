@@ -11,9 +11,49 @@ import Foundation
         try await ElevenFixtures.main()
         try await recordingRoundTrip()
         try await PersonaFixtures.main()
+        try editedGuide()
         try await WriterFixtures.main()
         try await AudioFixtures.main()
         print("All offline checks passed.")
+    }
+
+    static func editedGuide() throws {
+        let river = SectionDraft(title:"Rivers",
+            lines:[SpokenLine(host:0,text:"The river carries sediment from the mountains to the ocean.")],
+            source:"R", keyIdea:"Rivers carry sediment.", recall:"What flows downstream?\nAnswer — Water")
+        let island = SectionDraft(title:"Islands",
+            lines:[SpokenLine(host:0,text:"Volcanoes form islands as lava cools under the sea.")],
+            source:"I", keyIdea:"Volcanoes can form islands.", recall:"What forms islands?\nAnswer — Volcanoes")
+        let glacier = SectionDraft(title:"Glaciers",
+            lines:[SpokenLine(host:0,text:"A glacier carves deep valleys through the rock as it moves.")],
+            source:"G", keyIdea:"Ice shapes valleys.", recall:"What freezes into ice?\nAnswer — water")
+        var draft = Draft(title:"Landforms", sections:[river,island,glacier],
+                          takeaways:["Old guide"], quiz:["Volcanoes"], notice:"")
+        draft.removeChapter(at:1)
+        let fresh = Writer.guide(for:[river,glacier])
+        precondition(draft.takeaways == ["Rivers carry sediment.","Ice shapes valleys."])
+        precondition(draft.takeaways == fresh.takeaways && draft.quiz == fresh.quiz)
+        let answers = draft.quiz.compactMap { $0.components(separatedBy:"Answer — ").last?.lowercased() }
+        precondition(answers.count == 3 && Set(answers).count == 3 && answers.first == "water")
+        precondition(!draft.quiz.joined().lowercased().contains("volcano"))
+
+        let json = """
+        {"title":"Landforms","notice":"","sections":[
+            {"title":"Rivers","lines":[],"source":"R"},
+            {"title":"Islands","lines":[],"source":"I"},
+            {"title":"Glaciers","lines":[],"source":"G"}],
+        "takeaways":["Sediment","Lava","Ice"],"quiz":["River?","Island?","Glacier?"]}
+        """
+        let saved = try JSONDecoder().decode(Draft.self,from:Data(json.utf8))
+        var legacy = saved
+        legacy.removeChapter(at:1)
+        precondition(legacy.takeaways == ["Sediment","Ice"] && legacy.quiz == ["River?","Glacier?"])
+        var sparse = saved
+        sparse.takeaways = ["Lava"]
+        sparse.quiz = ["Island?"]
+        sparse.removeChapter(at:1)
+        precondition(sparse.takeaways == ["Rivers","Glaciers"])
+        precondition(sparse.quiz.count == 2 && sparse.quiz[0].contains("Rivers") && sparse.quiz[1].contains("Glaciers"))
     }
 
     /// Use the intercepted transport from check.sh and real encoded clips.
