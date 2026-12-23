@@ -31,7 +31,7 @@ struct ReaderPane: View {
                                              showSource: { tab = .sources })
                                 .id(chapter)
                         } else {
-                            ReaderSources(section: section, pieces: episode.pieces, size: textSize)
+                            ReaderSources(section: section, pieces: episode.pieces, size: textSize, coverage: episode.coverageNote)
                                 .id(chapter)
                                 .onScrollPhaseChange { _, phase in
                                     if phase == .interacting { browsing = chapter }
@@ -306,11 +306,16 @@ private struct ReaderSources: View {
     let section: SectionDraft
     let pieces: [SourcePiece]
     let size: CGFloat
+    let coverage: String?
     @FSState private var references: [SourcePiece]?
 
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 16) {
+                if let coverage {
+                    Label(coverage, systemImage:"doc.badge.ellipsis")
+                        .font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+                }
                 if references?.isEmpty == true {
                     Text("No exact match for this chapter. Showing all episode sources.").foregroundStyle(.secondary)
                 }

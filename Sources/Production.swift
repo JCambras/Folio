@@ -33,6 +33,12 @@ struct Episode:Identifiable,Codable,Sendable {
         return older
     }
     func preserve()throws{try JSONEncoder().encode(self).write(to:archive,options:.atomic)}
+    var bookID: UUID?
+    var omissions: [String]?
+    var coverageNote: String? {
+        guard let omissions, !omissions.isEmpty else { return nil }
+        return "Partial source. Skipped " + omissions.joined(separator:", ") + "."
+    }
     var jacketID: String?
     var key:String {sample ? "sample" : (jacketID ?? id.uuidString)}
     var finished:Bool { if let file {return FileManager.default.fileExists(atPath:file.path)};return false }
@@ -43,6 +49,7 @@ struct Episode:Identifiable,Codable,Sendable {
     }
     func transcript(_ guide:Bool=false)->String{
         var lines=["# "+draft.title,"",finished ? stamp(duration)+" · "+voiceNote : "Draft · "+String(words)+" words",""]
+        if let coverageNote { lines += [coverageNote, ""] }
         if guide{
             lines += ["## What to remember"]+draft.takeaways.map{"- "+$0}+["","## Check yourself"]+draft.quiz+["","## Listening map"]
         }
@@ -114,12 +121,13 @@ struct Block:Sendable {
     var lines:[SpokenLine]
     var file:URL
     var estimate:Int
+    var reviewPriorRequest = false
     var marker:URL {file.appendingPathExtension("pending")}
     var cached:Bool {
         guard ((try? file.resourceValues(forKeys:[.fileSizeKey]).fileSize) ?? 0)>100 else{return false}
         return ((try? FolioAudio.duration(file)) ?? 0)>0.04
     }
-    var uncertain:Bool { !cached && (FileManager.default.fileExists(atPath:marker.path) || FileManager.default.fileExists(atPath:file.path)) }
+    var uncertain:Bool { !cached && (reviewPriorRequest || FileManager.default.fileExists(atPath:marker.path) || FileManager.default.fileExists(atPath:file.path)) }
 }
 enum Producer {
     static func chunks(_ lines:[SpokenLine],limit:Int=1640)->[[SpokenLine]]{
@@ -161,7 +169,22 @@ enum Producer {
             }
             result += make(lines,i,folder,ep.options.solo,config)
         }
+        // Editing a line or switching voices gives the next request a new hash.
+        // Account for unresolved responses from the previous plan in this episode.
+        if config.paid && needsBillingReview(in:folder) {
+            for i in result.indices { result[i].reviewPriorRequest = true }
+        }
         return result
+    }
+    private static func needsBillingReview(in folder:URL) -> Bool {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath:folder.path) else { return false }
+        guard let files = try? fm.contentsOfDirectory(at:folder,includingPropertiesForKeys:nil) else { return true }
+        return files.contains { url in
+            guard url.lastPathComponent.hasSuffix(".mp3.pending") else { return false }
+            let prior = Block(section:0, lines:[], file:url.deletingPathExtension(), estimate:0)
+            return !prior.cached
+        }
     }
     private static func make(_ lines:[SpokenLine],_ index:Int,_ folder:URL,_ solo:Bool,_ config:RenderSettings)->[Block]{
         chunks(lines).map{ group in
@@ -194,13 +217,19 @@ enum Producer {
         let urls=blocks.map(\.file)
         let ext=config.paid ? "mp3" : FolioAudio.preferredExtension
         let audio=ep.dir.appendingPathComponent(UUID().uuidString+"."+ext)
+        var accepted = false
+        defer { if !accepted { try? FileManager.default.removeItem(at: audio) } }
         let estimated=urls.reduce(0){$0+((try? FolioAudio.duration($1)) ?? 0)}
-        let diff=estimated/Double(max(1,ep.options.seconds))
-        let speed=(ep.sample || estimated==0 || diff<0.82 || diff>1.18) ? 1.0 : min(1.08,max(0.92,diff))
+        // Leave room for MP3 frame padding, then measure the actual output.
+        let diff=estimated/max(0.5, ep.options.limit - 0.35)
+        let speed = ep.sample ? 1.0 : min(1.08, max(1.0, diff))
         let lengths=try await FolioAudio.mix(urls,to:audio,speed:speed,music:!ep.sample && UserDefaults.standard.bool(forKey:"music"))
         guard lengths.count==blocks.count else{throw FolioError("Audio chapters didn’t align. Please try mixing again.")}
-        let seconds=(try? FolioAudio.duration(audio)) ?? lengths.reduce(0,+)
+        let seconds=try FolioAudio.duration(audio)
         guard seconds>0 else{throw FolioError("The mixed episode was empty. Your sections are saved.")}
+        if !ep.sample && seconds > ep.options.limit {
+            throw FolioError("The mix exceeds " + stamp(ep.options.limit) + ". Shorten the script or choose a longer cut. Your sections are saved.")
+        }
         let scale=seconds/max(lengths.reduce(0,+),0.1)
         var marks=[Double](),pos=0.0
         for (b,l) in zip(blocks,lengths){
@@ -208,6 +237,8 @@ enum Producer {
             pos += l*scale
         }
         out.marks=marks;out.duration=seconds;out.filename=audio.lastPathComponent;out.position=0;out.voiceNote=config.name
+        try Task.checkCancellation()
+        accepted = true
         return out
     }
 }

@@ -5,7 +5,7 @@ import SwiftUI
 /// episodes and credentials. No screenshots of the Mac desktop are taken.
 @main @MainActor
 enum SceneChecks {
-    static let scenes = ["studio", "loaded", "hosts", "player", "reader", "library", "options"]
+    static let scenes = ["studio", "ask", "bookshelf", "loaded", "hosts", "player", "reader", "library", "options"]
     static let tabs = ["reader":"Transcript", "guide":"Guide", "sources":"Sources", "chapters":"Chapters"]
     static let sizes = [(1110, 738), (800, 628)]
 
@@ -124,14 +124,38 @@ enum SceneChecks {
                     if scene == "browsing" { vm.openEpisodes() }
                     vm.deck.peaks = peaks
                 }
-            case "player", "reader", "guide", "sources", "chapters": vm.page = .play
+            case "player", "reader", "guide", "sources", "chapters":
+                if scene == "player" {
+                    // The accessibility slider can update while the player is being unloaded.
+                    vm.closePlayer()
+                    vm.page = .play
+                    let empty = RootView(vm:vm).frame(width:800,height:628)
+                    try await capture(empty, size:NSSize(width:800,height:628),
+                                      destination:out.appendingPathComponent("stopped.png"), settle:.milliseconds(120))
+                    print("PASS stopped player tolerates a zero-duration timeline")
+                }
+                vm.pick(demo)
+                guard vm.page == .play, vm.deck.duration > 0 else { throw FolioError("Could not reopen recording") }
+                vm.deck.seek(37)
+                vm.deck.peaks = peaks
             case "script": vm.page = .script
+            case "ask": vm.openQuestion()
+            case "bookshelf":
+                for name in ["The Time Machine","The Great Gatsby","The Art of Noticing","A Room of One’s Own","The Hidden Life of Trees"] {
+                    try vm.confirmBook(title:name,author:"Sample book")
+                }
+                if let book = vm.shelf?.books.first {
+                    vm.library[0].bookID = book.id
+                    vm.library[1].bookID = book.id
+                }
+                vm.openBookshelf()
             case "library", "welcome": vm.page = .library
             case "working": vm.page = .script; vm.loading = "Recording part 2 of 3"; vm.progress = 0.5
             default: vm.page = .create
             }
             let seeds: [String]
             switch scene {
+            case "ask": seeds = ["press/1/ask"]
             case "browsing", "library": seeds = vm.library.map(\.key)
             case "loaded", "cover", "docked": seeds = Jacket.labels.indices.map { vm.jacket.key(for: $0) }
             case "script", "options", "hosts", "host-start": seeds = []
@@ -211,8 +235,34 @@ enum SceneChecks {
 
     static func verifyStudio(_ sample: Episode, out: URL) async throws {
         let local = Studio()
-        local.defaults.set(true,forKey:"review")
+        local.defaults.set(false,forKey:"review")
         defer { local.defaults.set(false,forKey:"review") }
+        guard local.page == .create else { throw FolioError("Folio should open in Studio") }
+        local.seconds = 300
+        local.openBookshelf()
+        guard local.page == .bookshelf else { throw FolioError("Missing Bookshelf") }
+        local.bookMatches = [
+            BookMatch(title:"The Time Machine",author:"H. G. Wells",confidence:0.96,include:true),
+            BookMatch(title:"Unknown spine",confidence:0.3,include:false)
+        ]
+        local.saveMatches()
+        guard let book = try Bookshelf().books.first, local.shelf?.books == [book],
+              book.title == "The Time Machine" else { throw FolioError("Only confirmed titles belong on a shelf") }
+        print("PASS confirmed books persist and skipped titles stay off the shelf")
+        local.plan(book:book)
+        guard local.page == .create, local.items.isEmpty, local.library.isEmpty,
+              local.selectedBook?.id == book.id, local.target.seconds == 300 else {
+            throw FolioError("A title alone should open a plan and never supply evidence")
+        }
+        local.openQuestion()
+        guard local.page == .ask else { throw FolioError("Ask Folio should be optional") }
+        local.plan(question:"  Why do averages mislead?  ")
+        local.flexible = true
+        guard local.page == .create, local.target.focus == "Why do averages mislead?",
+              local.target.limit == 360, local.selectedBook == book, local.items.isEmpty, local.reviewPlan else {
+            throw FolioError("Ask Folio must keep the chosen book and time without treating the question as evidence")
+        }
+        print("PASS Studio → Bookshelf → Studio retains the clock without making up a source")
         local.addText("# A different kind of average\n\n" + sample.pieces[0].text)
         precondition(local.jacketTitle == "A different kind of average")
         local.jacket.title = "  Measuring the middle  "
@@ -233,9 +283,28 @@ enum SceneChecks {
         local.undoMove()
         precondition(local.jacket.key == originalKey && local.jacketTitle == "Measuring the middle")
         local.seconds = 60
-        local.pieces = sample.pieces
-        try await local.makeScript()
+        let missing = SourcePiece(label:"pages.mp4 · 00:02",text:"",warning:"Unreadable frame")
+        local.pieces = sample.pieces + [missing]
+        try await local.makeScript(confirmOmission: { _ in false })
+        guard local.library.isEmpty, local.pieces.last == missing else { throw FolioError("Review must preserve the gap and pause writing") }
+        local.start("Writing from approved pages") {
+            try await local.makeScript(confirmOmission: { $0 == 1 })
+        }
+        await local.task?.value
         let saved = Episode.library()
+        guard local.page == .script, !local.reviewPlan, local.current?.finished == false else {
+            throw FolioError("An Ask Folio plan pauses at the outline before recording and leaves the next plan alone")
+        }
+        guard let first = saved.first, first.pieces == sample.pieces,
+              first.transcript().contains(missing.label), first.transcript(true).contains(missing.label) else {
+            throw FolioError("A skipped page must be disclosed, never cited as evidence")
+        }
+        print("PASS approved gaps persist in the transcript and guide, outside the evidence")
+        guard saved.first?.bookID == book.id, saved.first?.options.focus == "Why do averages mislead?",
+              saved.first?.options.flexible == true, local.selectedBook == nil, local.target.focus.isEmpty else {
+            throw FolioError("The question and book belong to the saved episode, not the next one")
+        }
+        print("PASS Ask Folio and Bookshelf feed a single saved brief in Studio")
         precondition(saved.first?.draft.title == "Measuring the middle" && saved.first?.key == originalKey)
         precondition(local.items.isEmpty && local.jacket.customTitle.isEmpty)
         let legacy = try JSONDecoder().decode(Episode.self,from:JSONEncoder().encode(sample))
@@ -244,6 +313,51 @@ enum SceneChecks {
         precondition(TimelineScale.time(at: 250, width: 400, duration: 100) == 62.5)
         precondition(TimelineScale.time(at: 410, width: 400, duration: 100) == 100)
         precondition(TimelineScale.chapter(at: 54, marks: [0,30,54]) == 2)
+        var original = sample
+        original.sample = false
+        original.bookID = book.id
+        original.options.focus = "Why do averages mislead?"
+        try local.retain(original)
+        local.script = original.draft
+        local.script.sections[0].lines[0].text = "Keep my edited opening."
+        var expected = local.script
+        local.section = 1
+        local.regenerate()
+        await local.task?.value
+        guard local.script.sections[1] != expected.sections[1] else {
+            throw FolioError(local.problem ?? "New take did not replace the second chapter")
+        }
+        local.section = 2
+        local.script.sections[2].title = "Keep my edited closing."
+        expected.sections[2].title = local.script.sections[2].title
+        local.undoScript()
+        guard local.script == expected, local.section == 1, local.current?.draft == original.draft,
+              local.current?.finished == true else {
+            throw FolioError("Undoing a new take must preserve other edits and the saved mix")
+        }
+        local.undoScript()
+        guard local.script == original.draft, !local.canUndoScript else {
+            throw FolioError("The next Undo must return to the saved draft without stale history")
+        }
+        print("PASS Undo reverts just the new take before reverting unsaved edits")
+        local.section = 1
+        local.removeChapter()
+        let shorter = try local.applyEdits()
+        guard shorter.draft.sections == [sample.draft.sections[0], sample.draft.sections[2]],
+              !shorter.draft.takeaways.contains(sample.draft.takeaways[1]),
+              !shorter.draft.quiz.contains(sample.draft.quiz[1]),
+              !shorter.finished, shorter.previous()?.finished == true,
+              shorter.previous()?.draft == original.draft else { throw FolioError("Edits damaged the prior recording or guide") }
+        local.undoScript()
+        guard local.current?.finished == true, local.script == original.draft else { throw FolioError("Undo must restore the recording") }
+        local.recut(60)
+        await local.task?.value
+        guard let cut = local.current, cut.id != original.id, cut.bookID == book.id,
+              cut.options.focus == original.options.focus, cut.options.seconds == 60,
+              Episode.library().contains(where:{ $0.id == original.id && $0.finished }) else {
+            throw FolioError("Creating a shorter edition must keep the original available")
+        }
+        print("PASS chapter removal updates the guide, Undo restores audio, and a new cut preserves the original")
         let png = out.appendingPathComponent("sample-cover.png")
         try await CoverExport.write(sample, audio: false, to: png)
         let dimensions = NSBitmapImageRep(data: try Data(contentsOf:png))

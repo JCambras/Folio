@@ -8,8 +8,7 @@ enum ReaderIndex {
 
     /// Sources are chapter references. They do not imply a line-by-line citation.
     static func references(for chapter: SectionDraft, in pieces: [SourcePiece]) -> [SourcePiece] {
-        let names = Set(chapter.source.components(separatedBy: " | "))
-        return pieces.filter { names.contains($0.label) }
+        chapter.references(in: pieces)
     }
 
     /// Chapter starts come from the mix. In between them, estimate speaker turns
