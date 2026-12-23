@@ -107,6 +107,23 @@ struct WriterFixtures {
         precondition(ClaimReview.review(reading,in:[frame])[0][0].kind == .quotation)
         reading.lines[0].text = "The river moved 12 tons of sediment."
         precondition(ClaimReview.review(reading,in:[frame])[0][0].kind == .unsupported)
+        for text in ["[00:12] The river moved 18 tons of sediment.",
+                     "• The river moved 18 tons of sediment.",
+                     "The river moved 18 tons of sedi-\nment."] {
+            let source = SourcePiece(label:"Notes", text:text)
+            let draft = try await Writer.write(sources:[source],options:brief) { _ in }
+            let claim = ClaimReview.review(draft.sections[0],in:[source])[0][0]
+            precondition(claim.kind == .quotation && claim.statement == "The river moved 18 tons of sediment.")
+        }
+        let prefix = Array(repeating:"sediment",count:78).joined(separator:" ")
+        let tail = "the river moved 18 tons."
+        let long = SourcePiece(label:"Transcript",text:prefix + " " + tail)
+        let split = SectionDraft(title:"River",lines:[prefix,tail,"the river moved 19 tons."].map {
+            SpokenLine(host:0,text:$0)
+        },source:long.label,passageIDs:[long.passageID!])
+        let checks = ClaimReview.review(split,in:[long])
+        precondition(checks[0][0].kind == .quotation && checks[1][0].kind == .quotation)
+        precondition(checks[2][0].kind == .unsupported)
         let single = try await Writer.write(sources:[SourcePiece(label:"Page 2",text:"Frozen water expands. This can crack a pipe when the weather turns cold.")],options:a) {_ in }
         precondition(!single.notice.isEmpty)
         do { _ = try await Writer.write(sources:[],options:a){_ in}; fatalError() } catch is FolioError {}

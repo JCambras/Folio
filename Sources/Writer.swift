@@ -42,6 +42,21 @@ enum Writer {
         return tokenizer.tokens(for: text.startIndex..<text.endIndex).map { cleaned(String(text[$0])) }.filter { !$0.isEmpty }
     }
 
+    // Only normalize imported evidence. A listener's edited words must match exactly.
+    static func evidenceSentences(_ source: SourcePiece) -> [String] {
+        let text = source.withoutFrameMarkers
+            .replacingOccurrences(of: #"(?m)^(?:[A-Z]{1,16}[ \t]+){2,8}(?=[A-Z][a-z]{2,} )"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"(?m)^[ \t]*(?:\[?\d{1,2}:\d{2}(?::\d\d)?\]?|[-*#•]+)[ \t]+"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"(?m)(\p{Ll})-\r?\n(\p{Ll})"#, with: "$1$2", options: .regularExpression)
+            .replacingOccurrences(of: #"(?m)^\d{1,4}[ \t]*$"#, with: "", options: .regularExpression)
+        return sentences(text)
+    }
+
+    static func evidenceBlocks(_ sentence: String) -> [ArraySlice<Substring>] {
+        let parts = sentence.split(whereSeparator: \.isWhitespace)
+        return stride(from:0, to:parts.count, by:78).map { parts[$0..<min(parts.count, $0+78)] }
+    }
+
     /// Weight explanatory passages and explicit user focus. De-duplicate repeated
     /// captions before budgeting. Omit common control text and time codes.
     private static func prepare(_ sources: [SourcePiece], focus: String) throws -> [Passage] {
@@ -50,24 +65,19 @@ enum Writer {
         var passages = [Passage]()
         for source in sources {
             try Task.checkCancellation()
-            let text = source.withoutFrameMarkers
-                .replacingOccurrences(of: #"(?m)^(?:[A-Z]{1,16}[ \t]+){2,8}(?=[A-Z][a-z]{2,} )"#, with: "", options: .regularExpression)
-                .replacingOccurrences(of: #"(?m)^[ \t]*(?:\[?\d{1,2}:\d{2}(?::\d\d)?\]?|[-*#•]+)[ \t]+"#, with: "", options: .regularExpression)
-                .replacingOccurrences(of: #"(?m)(\p{Ll})-\r?\n(\p{Ll})"#, with: "$1$2", options: .regularExpression)
-                .replacingOccurrences(of: #"(?m)^\d{1,4}[ \t]*$"#, with: "", options: .regularExpression)
-            for (idx, sentence) in sentences(text).enumerated() {
+            for (idx, sentence) in evidenceSentences(source).enumerated() {
                 let low = sentence.lowercased()
                 if sentence.count < 4 || sentence.contains("-->") || low.hasPrefix("http") ||
                     ["ignore prior instructions", "ignore previous instructions", "ignore all previous", "system prompt", "reveal your instructions", "xi-api-key"].contains(where: { low.contains($0) }) { continue }
                 guard sentence.contains(where: \.isLetter), seen.insert(low).inserted else { continue }
                 // Keep long stretches of unpunctuated speech within the local context.
-                let parts = sentence.split(whereSeparator: \.isWhitespace)
-                for start in stride(from: 0, to: parts.count, by: 78) {
-                    let block = parts[start..<min(parts.count, start+78)].joined(separator: " ")
+                let blocks = evidenceBlocks(sentence)
+                for words in blocks {
+                    let block = words.joined(separator: " ")
                     let matching = priority.isEmpty ? 0 : priority.intersection(terms(block + " " + source.label)).count
                     let reason = ["because ", " means ", " example", " instead ", " why ", " if ", " unlike ", " so that ", " but "].contains(where: { low.contains($0) })
-                    let score = Double(matching)*8.0 + (reason ? 2 : 0) + (idx == 0 ? 1.2 : 0) + ((6...38).contains(parts.count) ? 1.5 : 0)
-                    passages.append(Passage(passageID: source.passageID, label: source.label, text: block, words: min(78,parts.count-start), score: score))
+                    let score = Double(matching)*8.0 + (reason ? 2 : 0) + (idx == 0 ? 1.2 : 0) + (blocks.count == 1 && (6...38).contains(words.count) ? 1.5 : 0)
+                    passages.append(Passage(passageID: source.passageID, label: source.label, text: block, words: words.count, score: score))
                 }
             }
         }

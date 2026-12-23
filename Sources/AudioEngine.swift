@@ -310,6 +310,15 @@ enum FolioAudio {
         _ = try await mix(pieces, to: url, speed: 1)
     }
 
+    static func checkedRecordingDuration(_ url: URL) throws -> Double {
+        guard ((try? url.resourceValues(forKeys:[.fileSizeKey]).fileSize) ?? 0) > 100,
+              let seconds = try? duration(url), seconds.isFinite, seconds > 0.04 else {
+            throw FolioError("No audio returned. Check your voice selection.")
+        }
+        try inspect(url, spans:[seconds])
+        return seconds
+    }
+
     // Check speech before normalization can disguise clipped or missing input.
     // Scan in 100 ms windows to keep memory bounded even for long recordings.
     private static func inspect(_ url: URL, spans: [Double] = []) throws {
