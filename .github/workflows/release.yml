@@ -1,0 +1,56 @@
+# After a successful Mac build of main, refresh the unpublished draft release. Nothing here publishes.
+name: Draft release
+on:
+  workflow_run:
+    workflows: ['Mac studio']
+    types: [completed]
+  pull_request:
+    paths:
+      - 'Info.plist'
+      - 'Folio-Quick-Start.html'
+      - 'docs/release-notes/**'
+      - 'Tools/draft-release.sh'
+      - 'Tests/draft-release.sh'
+      - '.github/workflows/release.yml'
+permissions:
+  contents: read
+jobs:
+  check:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash Tests/draft-release.sh
+  draft:
+    if: >-
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event != 'pull_request' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency: folio-draft-release
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BUILD: ${{ github.event.workflow_run.id }}
+      COMMIT: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - name: Prepare the draft
+        run: |
+          if [[ ! -f Tools/draft-release.sh ]]; then
+            echo 'This build is from before Folio had draft releases.'
+            exit 0
+          fi
+          gh run download "$BUILD" --name Folio-Mac --dir build
+          bash Tools/draft-release.sh build/Folio.dmg "$COMMIT"
