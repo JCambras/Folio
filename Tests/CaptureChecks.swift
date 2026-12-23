@@ -52,6 +52,10 @@ import CoreText
             try image(["Water flows", "from hills", "to streams", "and rivers", "44"],
                       root.appendingPathComponent("page-7.png"),
                       facing:["Wild birds", "fly south", "in late fall", "for warmth", "45"])
+            for (index, reading) in [20, 30].enumerated() {
+                try image(["The tank reached \(reading) degrees.", "The valve stayed closed.", "46"],
+                          root.appendingPathComponent("page-\(index + 8).png"))
+            }
             let encode = Process()
             encode.executableURL = MediaTool.url
             encode.arguments = ["-nostdin","-loglevel","error","-framerate","1/2","-i",root.appendingPathComponent("page-%d.png").path,
@@ -60,7 +64,7 @@ import CoreText
             encode.waitUntilExit()
             guard encode.terminationStatus == 0 else { throw FolioError("Unable to make the test movie") }
             let pieces = try await Importer.read(movie) { _ in }
-            guard pieces.count == 8, pieces[0].text.localizedCaseInsensitiveContains("soup"),
+            guard pieces.count == 10, pieces[0].text.localizedCaseInsensitiveContains("soup"),
                   pieces[1].text.isEmpty, !pieces[1].warning.isEmpty, pieces[2].text.localizedCaseInsensitiveContains("ice")
             else { throw FolioError("A silent page turn must keep two distinct pages and an unreadable span. Received \(pieces.map(\.label))") }
             guard pieces[3].text.contains("41"), pieces[4].text.contains("42"),
@@ -78,7 +82,10 @@ import CoreText
                   !pieces[7].text.localizedCaseInsensitiveContains("streams") else {
                 throw FolioError("Facing pages must remain separate, in left-to-right reading order")
             }
-            print("PASS silent video keeps numbered pages in order and one replaceable gap")
+            guard pieces[8].text.contains("20 degrees"), pieces[9].text.contains("30 degrees") else {
+                throw FolioError("Keep both measurements when the same numbered slide changes.")
+            }
+            print("PASS silent video keeps numbered pages in order, changes in measurements and one replaceable gap")
         } catch {
             FileHandle.standardError.write(Data("FAIL \(error.localizedDescription)\n".utf8))
             exit(1)
