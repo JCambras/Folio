@@ -158,7 +158,7 @@ struct BookReview: View {
                                 TextField("Title",text:$candidate.title)
                                 TextField("Author (optional)",text:$candidate.author)
                             }
-                            if candidate.confidence < 0.85 {
+                            if candidate.isLowConfidence {
                                 Image(systemName:"exclamationmark.circle").foregroundStyle(Color.ember)
                                     .help("Check the spelling")
                             }

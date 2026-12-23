@@ -408,12 +408,25 @@ enum SceneChecks {
         local.openBookshelf()
         guard local.page == .bookshelf else { throw FolioError("Missing Bookshelf") }
         local.bookMatches = [
-            BookMatch(title:"The Time Machine",author:"H. G. Wells",confidence:0.96,include:true),
-            BookMatch(title:"Unknown spine",confidence:0.3,include:false)
+            BookMatch(title:"The Time Machlne",confidence:0.8499),
+            BookMatch(title:"The Invisible Man",confidence:0.85),
+            BookMatch(title:"The War of the Worlds",confidence:0.8501)
         ]
+        guard local.bookMatches.map(\.include) == [false, true, true],
+              local.bookMatches.map(\.isLowConfidence) == [true, false, false] else {
+            throw FolioError("Only matches below 85% should start unchecked with a warning")
+        }
+        local.bookMatches[0].include = true
+        local.bookMatches[0].title = "The Time Machine"
+        local.bookMatches[0].author = "H. G. Wells"
+        local.bookMatches[1].include = false
+        local.bookMatches[2].include = false
         local.saveMatches()
-        guard let book = try Bookshelf().books.first, local.shelf?.books == [book],
-              book.title == "The Time Machine" else { throw FolioError("Only confirmed titles belong on a shelf") }
+        let savedShelf = try Bookshelf()
+        guard let book = savedShelf.books.first, savedShelf.books == [book], local.shelf?.books == [book],
+              book.title == "The Time Machine", book.author == "H. G. Wells" else {
+            throw FolioError("Only the corrected, selected title should survive reopening")
+        }
         print("PASS confirmed books persist and skipped titles stay off the shelf")
         local.plan(book:book)
         guard local.page == .create, local.items.isEmpty, local.library.isEmpty,

@@ -42,7 +42,7 @@ enum Importer {
                   seen.insert(text.lowercased()).inserted else { return nil }
             let parts = text.components(separatedBy:" — ")
             return BookMatch(title:parts[0],author:parts.count == 2 ? parts[1] : "",
-                             confidence:line.confidence,include:line.confidence >= 0.85)
+                             confidence:line.confidence)
         }
         guard !matches.isEmpty else { throw FolioError("No clear spines found. Try a closer photo, or add a title by hand.") }
         return Array(matches.prefix(80))
