@@ -33,6 +33,16 @@ enum FolioAudio {
         throw FolioError("The audio in \(url.lastPathComponent) is missing or unreadable. Recreate this section.")
     }
 
+    /// A gapless decoder may omit MP3 priming and padding. Count every audio
+    /// frame in the exported master, even on Macs that hide these samples.
+    static func encodedDuration(_ url: URL) throws -> Double {
+        let decoded = try duration(url)
+        guard url.pathExtension.lowercased() == "mp3" else { return decoded }
+        let data = try Data(contentsOf:url,options:.mappedIfSafe)
+        guard let stream = mpegInfo(data) else { throw FolioError("Unable to verify the complete MP3.") }
+        return max(decoded,stream.seconds)
+    }
+
     private struct MPEG {
         var seconds: Double = 0
         var payload = 0

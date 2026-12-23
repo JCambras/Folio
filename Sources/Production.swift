@@ -140,6 +140,14 @@ struct Block:Sendable {
     }
     var uncertain:Bool { !cached && (reviewPriorRequest || FileManager.default.fileExists(atPath:marker.path) || FileManager.default.fileExists(atPath:file.path)) }
 }
+struct MixOverrun: LocalizedError {
+    let seconds: Double
+    let limit: Double
+    var errorDescription: String? {
+        "The complete mix runs " + stamp(ceil(seconds)) + " rounded up. Your limit is " + stamp(limit) + ". Your recorded parts are saved."
+    }
+}
+
 enum Producer {
     static func chunks(_ lines:[SpokenLine],limit:Int=1640)->[[SpokenLine]]{
         var groups=[[SpokenLine]](),group=[SpokenLine](),count=0
@@ -158,8 +166,6 @@ enum Producer {
         flush()
         return groups
     }
-    /// The most the final mix may quicken a recording to meet its limit.
-    static let quickest = 1.08
     /// The expected length, when a paid episode is on course to miss its limit.
     /// Uses finished parts first, then the pace of these voices. Returns nil if there is nothing to go on.
     static func overrun(_ ep:Episode,_ blocks:[Block],_ config:RenderSettings)->Double? {
@@ -171,23 +177,46 @@ enum Producer {
         guard let pace = Pace.learned(config.voices) ?? measured else { return nil }
         let left = blocks.reduce(0){$0+$1.words}-spoken
         let expected = seconds+Double(left)*60/pace
-        return expected > ep.options.limit*quickest ? expected : nil
+        return expected > ep.options.limit ? expected : nil
     }
-    static func lengthWarning(_ expected:Double,_ ep:Episode,_ blocks:[Block])->(title:String,detail:String,accept:String) {
+    static func lengthWarning(_ expected:Double,_ ep:Episode,_ blocks:[Block])->(title:String,detail:String) {
         let done = blocks.filter(\.cached).count
         let basis = done == 0 ? "That’s how quickly these voices have read before. Nothing has been sent to ElevenLabs." :
             done < blocks.count ? "That’s based on the parts already recorded, which are saved. The rest hasn’t been sent to ElevenLabs." :
             "Every part is already recorded, so finishing it uses no more credits."
         return ("This episode may run "+stamp(expected),
-                "Your limit is "+stamp(ep.options.limit)+". "+basis+" Keep the script to trim it or remove a chapter.",
-                "Let it run "+stamp(expected))
+                "Your limit is "+stamp(ep.options.limit)+". "+basis)
     }
-    /// The listener agreed to a longer episode, so make room for what was recorded.
-    static func allowed(_ ep:Episode,_ blocks:[Block])->Episode {
-        let length = blocks.reduce(0){$0+((try? FolioAudio.duration($1.file)) ?? 0)}
-        var longer = ep
-        if length > ep.options.limit-1 { longer.options.seconds = Int(length.rounded(.up))+1 }
-        return longer
+
+    /// Suggest one named cut for review. Keep the opening and ending intact.
+    static func shorterDraft(_ original: Draft, protecting authored: [String] = []) -> (draft: Draft, removal: String)? {
+        var draft = original
+        let protected = authored.map { $0.trimmingCharacters(in:.whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        func reserved(_ line: SpokenLine) -> Bool {
+            protected.contains { line.text.localizedCaseInsensitiveContains($0) }
+        }
+        for index in draft.sections.indices.dropFirst().dropLast().reversed() {
+            let chapter = draft.sections[index]
+            guard !chapter.lines.contains(where:reserved) else { continue }
+            draft.removeChapter(at:index)
+            return (draft, "chapter “" + chapter.title + "”")
+        }
+        // Keep chapter boundaries, the key sentence and question/answer pairs.
+        // A short first chapter may leave the only secondary turn in the second.
+        for index in draft.sections.indices {
+            let chapter = draft.sections[index]
+            for turn in chapter.lines.indices.dropFirst().dropLast() {
+                let line = chapter.lines[turn]
+                guard !reserved(line), !line.text.contains("?"),
+                      !chapter.lines[turn-1].text.hasSuffix("?") else { continue }
+                if let key = chapter.keyIdea, !key.isEmpty, line.text.localizedCaseInsensitiveContains(key) { continue }
+                draft.sections[index].lines.remove(at:turn)
+                draft.sections[index].recall = nil
+                (draft.takeaways,draft.quiz) = Writer.guide(for:draft.sections)
+                return (draft, "the line “" + line.text + "”")
+            }
+        }
+        return nil
     }
     static func plan(_ ep:Episode,_ config:RenderSettings)->[Block]{
         let folder=ep.dir.appendingPathComponent("Segments")
@@ -265,16 +294,12 @@ enum Producer {
         let audio=ep.dir.appendingPathComponent(UUID().uuidString+"."+ext)
         var accepted = false
         defer { if !accepted { try? FileManager.default.removeItem(at: audio) } }
-        let estimated=urls.reduce(0){$0+((try? FolioAudio.duration($1)) ?? 0)}
-        // Leave room for MP3 frame padding, then measure the actual output.
-        let diff=estimated/max(0.5, ep.options.limit - 0.35)
-        let speed = ep.sample ? 1.0 : min(quickest, max(1.0, diff))
-        let lengths=try await FolioAudio.mix(urls,to:audio,speed:speed,music:!ep.sample && UserDefaults.standard.bool(forKey:"music"))
+        let lengths=try await FolioAudio.mix(urls,to:audio,speed:1,music:!ep.sample && UserDefaults.standard.bool(forKey:"music"))
         guard lengths.count==blocks.count else{throw FolioError("Audio chapters didn’t align. Please try mixing again.")}
-        let seconds=try FolioAudio.duration(audio)
+        let seconds=try FolioAudio.encodedDuration(audio)
         guard seconds>0 else{throw FolioError("The mixed episode was empty. Your sections are saved.")}
         if !ep.sample && seconds > ep.options.limit {
-            throw FolioError("The mix exceeds " + stamp(ep.options.limit) + ". Shorten the script or choose a longer cut. Your sections are saved.")
+            throw MixOverrun(seconds:seconds,limit:ep.options.limit)
         }
         let scale=seconds/max(lengths.reduce(0,+),0.1)
         var marks=[Double](),pos=0.0
