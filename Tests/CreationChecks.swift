@@ -12,6 +12,7 @@ import Foundation
                   ProcessInfo.processInfo.processName == "FolioCreationChecks"
             else { throw FolioError("Use Tests/creation.sh") }
             UserDefaults.standard.set(false,forKey:"useEleven")
+            try secondaryCuts()
             try await timing()
             try await duplicatePages()
             try interruptedRequest()
@@ -20,6 +21,25 @@ import Foundation
             exit(1)
         }
     }
+    static func secondaryCuts() throws {
+        var draft = Episode.demo.draft
+        let thesis = "The middle bill describes a typical order."
+        let ending = "Choose the measure that fits the question."
+        func chapter(_ lines: [String]) -> SectionDraft {
+            SectionDraft(title:"Receipts",lines:lines.map { SpokenLine(host:0,text:$0) },source:"Bills")
+        }
+        draft.sections = [chapter(["Start with six receipts.", thesis, ending])]
+        try require(Producer.shorterDraft(draft,protecting:[thesis]) == nil,
+                    "A penultimate thesis is not secondary material")
+        draft.sections.append(chapter(["A closer look.", "Here is a second example.", ending]))
+        let cut = Producer.shorterDraft(draft,protecting:[thesis])
+        try require(cut?.draft.sections == [draft.sections[0],chapter(["A closer look.", ending])],
+                    "Look in the second chapter while preserving the thesis and conclusion")
+        draft.sections[0].lines.remove(at:1)
+        try require(Producer.shorterDraft(draft)?.draft.sections[1].lines.count == 2,
+                    "A short opening does not prevent trimming another chapter")
+    }
+
     static func interruptedRequest() throws {
         let defaults = UserDefaults.standard
         defaults.set(true,forKey:"useEleven")

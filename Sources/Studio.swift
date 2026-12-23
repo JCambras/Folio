@@ -515,7 +515,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         func offerCut(_ duration:Double,_ title:String,_ detail:String) throws {
             page = .script
             note = detail + " Edit the script before recording again."
-            guard let cut = Producer.shorterDraft(ep.draft) else { throw FolioError(note) }
+            guard let cut = Producer.shorterDraft(ep.draft, protecting:[ep.options.focus]) else { throw FolioError(note) }
             let proposal = detail + " Remove " + cut.removal + " and keep the ending at the same pace? Review the draft before recording again."
             guard acceptLength?(duration) ?? check(title,proposal,"Save shorter draft",negative:"Keep script") else { return }
             script = cut.draft

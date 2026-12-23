@@ -693,9 +693,13 @@ enum SceneChecks {
             try FileManager.default.copyItem(at:fixture,to:block.file)
             guard block.cached else { throw FolioError("Missing local recording fixture") }
         }
+        var declined = false
+        reopened.acceptLength = { _ in declined = true; return false }
         reopened.render()
         await reopened.task?.value
-        guard !reopened.active, reopened.problem?.contains("The mix exceeds") == true else {
+        guard declined, !reopened.active, reopened.problem == nil,
+              reopened.note.contains("The complete mix runs"),
+              reopened.script == renamed.draft, reopened.current?.draft == renamed.draft else {
             throw FolioError(reopened.problem ?? "Expected the overlong mix to be rejected")
         }
         reopened.problem = nil

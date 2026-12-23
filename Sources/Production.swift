@@ -189,21 +189,34 @@ enum Producer {
     }
 
     /// Suggest one named cut for review. Keep the opening and ending intact.
-    static func shorterDraft(_ original: Draft) -> (draft: Draft, removal: String)? {
+    static func shorterDraft(_ original: Draft, protecting authored: [String] = []) -> (draft: Draft, removal: String)? {
         var draft = original
-        if draft.sections.count >= 3 {
-            let index = draft.sections.count - 2
-            let title = draft.sections[index].title
-            draft.removeChapter(at:index)
-            return (draft, "chapter “" + title + "”")
+        let protected = authored.map { $0.trimmingCharacters(in:.whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        func reserved(_ line: SpokenLine) -> Bool {
+            protected.contains { line.text.localizedCaseInsensitiveContains($0) }
         }
-        // With no middle chapter, suggest only a complete interior turn.
-        guard let first = draft.sections.first, first.lines.count >= 3 else { return nil }
-        let line = draft.sections[0].lines.remove(at:first.lines.count - 2)
-        draft.sections[0].keyIdea = nil
-        draft.sections[0].recall = nil
-        (draft.takeaways,draft.quiz) = Writer.guide(for:draft.sections)
-        return (draft, "the line “" + line.text + "”")
+        for index in draft.sections.indices.dropFirst().dropLast().reversed() {
+            let chapter = draft.sections[index]
+            guard !chapter.lines.contains(where:reserved) else { continue }
+            draft.removeChapter(at:index)
+            return (draft, "chapter “" + chapter.title + "”")
+        }
+        // Keep chapter boundaries, the key sentence and question/answer pairs.
+        // A short first chapter may leave the only secondary turn in the second.
+        for index in draft.sections.indices {
+            let chapter = draft.sections[index]
+            for turn in chapter.lines.indices.dropFirst().dropLast() {
+                let line = chapter.lines[turn]
+                guard !reserved(line), !line.text.contains("?"),
+                      !chapter.lines[turn-1].text.hasSuffix("?") else { continue }
+                if let key = chapter.keyIdea, !key.isEmpty, line.text.localizedCaseInsensitiveContains(key) { continue }
+                draft.sections[index].lines.remove(at:turn)
+                draft.sections[index].recall = nil
+                (draft.takeaways,draft.quiz) = Writer.guide(for:draft.sections)
+                return (draft, "the line “" + line.text + "”")
+            }
+        }
+        return nil
     }
     static func plan(_ ep:Episode,_ config:RenderSettings)->[Block]{
         let folder=ep.dir.appendingPathComponent("Segments")
