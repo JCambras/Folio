@@ -239,7 +239,50 @@ enum SceneChecks {
         }
     }
 
+    static func verifyPendingPhoto() async throws {
+        let original = Studio()
+        let bytes = Data("clipboard image fixture".utf8)
+        original.addPhoto(bytes)
+        original.create()
+        original.stop()
+        await original.task?.value
+        original.shutdown()
+        guard case .pending(let checkpoint)? = try CreationBrief.load() else {
+            throw FolioError("Missing photo checkpoint")
+        }
+        defer { try? FileManager.default.removeItem(at: CreationBrief.file) }
+        var options = checkpoint.options
+        options.hostA = "Ada"
+        options.hostB = "Max"
+        options.persona = "Use examples"
+        options.style = "Close reading"
+        options.level = "Advanced"
+        options.solo.toggle()
+        var pending = CreationBrief(items:checkpoint.items, options:options, book:nil,
+                                    jacket:checkpoint.jacket, review:true, voices:checkpoint.voices)
+        try pending.save()
+        let resumed = Studio()
+        guard resumed.items.first?.clipboardPhoto == bytes, resumed.target == options else {
+            throw FolioError("Photo and host direction must survive quitting with different defaults")
+        }
+        pending.reviewing = true
+        pending.pieces = [SourcePiece(label:"unreadable", text:"")]
+        try pending.save()
+        let review = Studio()
+        review.removeSource(0)
+        guard case .pending(let skipped)? = try CreationBrief.load(),
+              skipped.pieces.isEmpty, skipped.removedGaps == pending.pieces else {
+            throw FolioError("Removing a gap must preserve its evidence")
+        }
+        review.undoMove()
+        guard case .pending(let restored)? = try CreationBrief.load(),
+              restored.pieces == pending.pieces, restored.removedGaps.isEmpty else {
+            throw FolioError("Undo must restore the gap exactly once")
+        }
+    }
+
     static func verifyInterruptedBrief() async throws {
+        try await verifyPendingPhoto()
         let studio = Studio()
         studio.defaults.set("secret-sentinel",forKey:"apiKey")
         defer { studio.defaults.removeObject(forKey:"apiKey") }
