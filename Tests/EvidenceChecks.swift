@@ -25,6 +25,10 @@ struct EvidenceFixtures {
         check(!same(log.replacingOccurrences(of:"holds",with:"never holds")),"So is a statement turned into its opposite")
         check(!SourcePiece.sameReading("Rule for the first case x + y gives the total distance","Rule for the first case x - y gives the total distance"),
               "So is a changed equation")
+        let dose = "The usual starting dose for this patient is 5 mg taken with food 12"
+        check(!SourcePiece.sameReading(dose,dose.replacingOccurrences(of:"5 mg",with:".5 mg")) && !SourcePiece.sameReading(dose,dose.replacingOccurrences(of:"5 mg",with:"-5 mg")),
+              "A decimal point or a minus sign changes the figure")
+        check(SourcePiece.sameReading(dose,dose.replacingOccurrences(of:"5 mg",with:"5, mg")),"Punctuation after a figure does not")
         check(!same("Reactor log Nobody was near the building when the alarm began 41"),"Different prose on the same page number is kept")
     }
 
