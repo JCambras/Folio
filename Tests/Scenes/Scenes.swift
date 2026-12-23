@@ -246,7 +246,8 @@ enum SceneChecks {
             defaults.set(false,forKey:"useEleven")
             for key in ["voiceA","voiceB","creditCap"] { defaults.removeObject(forKey:key) }
         }
-        for paid in [true,false] {
+        enum Route { case typed, prefilled, ordinary }
+        for (route,paid) in [(Route.typed,true),(.typed,false),(.prefilled,true),(.ordinary,false)] {
             defaults.set(paid,forKey:"useEleven")
             let studio = Studio()
             // Offline guided reading always adds a notice, which alone would force review.
@@ -262,12 +263,26 @@ enum SceneChecks {
                 throw CancellationError() // Stop at the first request, before mixing or playback.
             }
             let question = "Why do averages mislead?"
-            studio.openQuestion()
-            studio.question = question
-            studio.home() // Add files returns to Studio before opening the picker.
+            switch route {
+            case .typed:
+                studio.openQuestion()
+                studio.question = question
+                studio.home()
+            case .prefilled:
+                studio.question = question
+                studio.openQuestion()
+                studio.home()
+            case .ordinary:
+                studio.question = question // A Studio focus alone is not an Ask Folio request.
+            }
             studio.accept([source],explicit:true)
             studio.create()
             await studio.task?.value
+            if route == .ordinary {
+                guard requests == [paid] else { throw FolioError("Studio must honor automatic recording") }
+                print("PASS ordinary Studio import records with review off")
+                continue
+            }
             guard studio.problem == nil, studio.page == .script,
                   studio.current?.options.focus == question, !studio.script.sections.isEmpty,
                   studio.script.notice.isEmpty, requests.isEmpty, studio.current?.spent == 0 else {
@@ -276,7 +291,7 @@ enum SceneChecks {
             studio.render()
             await studio.task?.value
             guard requests == [paid] else { throw FolioError("Record must start the selected voice provider") }
-            print("PASS Ask Folio → Add files waits for Record with \(paid ? "paid" : "local") voices")
+            print("PASS Ask Folio (\(route)) → Add files waits for Record with \(paid ? "paid" : "local") voices")
         }
     }
 
