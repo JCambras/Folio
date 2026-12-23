@@ -35,6 +35,10 @@ check 'A new version gets one draft with its notes, the exact commit and a clear
 try "$(draft true "$mine")"
 check 'A newer build refreshes the draft and keeps edited notes' \
   '[[ $code == 0 && "$changes" == *"release upload v9.1 "*"--clobber"* && "$changes" == *"target_commitish=newsha"* && "$changes" == *"draft=true"* && "$changes" != *notes* && "$changes" != *create* ]]'
+check 'A refresh names the version tag again, because GitHub drops a tag that is left out' '[[ "$changes" == *"tag_name=v9.1"* ]]'
+try '[{"id":7,"tag_name":"untagged-abc","name":"Folio 9.1","draft":true,"target_commitish":"oldsha","assets":['"$mine"']}]'
+check 'A draft that lost its tag is repaired before its download is replaced, never duplicated' \
+  '[[ $code == 0 && "$changes" != *create* && "$(head -1 <<< "$changes")" == *"releases/7"*"tag_name=v9.1"* && "$(tail -1 <<< "$changes")" == "release upload v9.1 "* ]]'
 try "$(draft true "$mine")" behind
 check 'Rerunning an older build leaves a newer draft alone' '[[ $code == 0 && -z "$changes" ]]'
 try "$(draft true "$mine,{\"name\":\"Folio.dmg\"}")"

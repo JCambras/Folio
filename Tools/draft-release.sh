@@ -17,7 +17,7 @@ notes="docs/release-notes/$version.md"
 tag="v$version"
 name="Folio-$version-not-notarized.dmg"
 
-found="$(gh api "repos/$repo/releases?per_page=100" --jq ".[] | select(.tag_name == \"$tag\") | [.id, .draft, .target_commitish, ([.assets[].name | select(. != \"$name\")] | length)] | @tsv")"
+found="$(gh api "repos/$repo/releases?per_page=100" --jq ".[] | select(.tag_name == \"$tag\" or (.draft and .name == \"Folio $version\")) | [.id, .draft, .target_commitish, ([.assets[].name | select(. != \"$name\")] | length)] | @tsv")"
 if [[ $(grep -c . <<< "$found") -gt 1 ]]; then echo "More than one release is named $tag. Remove the extra draft." >&2; exit 1; fi
 IFS=$'\t' read -r id draft target added <<< "$found" || true
 
@@ -34,7 +34,8 @@ cp "$image" "$stage/$name"
 if [[ -z "$id" ]]; then
     gh release create "$tag" "$stage/$name" --repo "$repo" --draft --target "$commit" --title "Folio $version" --notes-file "$notes"
 else
+    # GitHub drops the tag from a draft unless every update names it again.
+    gh api -X PATCH "repos/$repo/releases/$id" -f tag_name="$tag" -f target_commitish="$commit" -F draft=true --silent
     gh release upload "$tag" "$stage/$name" --repo "$repo" --clobber
-    gh api -X PATCH "repos/$repo/releases/$id" -f target_commitish="$commit" -F draft=true --silent
 fi
 echo "The Folio $version draft is ready to review."
