@@ -313,14 +313,35 @@ struct ClaimReview {
         case quotation = "Quotation"
         case commentary = "Commentary"
         case unsupported = "Unsupported"
+        case filler = "Remove filler"
         case paraphrase = "Paraphrase"
         case interpretation = "Interpretation"
     }
+    var blocksRecording: Bool { kind == .unsupported || kind == .filler }
     let statement: String
     let kind: Kind
     let support: SourcePiece?
     var excerpt: String? = nil
     var candidates: [Candidate] = []
+
+    private(set) var suggestion: String? = nil
+
+    // Return an editable proposal only. The revised exchange goes through
+    // the same claim and dialogue checks as any other edit.
+    static func revision(_ checks: [ClaimReview]) -> String? {
+        guard checks.contains(where: \.blocksRecording) else { return nil }
+        var result = [String]()
+        for claim in checks {
+            if claim.kind == .filler { continue }
+            if claim.kind == .unsupported {
+                guard let suggestion = claim.suggestion else { return nil }
+                result.append(suggestion)
+            } else {
+                result.append(claim.statement)
+            }
+        }
+        return result.joined(separator:" ")
+    }
 
     struct Candidate {
         let piece: SourcePiece
@@ -363,6 +384,9 @@ struct ClaimReview {
         }
         return section.lines.map { line in
             sentences(line.text).map { statement in
+                if Writer.dialogueText(statement).isEmpty {
+                    return ClaimReview(statement:statement, kind:.filler, support:nil)
+                }
                 if let matches = passages[statement], matches.count == 1 {
                     return ClaimReview(statement:statement, kind:.quotation, support:matches[0])
                 }
@@ -383,6 +407,20 @@ struct ClaimReview {
                             return ClaimReview(statement:statement, kind:kind, support:piece, excerpt:excerpt)
                         }
                         pending.candidates.append(candidate)
+                    }
+                }
+                // A mismatched number can never be confirmed. Offer a
+                // verbatim alternative only for a unique best match.
+                if !numbers.isEmpty {
+                    var best = 1
+                    for (excerpt, sources) in passages where sources.count == 1 && !figures(excerpt).isEmpty {
+                        let score = words.intersection(terms(excerpt)).count
+                        if score > best {
+                            pending.suggestion = excerpt
+                            best = score
+                        } else if score == best {
+                            pending.suggestion = nil
+                        }
                     }
                 }
                 return pending

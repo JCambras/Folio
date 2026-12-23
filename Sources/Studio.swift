@@ -777,9 +777,11 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
     func produce(_ ep:Episode,preview:Bool)async throws{
         for (index, chapter) in ep.draft.sections.enumerated() {
             let lines = ClaimReview.review(chapter, in:ep.pieces)
-            if let claim = lines.joined().first(where: { $0.kind == .unsupported }) {
+            for (exchange, checks) in lines.enumerated() {
+                guard let claim = checks.first(where: \.blocksRecording) else { continue }
                 section = index
-                throw FolioError("Chapter \(index+1) needs evidence before recording. Check or remove “\(claim.statement.prefix(180))” in the script.")
+                let action = claim.kind == .filler ? "Remove filler" : "Check or remove the unsupported claim"
+                throw FolioError("Chapter \(index+1) · Exchange \(exchange+1). “\(claim.statement.prefix(180))” \(action) before recording.")
             }
         }
         let cfg=RenderSettings(sample:ep.sample,solo:ep.options.solo)

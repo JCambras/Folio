@@ -581,6 +581,77 @@ enum SceneChecks {
         guard ClaimReview.review(section, in:episode.pieces)[0][0].kind == .unsupported else {
             throw FolioError("An edit must invalidate the previous review")
         }
+        let objection = "But the second observer disputed the count."
+        let notes = SourcePiece(label:"Interview", text:"Great question! " + objection)
+        episode.pieces.append(notes)
+        var revised = saved
+        revised.passageIDs?.append(notes.passageID!)
+        revised.lines.append(.init(host:1,text:"Great question! Great question! " + objection))
+        episode.draft.sections = [revised]
+        try episode.save()
+        studio.pick(episode)
+        studio.problem = nil
+        studio.render()
+        await studio.task?.value
+        guard requests == 1, studio.problem?.contains("Exchange 2") == true else {
+            throw FolioError("Even praise copied from the interview must block recording at the affected exchange")
+        }
+        revised.lines[0].text = "The southern station saw 99 birds."
+        studio.script.sections = [revised]
+        studio.problem = nil
+        studio.render(preview:true)
+        await studio.task?.value
+        guard requests == 1, studio.problem?.contains("Exchange 1") == true,
+              studio.problem?.contains("99 birds") == true else {
+            throw FolioError("An earlier confirmation authorized an edited figure")
+        }
+        let feedback = ClaimReview.review(revised, in:episode.pieces)
+        guard let correction = ClaimReview.revision(feedback[0]), correction == south.text,
+              let reply = ClaimReview.revision(feedback[1]), reply == objection else {
+            throw FolioError("Offer the matching passage and preserve the supported disagreement")
+        }
+        revised.lines[0].text = correction
+        revised.lines[1].text = reply
+        studio.problem = nil
+        studio.script.sections = [revised]
+        studio.render(preview:true)
+        await studio.task?.value
+        guard requests == 2, studio.problem == nil else { throw FolioError("Recheck the corrected script before recording") }
+
+        // Reopen a paid edition with its approved paraphrase and cached take.
+        let defaults = UserDefaults.standard
+        defaults.set(true,forKey:"useEleven")
+        defaults.set("first",forKey:"voiceA")
+        defaults.set("second",forKey:"voiceB")
+        defer {
+            defaults.set(false,forKey:"useEleven")
+            for key in ["voiceA","voiceB"] { defaults.removeObject(forKey:key) }
+        }
+        episode.draft.sections = [saved]
+        let clip = URL(fileURLWithPath:"Assets/demo-0.mp3")
+        try attachClip(clip,to:&episode)
+        let opening = Producer.plan(episode,RenderSettings(solo:episode.options.solo))[0]
+        try FileManager.default.createDirectory(at:opening.file.deletingLastPathComponent(),withIntermediateDirectories:true)
+        try FileManager.default.copyItem(at:clip,to:opening.file)
+        episode.spent = opening.estimate
+        try episode.save()
+        let reopened = Studio()
+        guard let approved = reopened.library.first(where:{ $0.id == episode.id }) else {
+            throw FolioError("The approved edition did not reopen")
+        }
+        reopened.pick(approved)
+        reopened.hasVoiceKey = { false }
+        reopened.recordBlock = { _,_,_ in requests += 1; throw CancellationError() }
+        reopened.render(preview:true)
+        await reopened.task?.value
+        guard reopened.isExcerpt, reopened.problem == nil, requests == 2,
+              let unchanged = Episode.library().first(where:{ $0.id == episode.id }),
+              unchanged.draft == approved.draft, unchanged.spent == approved.spent,
+              unchanged.finished, unchanged.file == approved.file else {
+            throw FolioError("Retrying a reviewed opening must reuse its take and leave the saved edition intact")
+        }
+        reopened.closePlayer()
+        print("PASS edited exchanges need review and approved openings reopen without another request")
         try FileManager.default.removeItem(at:episode.dir)
         print("PASS unsupported style-only figure blocks preview until corrected")
     }

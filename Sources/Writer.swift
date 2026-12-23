@@ -366,9 +366,9 @@ enum Writer {
         return !shared.isEmpty && shared.count >= min(3, words.count) && numbers(text).isSubset(of:numbers(evidence))
     }
 
-    // Edit model speech only, before speaker and timing checks. Require a full
+    // Shared by draft cleanup and final script review. Require a full
     // sentence boundary so “Exactly 12.5 liters” and quoted speech survive.
-    private static func dialogueText(_ text: String) -> String {
+    static func dialogueText(_ text: String) -> String {
         text.replacingOccurrences(
             of: #"(?i)^(?:(?:absolutely|exactly|i agree|that's right|that’s right|great question|good question|thanks for listening|let’s dive in|let's dive in|um|uh)(?:[.!]+(?: |$)|$))+"#,
             with: "", options: .regularExpression)
