@@ -66,6 +66,7 @@ enum SceneChecks {
         try await verifyClaimReview()
         try await verifyOfflineEpisode()
         try await verifyLongEpisode()
+        try await verifyBilling()
         try await verifyDeeper(demo)
         try await verifyPDFCoverage()
         try await verifyRemovedGap()
@@ -555,6 +556,101 @@ enum SceneChecks {
         try FileManager.default.removeItem(at:done.dir)
         defaults.removeObject(forKey:"lastPlayed")
         print("PASS accepting the longer length finishes the episode and asks only once")
+    }
+
+    static func verifyBilling() async throws {
+        let defaults = UserDefaults.standard
+        defaults.set(true,forKey:"useEleven")
+        defaults.set("first",forKey:"voiceA")
+        defaults.set("second",forKey:"voiceB")
+        defaults.set(1,forKey:"creditCap")
+        defer {
+            for key in ["voiceA","voiceB","creditCap","useEleven"] { defaults.removeObject(forKey:key) }
+        }
+        var episode = Episode.demo
+        episode.id = UUID()
+        episode.sample = false
+        try episode.save()
+        defer { try? FileManager.default.removeItem(at:episode.dir) }
+        let studio = Studio()
+        studio.pick(episode)
+        studio.hasVoiceKey = { true }
+        var requests = 0, estimates = [Int]()
+        studio.recordBlock = { _,_,_ in requests += 1; throw CancellationError() }
+        studio.confirmCredits = { estimates.append($0); return true }
+        studio.render(preview:true)
+        await studio.task?.value
+        guard requests == 0, studio.current?.spent == 0, studio.problem != nil else {
+            throw FolioError("Confirmation cannot override the episode limit")
+        }
+        studio.problem = nil
+        defaults.set(0,forKey:"creditCap")
+        studio.confirmCredits = { estimate in
+            estimates.append(estimate)
+            defaults.set("changed",forKey:"voiceA")
+            return true
+        }
+        studio.render(preview:true)
+        await studio.task?.value
+        guard estimates.count == 1, requests == 0, studio.current?.spent == 0 else {
+            throw FolioError("Changing voice during approval must invalidate the estimate")
+        }
+        studio.problem = nil
+        let estimate = Producer.plan(episode,RenderSettings())[0].estimate
+        studio.confirmCredits = { estimates.append($0); return true }
+        studio.render(preview:true)
+        studio.render(preview:true)
+        await studio.task?.value
+        guard requests == 1, estimates.count == 2, estimates.last == estimate,
+              let interrupted = Episode.library().first(where:{ $0.id == episode.id }),
+              interrupted.spent == estimate else {
+            throw FolioError("Save the attempted charge before dispatch and submit only once")
+        }
+        defaults.set(100_000,forKey:"creditCap")
+        defaults.set("replacement",forKey:"voiceA")
+        let reopened = Studio()
+        reopened.pick(interrupted)
+        reopened.script.sections[0].lines[0].text = "Consider a different average."
+        reopened.hasVoiceKey = { true }
+        reopened.recordBlock = studio.recordBlock
+        reopened.confirmCredits = { estimates.append($0); return false }
+        reopened.render(preview:true)
+        await reopened.task?.value
+        guard requests == 1, estimates.count == 3, reopened.current?.spent == estimate else {
+            throw FolioError("A new script or voice cannot silently retry an interrupted recording")
+        }
+        // A successful response may be lost later with the entire cache.
+        let clip = URL(fileURLWithPath:"Assets/demo-0.mp3")
+        reopened.confirmCredits = { estimates.append($0); return true }
+        reopened.recordBlock = { block,_,_ in
+            requests += 1
+            try FileManager.default.copyItem(at:clip,to:block.file)
+        }
+        reopened.render(preview:true)
+        await reopened.task?.value
+        reopened.closePlayer()
+        guard let saved = reopened.current, requests == 2, estimates.count == 4 else {
+            throw FolioError("Explicit review permits one new recording")
+        }
+        try FileManager.default.removeItem(at:saved.dir.appendingPathComponent("Segments"))
+        reopened.confirmCredits = { estimates.append($0); return false }
+        reopened.render(preview:true)
+        await reopened.task?.value
+        guard requests == 2, estimates.count == 5, reopened.current?.spent == saved.spent else {
+            throw FolioError("Losing cached audio must not silently repeat a paid request")
+        }
+        var recut = Episode(pieces:saved.pieces,options:saved.options,draft:saved.draft)
+        recut.originalID = saved.episodeID
+        try recut.save()
+        defer { try? FileManager.default.removeItem(at:recut.dir) }
+        defaults.set(saved.spent,forKey:"creditCap")
+        reopened.pick(recut)
+        reopened.render(preview:true)
+        await reopened.task?.value
+        guard requests == 2, reopened.problem != nil, estimates.count == 5 else {
+            throw FolioError("A recut must count previous attempts against the episode allowance")
+        }
+        print("PASS paid approval, changed voice, interrupted delivery, cache loss and episode cap")
     }
 
     static func verifyDeeper(_ sample: Episode) async throws {

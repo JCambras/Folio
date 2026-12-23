@@ -23,6 +23,26 @@ struct Episode:Identifiable,Codable,Sendable {
     var duration:Double=0
     var position:Double=0
     var spent:Int=0
+    // Store the plan's content hash, never script text or authentication data.
+    // The hash includes the paid provider format, model, voices and delivery notes.
+    struct Request: Codable, Sendable {
+        let segment: String
+        let credits: Int
+    }
+    var requests: [UUID:Request]?
+    var outstanding: String?
+    mutating func includeCharges(from editions: [Episode]) {
+        // Forks inherit requests. Count each attempt once across all saved cuts.
+        var attempts = requests ?? [:]
+        var legacy = 0
+        for edition in editions + [self] where edition.episodeID == episodeID {
+            let saved = edition.requests ?? [:]
+            legacy = max(legacy, edition.spent - saved.values.reduce(0) { $0 + $1.credits })
+            attempts.merge(saved) { existing,_ in existing }
+        }
+        requests = attempts
+        spent = legacy + attempts.values.reduce(0) { $0 + $1.credits }
+    }
     var answers:[String:String]=[:]
     var sample:Bool=false
     var voiceNote:String=""
@@ -221,6 +241,10 @@ struct Block:Sendable {
     var reviewPriorRequest = false
     var words:Int { lines.reduce(0){$0+Direction.spokenWords($1.text)} }
     var marker:URL {file.appendingPathExtension("pending")}
+    func markPending() throws {
+        try FileManager.default.createDirectory(at:file.deletingLastPathComponent(),withIntermediateDirectories:true)
+        try Data("Verify this request in ElevenLabs before retrying.".utf8).write(to:marker,options:.atomic)
+    }
     var cachedSeconds:Double? {
         guard ((try? file.resourceValues(forKeys:[.fileSizeKey]).fileSize) ?? 0)>100,
               let seconds = try? FolioAudio.duration(file), seconds.isFinite, seconds > 0.04 else { return nil }
@@ -371,7 +395,7 @@ enum Producer {
         let temp=b.file.deletingLastPathComponent().appendingPathComponent(UUID().uuidString+"."+b.file.pathExtension)
         defer {try? FileManager.default.removeItem(at:temp)}
         if config.paid {
-            try Data("Verify this request in ElevenLabs before retrying.".utf8).write(to:b.marker,options:.atomic)
+            if !FileManager.default.fileExists(atPath:b.marker.path) { try b.markPending() }
             try await Eleven.render(b.lines,voiceA:config.a,voiceB:config.b,solo:solo,to:temp)
         }else{
             try await FolioAudio.speak(b.lines,to:temp,rate:1)

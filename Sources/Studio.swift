@@ -701,7 +701,11 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
             try await produce(ep,preview:preview)
         }
     }
+    // Hold through the last await, including calls from another Studio window.
+    private static var recording = Set<UUID>()
     func produce(_ ep:Episode,preview:Bool)async throws{
+        guard Self.recording.insert(ep.episodeID).inserted else { return }
+        defer { Self.recording.remove(ep.episodeID) }
         for (index, chapter) in ep.draft.sections.enumerated() {
             let lines = ClaimReview.review(chapter, in:ep.pieces)
             if let claim = lines.joined().first(where: { $0.kind == .unsupported }) {
@@ -723,19 +727,27 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
             return longer
         }
         guard settled() else{return}
-        var approved=Set<URL>()
-        let pending=blocks.filter{!$0.cached && approved.insert($0.file).inserted}
-        let total=pending.reduce(0){$0+$1.estimate}
-        let uncertain=pending.contains{$0.uncertain}
+        let review = Producer.review(blocks)
+        let pending = review.pending
+        var approved = Set(pending.map(\.file))
+        let total = review.credits
+        var updated = ep
+        let editions = cfg.paid && total > 0 ? Episode.library().filter { $0.episodeID == ep.episodeID } : []
+        if !editions.isEmpty { updated.includeCharges(from:editions) }
+        let previous = Set(updated.requests?.values.map(\.segment) ?? [])
+        let uncertain = pending.contains { $0.uncertain || previous.contains($0.file.lastPathComponent) }
+            || editions.contains { $0.outstanding != nil }
         if cfg.paid && total>0 {
             guard hasVoiceKey(),!cfg.a.isEmpty,ep.options.solo || (!cfg.b.isEmpty && cfg.b != cfg.a) else{throw FolioError("Open Voices, connect your key and choose a different voice for each host.")}
-            if ep.repairedPassageID != nil || uncertain || cfg.cap==0 || ep.spent+total>cfg.cap || !ep.draft.notice.isEmpty {
+            guard cfg.cap <= 0 || (updated.spent >= 0 && updated.spent <= cfg.cap - total) else {
+                throw FolioError("This recording needs about \(total) more credits. The episode has already requested about \(updated.spent) of \(cfg.cap). Change the allowance in Voice settings or choose Mac voices.")
+            }
+            if ep.repairedPassageID != nil || uncertain || cfg.cap<=0 || !ep.draft.notice.isEmpty {
                 let context=uncertain ? "A previous request may have been billed. Check your ElevenLabs history before retrying. A retry could charge you twice.\n\n" : ""
-                let text=context+"Send the uncached script to ElevenLabs for \(cfg.name)? This step is estimated at \(total) credits. This project has already requested about \(ep.spent) credits. Your account determines the final cost. A key quota at ElevenLabs sets a firm limit."
+                let text=context+"Send the uncached script to ElevenLabs for \(cfg.name)? This step is estimated at \(total) credits. This project has already requested about \(updated.spent) credits. Your account determines the final cost. A key quota at ElevenLabs sets a firm limit."
                 guard confirmCredits?(total) ?? check(uncertain ? "Review a previous request" : "About \(total) credits",text,uncertain ? "I checked · Retry":"Generate audio",negative:"Keep script")else{return}
             }
         }
-        var updated=ep
         let room=(try? ep.dir.resourceValues(forKeys:[.volumeAvailableCapacityKey]).volumeAvailableCapacity) ?? Int.max
         let desired=min(8_000_000_000,max(35_000_000,(preview ? 60 : max(ep.options.seconds,ep.words/2))*210_000))
         if room<desired{throw FolioError("Folio needs about \(desired/1_000_000) MB free to mix this cut safely. Your script is saved.")}
@@ -745,10 +757,27 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
             if !block.cached{
                 if cfg.paid{
                     guard settled() else{return}
+                    try Task.checkCancellation()
+                    guard current?.id == ep.id, current?.draft == ep.draft, script == ep.draft,
+                          cfg == RenderSettings(sample:ep.sample,solo:ep.options.solo), hasVoiceKey() else {
+                        throw FolioError("Your script or voice settings changed. Review the new estimate before recording.")
+                    }
                     guard approved.remove(block.file) != nil else{throw FolioError("A previously cached part changed. Review the refreshed estimate before resuming.")}
-                    updated.spent+=block.estimate;try retain(updated)
+                    // Persist before crossing the provider boundary, including a
+                    // cancellation or crash before the first response is saved.
+                    try block.markPending()
+                    let segment = block.file.lastPathComponent
+                    if updated.requests == nil { updated.requests = [:] }
+                    updated.requests?[UUID()] = Episode.Request(segment:segment,credits:block.estimate)
+                    updated.outstanding = segment
+                    updated.spent += block.estimate
+                    try retain(updated)
                 }
                 try await recordBlock(block,cfg,ep.options.solo)
+                if cfg.paid && block.cached {
+                    updated.outstanding = nil
+                    try retain(updated)
+                }
             }
         }
         try Task.checkCancellation()
@@ -824,6 +853,8 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
             return
         }
         var prev=old;prev.spent=max(old.spent,current?.spent ?? 0);let other=current
+        prev.requests = current?.requests ?? prev.requests
+        prev.outstanding = current?.outstanding
         do{try other?.preserve();try retain(prev);script=prev.draft;section=0;prior=other}catch{problem=error.localizedDescription}
     }
     func regenerate(){
