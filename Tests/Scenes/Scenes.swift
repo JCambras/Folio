@@ -59,6 +59,7 @@ enum SceneChecks {
         precondition(peaks.count > 300)
         try attachClip(audio,to:&demo)
         try await verifyStudio(demo, out: out)
+        try await verifyInterruptedBrief()
         try await verifyAskImport()
         try await verifyLongEpisode()
         try await verifyDeeper(demo)
@@ -236,6 +237,70 @@ enum SceneChecks {
             try dialogue.write(to: file, atomically: true, encoding: .utf8)
             return file
         }
+    }
+
+    static func verifyInterruptedBrief() async throws {
+        let studio = Studio()
+        studio.defaults.set("secret-sentinel",forKey:"apiKey")
+        defer { studio.defaults.removeObject(forKey:"apiKey") }
+        studio.home()
+        let book = try studio.confirmBook(title:"The Sample",author:"Reader")
+        studio.plan(book:book)
+        studio.plan(question:"How do averages work?")
+        studio.seconds = 300
+        studio.flexible = true
+        studio.addText(Episode.demo.pieces[0].text)
+        studio.addText(Episode.demo.pieces[0].text) // Duplicate warning pauses at Sources.
+        studio.create()
+        studio.stop()
+        await studio.task?.value
+        let resumed = Studio()
+        guard resumed.page == .create, resumed.selectedBook == book, resumed.reviewPlan,
+              resumed.target == studio.target, resumed.items.count == 2 else {
+            throw FolioError("An interrupted import must reopen with its book, question and clock")
+        }
+        resumed.create()
+        await resumed.task?.value
+        guard resumed.page == .sources, resumed.pieces.count == 2 else {
+            throw FolioError("Resuming import must reach source review")
+        }
+        resumed.pieces[1].text = "A correction made at review."
+        let review = Studio()
+        guard review.page == .sources, review.pieces == resumed.pieces, review.reviewPlan else {
+            throw FolioError("Reopening must preserve corrected evidence")
+        }
+        let checkpoint = try Data(contentsOf:CreationBrief.file)
+        guard checkpoint.range(of:Data("secret-sentinel".utf8)) == nil else {
+            throw FolioError("The active brief included private credentials")
+        }
+        let stale = review.reviewRevision
+        review.pieces[1].text = "The final correction."
+        var writes = 0
+        var requests = 0
+        review.recordBlock = { _,_,_ in requests += 1; throw CancellationError() }
+        review.writeDraft = { _,_,_ in
+            writes += 1
+            var draft = Episode.demo.draft
+            draft.notice = ""
+            return draft
+        }
+        review.write(revision:stale)
+        await review.task?.value
+        guard writes == 0 else { throw FolioError("Stale review started a draft") }
+        let latest = review.reviewRevision
+        review.write(revision:latest)
+        review.write(revision:latest)
+        await review.task?.value
+        review.write(revision:latest)
+        await review.task?.value
+        let script = Studio()
+        guard writes == 1, requests == 0, script.page == .script,
+              script.current?.id == review.current?.id, script.current?.bookID == book.id,
+              script.current?.options == studio.target, script.current?.pieces == review.pieces else {
+            throw FolioError("One approved review must reopen exactly one draft without recording")
+        }
+        script.home()
+        print("PASS import interruption, source corrections and one current review survive reopening")
     }
 
     static func verifyAskImport() async throws {

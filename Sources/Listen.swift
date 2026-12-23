@@ -15,7 +15,8 @@ struct SourcePage:View {
                     Button("Order by page"){vm.rememberSources();vm.pieces.sort{($0.scanNumber ?? 0)<($1.scanNumber ?? 0)};index=0}
                 }
                 Button("Undo",action:vm.undoMove).disabled(vm.priorPieces==nil)
-                Button("Write episode",action:vm.write).buttonStyle(InkButton(small:true)).disabled(vm.pieces.isEmpty)
+                let revision = vm.reviewRevision
+                Button("Write episode") { vm.write(revision:revision) }.buttonStyle(InkButton(small:true)).disabled(vm.pieces.isEmpty)
             }
             Text("Correct uncertain text or replace a page. Only the text below will be used.").foregroundStyle(.secondary)
             HStack(alignment:.top,spacing:22){
