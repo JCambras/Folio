@@ -3,13 +3,18 @@ import CoreText
 
 /// Synthetic images only. No camera, accounts or user documents.
 @main enum CaptureChecks {
-    static func image(_ lines: [String], _ url: URL) throws {
+    static func image(_ lines: [String], _ url: URL, inverted: Bool = false, ink: CGFloat = 0) throws {
         let bitmap = CGContext(data:nil,width:1400,height:860,bitsPerComponent:8,bytesPerRow:0,
                                space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.noneSkipLast.rawValue)!
         bitmap.setFillColor(CGColor(gray:1,alpha:1))
         bitmap.fill(CGRect(x:0,y:0,width:1400,height:860))
+        if inverted {
+            bitmap.translateBy(x:1400,y:860)
+            bitmap.rotate(by:.pi)
+        }
         for (i,text) in lines.enumerated() {
-            let label = NSAttributedString(string:text,attributes:[.font:NSFont.systemFont(ofSize:48,weight:.semibold)])
+            let label = NSAttributedString(string:text,attributes:[.font:NSFont.systemFont(ofSize:48,weight:.semibold),
+                .foregroundColor:NSColor(white:ink,alpha:1)])
             bitmap.textPosition = CGPoint(x:80,y:730-i*112)
             CTLineDraw(CTLineCreateWithAttributedString(label),bitmap)
         }
@@ -27,12 +32,17 @@ import CoreText
             else { throw FolioError("Expected three editable spine suggestions, got \(books.map(\.title))") }
             print("PASS shelf photo yields three separate title suggestions")
             let movie = root.appendingPathComponent("pages.mp4")
+            let repeated = ["The same words appear on both pages.", "Only the printed number changes."]
             let pages = [
                 ["Why does soup cool?", "Heat moves to cooler air.", "Evaporation carries away energy.", "A wider bowl exposes more water."],
                 [],
-                ["Why does ice float?", "Frozen water has a lower density.", "An ice cube displaces water.", "The water pushes the cube upward."]
+                ["Why does ice float?", "Frozen water has a lower density.", "An ice cube displaces water.", "The water pushes the cube upward."],
+                repeated + ["41"], repeated + ["41"], repeated + ["42"],
+                ["Plants turn sunlight into energy.", "Leaves collect light for the plant.", "43"]
             ]
-            for (i, page) in pages.enumerated() { try image(page,root.appendingPathComponent("page-\(i).png")) }
+            for (i, page) in pages.enumerated() {
+                try image(page,root.appendingPathComponent("page-\(i).png"),inverted:i == 6,ink:i == 6 ? 0.82 : (i == 3 ? 0.52 : 0))
+            }
             let encode = Process()
             encode.executableURL = MediaTool.url
             encode.arguments = ["-nostdin","-loglevel","error","-framerate","1/2","-i",root.appendingPathComponent("page-%d.png").path,
@@ -41,10 +51,18 @@ import CoreText
             encode.waitUntilExit()
             guard encode.terminationStatus == 0 else { throw FolioError("Unable to make the test movie") }
             let pieces = try await Importer.read(movie) { _ in }
-            guard pieces.count == 3, pieces[0].text.localizedCaseInsensitiveContains("soup"),
+            guard pieces.count == 6, pieces[0].text.localizedCaseInsensitiveContains("soup"),
                   pieces[1].text.isEmpty, !pieces[1].warning.isEmpty, pieces[2].text.localizedCaseInsensitiveContains("ice")
             else { throw FolioError("A silent page turn must keep two distinct pages and an unreadable span. Received \(pieces.map(\.label))") }
-            print("PASS silent video keeps two distinct pages in order with a replaceable gap")
+            guard pieces[3].text.contains("41"), pieces[4].text.contains("42"),
+                  pieces[3...4].allSatisfy({ $0.text.localizedCaseInsensitiveContains("same words") })
+            else { throw FolioError("Keep consecutive numbered pages with identical prose, counting repeated views only once.") }
+            guard pieces[3].label.hasSuffix("00:08") || pieces[3].label.hasSuffix("00:09")
+            else { throw FolioError("Cite the clearer repeat at 8–9 seconds. Received \(pieces[3].label)") }
+            guard pieces[5].text.localizedCaseInsensitiveContains("sunlight"),
+                  pieces[5].text.localizedCaseInsensitiveContains("leaves")
+            else { throw FolioError("Recover upside-down, low-contrast text before review.") }
+            print("PASS silent video keeps numbered pages in order and one replaceable gap")
         } catch {
             FileHandle.standardError.write(Data("FAIL \(error.localizedDescription)\n".utf8))
             exit(1)
