@@ -237,7 +237,7 @@ enum Writer {
         let firstHost = o.solo ? 0 : (bAsks ? 1 : index%2)
         let usePrompt = target >= 30 && length(body) > 14 && selected.first?.text.last != "?"
         var lines = [SpokenLine]()
-        if usePrompt { lines.append(SpokenLine(host:firstHost,text:question)) }
+        if usePrompt { lines.append(SpokenLine(host:firstHost,text:question,studyPrompt:question)) }
         var next = usePrompt ? 1-firstHost : firstHost
         var buffer = ""
         for p in selected {
@@ -316,6 +316,7 @@ enum Writer {
                 let prompt=shift && j<=2 && index==0 ? (quick ? "Back where we started?" : "So, back where we started?") : ask
                 if used+length(prompt)<=flexible && !p.text.hasSuffix("?") && !chosen[j-1].text.hasSuffix("?") {
                     say(1-(lines.last?.host ?? role),prompt)
+                    lines[lines.count-1].studyPrompt = prompt
                     used+=length(prompt)
                 }
                 inserted=true

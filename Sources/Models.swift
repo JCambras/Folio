@@ -79,7 +79,7 @@ struct EpisodePlan: Codable, Hashable, Sendable {
     func apply(to draft: inout Draft, question: String, solo: Bool) {
         guard !draft.sections.isEmpty else { return }
         var opening = [SpokenLine]()
-        if !question.isEmpty { opening.append(.init(host:solo ? 0 : 1, text:question)) }
+        if !question.isEmpty { opening.append(.init(host:solo ? 0 : 1, text:question, studyPrompt:question)) }
         if !thesis.isEmpty { opening.append(.init(host:0, text:thesis)) }
         draft.sections[0].lines.insert(contentsOf:opening, at:0)
         if !conclusion.isEmpty {
@@ -141,6 +141,15 @@ struct SectionDraft: Codable, Hashable, Sendable {
 struct SpokenLine: Codable, Hashable, Sendable {
     var host: Int
     var text: String
+    var studyPrompt: String? = nil
+    struct Review: Codable, Hashable, Sendable {
+        enum Reading: String, Codable, Sendable { case paraphrase, interpretation }
+        let statement: String
+        let passageID: UUID
+        let excerpt: String
+        let reading: Reading
+    }
+    var reviews: [Review]? = nil
 }
 /// Everything heard in the earlier parts, so the next one can move on.
 /// Kept with the episode in case the listener deletes the earlier parts.

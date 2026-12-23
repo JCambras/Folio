@@ -674,6 +674,13 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         }
     }
     func produce(_ ep:Episode,preview:Bool)async throws{
+        for (index, chapter) in ep.draft.sections.enumerated() {
+            let lines = ClaimReview.review(chapter, in:ep.pieces)
+            if let claim = lines.joined().first(where: { $0.kind == .unsupported }) {
+                section = index
+                throw FolioError("Chapter \(index+1) needs evidence before recording. Check or remove “\(claim.statement.prefix(180))” in the script.")
+            }
+        }
         let cfg=RenderSettings(sample:ep.sample,solo:ep.options.solo)
         var blocks=Producer.plan(ep,cfg)
         guard !blocks.isEmpty else{throw FolioError("Your script has no spoken lines.")}

@@ -1,5 +1,6 @@
 import Foundation
 import CryptoKit
+import NaturalLanguage
 
 func stamp(_ seconds: Double) -> String {
     let n = max(0,Int(seconds.isFinite ? seconds.rounded() : 0))
@@ -301,5 +302,91 @@ enum Producer {
         try Task.checkCancellation()
         accepted = true
         return out
+    }
+}
+
+
+/// Match whole statements. A label, a shared number or a chapter citation
+/// alone cannot establish that someone said a particular thing.
+struct ClaimReview {
+    enum Kind: String {
+        case quotation = "Quotation"
+        case commentary = "Commentary"
+        case unsupported = "Unsupported"
+        case paraphrase = "Paraphrase"
+        case interpretation = "Interpretation"
+    }
+    let statement: String
+    let kind: Kind
+    let support: SourcePiece?
+    var excerpt: String? = nil
+    var candidates: [Candidate] = []
+
+    struct Candidate {
+        let piece: SourcePiece
+        let id: UUID
+        let excerpt: String
+        let statement: String
+        func approval(_ reading: SpokenLine.Review.Reading) -> SpokenLine.Review {
+            .init(statement:statement, passageID:id, excerpt:excerpt, reading:reading)
+        }
+    }
+
+    // Similarity suggests passages for a human to check. It never clears a
+    // claim automatically. A figure must occur in the same sentence.
+    private static func terms(_ text: String) -> Set<String> {
+        Set(text.lowercased().split { !$0.isLetter }.filter { $0.count >= 4 }.map(String.init))
+    }
+    private static func figures(_ text: String) -> [String] {
+        let pattern = #/[+−-]?\d+(?:[.,]\d+)*%?/#
+        return text.matches(of: pattern).map { String($0.output) }
+    }
+
+    private static func sentences(_ text: String) -> [String] {
+        let tokenizer = NLTokenizer(unit: .sentence)
+        tokenizer.string = text
+        return tokenizer.tokens(for: text.startIndex..<text.endIndex).map {
+            text[$0].split(whereSeparator: \.isWhitespace).joined(separator:" ")
+        }.filter { !$0.isEmpty }
+    }
+
+    static func review(_ section: SectionDraft, in pieces: [SourcePiece]) -> [[ClaimReview]] {
+        // A legacy import may have renamed the only source. Still require
+        // a full text match. Never guess when a passage ID has gone missing.
+        let evidence = section.passageIDs == nil && pieces.count == 1
+            ? pieces : section.references(in: pieces)
+        var passages = [String:[SourcePiece]]()
+        for piece in evidence where !piece.isGap {
+            for sentence in Set(sentences(piece.text)) {
+                passages[sentence, default: []].append(piece)
+            }
+        }
+        return section.lines.map { line in
+            sentences(line.text).map { statement in
+                if let matches = passages[statement], matches.count == 1 {
+                    return ClaimReview(statement:statement, kind:.quotation, support:matches[0])
+                }
+                if statement == line.studyPrompt, statement.hasSuffix("?"), figures(statement).isEmpty {
+                    return ClaimReview(statement:statement, kind:.commentary, support:nil)
+                }
+                let words = terms(statement)
+                let numbers = figures(statement)
+                var pending = ClaimReview(statement:statement, kind:.unsupported, support:nil)
+                for excerpt in passages.keys.sorted() {
+                    guard words.intersection(terms(excerpt)).count >= 2,
+                          numbers.isEmpty || numbers == figures(excerpt) else { continue }
+                    for piece in passages[excerpt] ?? [] {
+                        guard let id = piece.passageID else { continue }
+                        let candidate = Candidate(piece:piece,id:id,excerpt:excerpt,statement:statement)
+                        for review in line.reviews ?? [] where review == candidate.approval(review.reading) {
+                            let kind: Kind = review.reading == .paraphrase ? .paraphrase : .interpretation
+                            return ClaimReview(statement:statement, kind:kind, support:piece, excerpt:excerpt)
+                        }
+                        pending.candidates.append(candidate)
+                    }
+                }
+                return pending
+            }
+        }
     }
 }
