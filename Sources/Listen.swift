@@ -12,7 +12,7 @@ struct SourcePage:View {
                 Spacer()
                 Button("Back",action:vm.home)
                 if vm.pieces.count>1 && vm.pieces.allSatisfy({$0.scanNumber != nil}) {
-                    Button("Order by page"){vm.priorPieces=vm.pieces;vm.pieces.sort{($0.scanNumber ?? 0)<($1.scanNumber ?? 0)};index=0}
+                    Button("Order by page"){vm.rememberSources();vm.pieces.sort{($0.scanNumber ?? 0)<($1.scanNumber ?? 0)};index=0}
                 }
                 Button("Undo",action:vm.undoMove).disabled(vm.priorPieces==nil)
                 Button("Write episode",action:vm.write).buttonStyle(InkButton(small:true)).disabled(vm.pieces.isEmpty)
@@ -40,7 +40,7 @@ struct SourcePage:View {
                             Button{move(1)}label:{Image(systemName:"arrow.down")}.disabled(index+1>=vm.pieces.count).help("Move later")
                             Spacer()
                             Button("Replace"){vm.replaceSource(index)}
-                            Button("Remove",role:.destructive){vm.priorPieces=vm.pieces;vm.pieces.remove(at:index);index=max(0,min(index,vm.pieces.count-1))}
+                            Button("Remove",role:.destructive){vm.removeSource(index);index=max(0,min(index,vm.pieces.count-1))}
                         }
                         if !vm.pieces[index].warning.isEmpty{Text(vm.pieces[index].warning).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)}
                         TextEditor(text:Binding(get:{vm.pieces.indices.contains(index) ? vm.pieces[index].text:""},set:{if vm.pieces.indices.contains(index){vm.pieces[index].text=$0}})).font(.system(size:15)).scrollContentBackground(.hidden).insetCard(12).id(index)
@@ -49,7 +49,7 @@ struct SourcePage:View {
             }
         }.padding(30)
     }
-    func move(_ offset:Int){vm.priorPieces=vm.pieces;vm.pieces.swapAt(index,index+offset);index+=offset}
+    func move(_ offset:Int){vm.rememberSources();vm.pieces.swapAt(index,index+offset);index+=offset}
 }
 struct ScriptPage:View{
     @ObservedObject var vm:Studio
