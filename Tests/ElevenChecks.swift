@@ -1,6 +1,10 @@
 // Appended to an ephemeral, offline copy of Eleven.swift by check.sh.
 
 final class VoiceFixtureURLProtocol: URLProtocol {
+    static var cancelAfterWrite = false
+    static func afterWrite() {
+        if cancelAfterWrite { withUnsafeCurrentTask { $0?.cancel() } }
+    }
     static var responseCode=200
     static var seen: [URLRequest] = []
     static var bytes=Data([255,251]+Array(repeating:1,count:126))

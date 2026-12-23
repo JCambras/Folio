@@ -109,6 +109,10 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
     @Published var jacket = Jacket()
     @Published var items = [InputItem]() {
         didSet {
+            if !active, let saved = brief, items != saved.items {
+                do { try updateInputs(items, from:saved) }
+                catch { problem = "Could not update your saved sources. " + error.localizedDescription }
+            }
             if items.isEmpty && !oldValue.isEmpty { jacket = Jacket() }
         }
     }
@@ -182,7 +186,13 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
     var task:Task<Void,Never>?
     var runner:UUID?
     var priorJacket: Jacket?
-    var priorItems:[InputItem]? { willSet { priorJacket = newValue == nil ? nil : jacket } }
+    private var priorBrief: CreationBrief?
+    var priorItems:[InputItem]? {
+        willSet {
+            priorJacket = newValue == nil ? nil : jacket
+            priorBrief = newValue == nil ? nil : brief
+        }
+    }
     // Update both lists before the pieces observer writes their single checkpoint.
     private var removedGaps = [SourcePiece]()
     private var brief: CreationBrief?
@@ -236,7 +246,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
     var target:WriteOptions{
         var result = currentOptions
         // Keep the brief's direction unless the user edits that setting after reopening.
-        guard let initial = defaultsAtResume, let saved = brief, items.starts(with:saved.items) else { return result }
+        guard let initial = defaultsAtResume, let saved = brief else { return result }
         if result.style == initial.style { result.style = saved.options.style }
         if result.level == initial.level { result.level = saved.options.level }
         if result.solo == initial.solo { result.solo = saved.options.solo }
@@ -327,10 +337,12 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         guard !ordinary.isEmpty else{return}
         priorItems=items
         var repeats=0
+        var next=items
         for url in ordinary where url.isFileURL{
-            if items.contains(where:{$0.url==url}){repeats+=1;continue}
-            items.append(InputItem(label:url.lastPathComponent,url:url))
+            if next.contains(where:{$0.url==url}){repeats+=1;continue}
+            next.append(InputItem(label:url.lastPathComponent,url:url))
         }
+        items = next
         if repeats>0{note="Skipped \(repeats) repeated file(s)."}else{note=""}
         if page != .create{home()}
     }
@@ -360,7 +372,12 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         }
         else if let old = priorItems {
             let previous = priorJacket
+            let previousBrief = priorBrief
             priorItems = items
+            if let previousBrief {
+                do { try updateInputs(old, from:previousBrief) }
+                catch { problem = error.localizedDescription; return }
+            }
             items = old
             if let previous { jacket = previous }
         }
@@ -501,6 +518,8 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
     }
     private func saveReview() {
         guard var saved = brief, saved.reviewing else { return }
+        do { try saved.requireCurrent() }
+        catch { problem = error.localizedDescription; return }
         saved.pieces = pieces
         saved.removedGaps = removedGaps
         saved.revision = UUID()
@@ -509,19 +528,51 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         catch { problem = "Could not save your source edits. " + error.localizedDescription }
     }
 
+    private func updateInputs(_ next: [InputItem], from prior: CreationBrief) throws {
+        if let brief { try brief.requireCurrent() }
+        else if try CreationBrief.load() != nil {
+            throw FolioError("The saved project changed. Reopen it before restoring your sources.")
+        }
+        var saved = prior
+        if next.isEmpty {
+            try FileManager.default.removeItem(at:CreationBrief.file)
+        } else {
+            // Undo changes the file list. Keep subsequent review work on
+            // surviving captures, including a capture with no passages left.
+            if let current = brief, current.id == prior.id, current.revision != prior.revision,
+               current.reviewing {
+                saved = current
+                let restoring = prior.completed.subtracting(current.completed)
+                saved.importedIDs = current.completed.union(restoring)
+                saved.pieces += prior.pieces.filter { $0.captureID.map(restoring.contains) == true }
+                saved.removedGaps += prior.removedGaps.filter { $0.captureID.map(restoring.contains) == true }
+            }
+            saved.reviseInputs(next)
+            try saved.save()
+        }
+        // Publish both lists from the same checkpoint without another autosave.
+        brief = nil
+        priorPieces = nil
+        removedGaps = next.isEmpty ? [] : saved.removedGaps
+        pieces = next.isEmpty ? [] : saved.pieces
+        if !next.isEmpty { brief = saved }
+    }
+
     private func beginImport() throws {
         // Returning from Sources can change direction without changing evidence.
         // Keep the original voice snapshot so a provider change still forces review.
-        let prior = brief.flatMap { items.starts(with:$0.items) ? $0 : nil }
+        if let prior = brief, prior.items != items { try updateInputs(items, from:prior) }
+        let prior = brief
         var saved = CreationBrief(items:items, options:target, book:selectedBook, jacket:jacket,
                                   review:requiresScriptReview || prior?.review == true,
                                   voices:prior?.voices ?? RenderSettings(solo:target.solo))
         if let prior {
+            try prior.requireCurrent()
             saved.id = prior.id
             saved.imported = prior.imported
-            let appended = items.count > prior.items.count
-            saved.reviewing = prior.reviewing && !appended
-            saved.returnToReview = prior.returnToReview == true || (prior.reviewing && appended)
+            saved.importedIDs = prior.importedIDs
+            saved.reviewing = prior.reviewing
+            saved.returnToReview = prior.returnToReview
             saved.pieces = prior.pieces
             saved.removedGaps = prior.removedGaps
         }
@@ -549,8 +600,10 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
             pieces = saved.pieces
             var seen = Set(pieces.map(\.text))
             var nextOrder = ((pieces + removedGaps).compactMap(\.sourceOrder).max() ?? -1) + 1
-            for (idx,item) in batch.enumerated().dropFirst(saved.imported){
-                try Task.checkCancellation();progress=Double(idx)/Double(batch.count)
+            var completed = saved.completed
+            let inserted = batch.prefix(completed.count).contains { !completed.contains($0.id) }
+            for item in batch where !completed.contains(item.id) {
+                try Task.checkCancellation();progress=Double(completed.count)/Double(batch.count)
                 let found:[SourcePiece]
                 if let bytes = item.clipboardPhoto {
                     do { found = try await Importer.readClipboardPhoto(bytes, label:item.label) }
@@ -570,8 +623,15 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
                     pieces.append(part)
                 }
                 saved.pieces = pieces
-                saved.imported = idx + 1
-                try saved.save()
+                completed.insert(item.id)
+                saved.importedIDs = completed
+                saved.imported = completed.count
+                if inserted {
+                    saved.orderByCapture()
+                    pieces = saved.pieces
+                    removedGaps = saved.removedGaps
+                }
+                try saved.saveImportProgress()
                 brief = saved
             }
             try Task.checkCancellation()
@@ -588,7 +648,8 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
             }
             saved.reviewing = true
             saved.pieces = pieces
-            try saved.save()
+            saved.removedGaps = removedGaps
+            try saved.saveImportProgress()
             brief = saved
             progress=nil;page = .sources
             if saved.returnToReview != true && !pieces.isEmpty && !pieces.contains(where:{!$0.warning.isEmpty || $0.isGap}){try await makeScript()}
@@ -597,12 +658,20 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
     // Qualify collisions before review so the same names reach the writer,
     // approval prompt and exports. Prefixes preserve printed page suffixes.
     private func distinguishSourceLabels() {
-        let groups = Dictionary(grouping: pieces.indices, by: { pieces[$0].label })
-        for indices in groups.values where indices.count > 1 {
-            for index in indices {
-                pieces[index].label = "Item \(index + 1) · " + pieces[index].label
+        var all = pieces + removedGaps
+        let groups = Dictionary(grouping:all.indices, by:{ all[$0].label })
+        var used = Set(groups.keys)
+        for index in all.indices where (groups[all[index].label]?.count ?? 0) > 1 {
+            var number = (all[index].sourceOrder ?? index) + 1
+            var label = "Item \(number) · " + all[index].label
+            while !used.insert(label).inserted {
+                number += 1
+                label = "Item \(number) · " + all[index].label
             }
+            all[index].label = label
         }
+        removedGaps = Array(all.dropFirst(pieces.count))
+        pieces = Array(all.prefix(pieces.count))
     }
 
     func replaceSource(_ index:Int){
@@ -785,7 +854,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         }
         try Task.checkCancellation()
         if preview{
-            try deck.load(blocks[0].file,title:"Opening preview");isExcerpt=true;deck.play();note="Opening cached for the final episode.";return
+            try deck.load(blocks[0].recording,title:"Opening preview");isExcerpt=true;deck.play();note="Opening cached for the final episode.";return
         }
         loading="Balancing voices and checking the mix…";progress=nil
         var finalBlocks=blocks

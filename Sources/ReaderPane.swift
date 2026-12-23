@@ -12,11 +12,39 @@ struct ReaderPane: View {
 
     private var chapter: Int { browsing ?? current }
 
+    var coverageNotice: String? {
+        switch tab {
+        case .sources: return episode.coverageNote
+        case .transcript, .guide:
+            guard !(episode.gaps ?? []).isEmpty || !(episode.omissions ?? []).isEmpty ||
+                    episode.draft.sections.contains(where: { $0.hasAmbiguousReference(in: episode.pieces) })
+            else { return nil }
+            return episode.coverageNote
+        case .chapters: return nil
+        }
+    }
+
+    private func coverageLabel(_ message: String) -> some View {
+        Label(message, systemImage:"doc.badge.ellipsis")
+            .font(.callout).foregroundStyle(.secondary)
+            .fixedSize(horizontal:false, vertical:true).textSelection(.enabled)
+            .frame(maxWidth:.infinity, alignment:.leading)
+    }
+
     var body: some View {
         GeometryReader { geo in
             let narrow = geo.size.width < 470
             VStack(alignment: .leading, spacing: 0) {
                 tabs(narrow)
+                if let message = coverageNotice {
+                    // Keep the disclosure visible even while the transcript follows playback.
+                    ViewThatFits(in: .vertical) {
+                        coverageLabel(message)
+                        ScrollView { coverageLabel(message) }
+                    }
+                    .frame(maxHeight:72, alignment:.top)
+                    .padding(.top, 8)
+                }
                 switch tab {
                 case .transcript, .sources:
                     if episode.draft.sections.indices.contains(chapter) {
@@ -31,7 +59,7 @@ struct ReaderPane: View {
                                              showSource: { tab = .sources })
                                 .id(chapter)
                         } else {
-                            ReaderSources(section: section, pieces: episode.pieces, size: textSize, coverage: episode.coverageNote)
+                            ReaderSources(section: section, pieces: episode.pieces, size: textSize)
                                 .id(chapter)
                                 .onScrollPhaseChange { _, phase in
                                     if phase == .interacting { browsing = chapter }
@@ -306,16 +334,11 @@ private struct ReaderSources: View {
     let section: SectionDraft
     let pieces: [SourcePiece]
     let size: CGFloat
-    let coverage: String?
     @FSState private var references: [SourcePiece]?
 
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 16) {
-                if let coverage {
-                    Label(coverage, systemImage:"doc.badge.ellipsis")
-                        .font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
-                }
                 if references?.isEmpty == true {
                     Text("No exact match for this chapter. Showing all episode sources.").foregroundStyle(.secondary)
                 }
