@@ -146,7 +146,20 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
     var runner:UUID?
     var priorJacket: Jacket?
     var priorItems:[InputItem]? { willSet { priorJacket = newValue == nil ? nil : jacket } }
-    var priorPieces:[SourcePiece]?
+    private var removedGaps = [String]()
+    private(set) var priorPieces: (pieces: [SourcePiece], removedGaps: [String])?
+
+    func rememberSources() {
+        priorPieces = (pieces, removedGaps)
+    }
+
+    func removeSource(_ index: Int) {
+        rememberSources()
+        let removed = pieces.remove(at: index)
+        if removed.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            removedGaps.append(removed.label)
+        }
+    }
     var resumeAfterExplanation=false
     var asideTask:Task<Void,Never>?
     var selectedInfo=0
@@ -235,7 +248,11 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         priorItems=items;items.append(InputItem(label:"Pasted notes \(items.count+1)",body:text));panel=nil
     }
     func undoMove(){
-        if page == .sources,let old=priorPieces{priorPieces=pieces;pieces=old}
+        if page == .sources, let old = priorPieces {
+            rememberSources()
+            pieces = old.pieces
+            removedGaps = old.removedGaps
+        }
         else if let old = priorItems {
             let previous = priorJacket
             priorItems = items
@@ -376,7 +393,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         closePlayer()
         let batch=items
         start("Reading your material…"){[self] in
-            pieces=[];priorPieces=nil;var seen=Set<String>()
+            pieces=[];removedGaps=[];priorPieces=nil;var seen=Set<String>()
             for (idx,item) in batch.enumerated(){
                 try Task.checkCancellation();progress=Double(idx)/Double(batch.count)
                 let found:[SourcePiece]
@@ -408,20 +425,26 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
     func replaceSource(_ index:Int){
         let open=NSOpenPanel()
         guard open.runModal() == .OK,let url=open.url else{return}
+        replaceSource(index, with: url)
+    }
+
+    func replaceSource(_ index: Int, with url: URL) {
         start("Reading replacement…"){[self] in
-            let new=try await Importer.read(url,progress:reports());priorPieces=pieces
+            let new=try await Importer.read(url,progress:reports());rememberSources()
             pieces.replaceSubrange(index...index,with:new)
         }
     }
     func write(){start("Planning the lesson…"){[self] in try await makeScript()}}
-    func makeScript(confirmOmission: ((Int) -> Bool)? = nil) async throws {
+    func makeScript(confirmOmission: (([String]) -> Bool)? = nil) async throws {
         let valid=pieces.filter{!$0.text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty}
         guard !valid.isEmpty else{throw FolioError("No readable source yet. Replace a page or paste text.")}
-        let missing = pieces.filter { $0.text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty }.map(\.label)
+        let unresolved = pieces.filter { $0.text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty }.map(\.label)
+        var seen = Set<String>()
+        let missing = (removedGaps + unresolved).filter { seen.insert($0).inserted }
         if !missing.isEmpty {
-            let proceed = confirmOmission?(missing.count) ?? check(
+            let proceed = confirmOmission?(missing) ?? check(
                 "Skip \(missing.count) unreadable item(s)?",
-                "You can replace them now or write from the readable material. Skipped items will appear in Sources.",
+                missing.joined(separator: "\n") + "\n\nSkipped items will appear in Sources, the transcript and the listening guide.",
                 "Use readable material", negative:"Review")
             guard proceed else { return }
         }
@@ -439,7 +462,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         selectedBook = nil
         question = ""
         previousTake = nil
-        items=[];priorItems=nil;priorPieces=nil;prior=nil;script=draft;section=0;page = .script
+        items=[];priorItems=nil;removedGaps=[];priorPieces=nil;prior=nil;script=draft;section=0;page = .script
         if !shouldReview && draft.notice.isEmpty{try await produce(ep,preview:false)}
     }
     func sample(){
