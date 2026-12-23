@@ -39,6 +39,17 @@ check 'A refresh names the version tag again, because GitHub drops a tag that is
 try '[{"id":7,"tag_name":"untagged-abc","name":"Folio 9.1","draft":true,"target_commitish":"oldsha","assets":['"$mine"']}]'
 check 'A draft that lost its tag is repaired before its download is replaced, never duplicated' \
   '[[ $code == 0 && "$changes" != *create* && "$(head -1 <<< "$changes")" == *"releases/7"*"tag_name=v9.1"* && "$(tail -1 <<< "$changes")" == "release upload v9.1 "* ]]'
+entry() { echo "{\"id\":$1,\"tag_name\":\"$2\",\"name\":\"Folio 9.1\",\"draft\":$3,\"target_commitish\":\"oldsha\",\"assets\":[$4]}"; }
+try "[$(entry 7 untagged-old true "$mine"),$(entry 5 v9.1 true "$mine")]"
+check 'With two drafts, the tagged one is refreshed and the other is left alone' \
+  '[[ $code == 0 && "$changes" == *"releases/5"* && "$changes" != *"releases/7"* && "$changes" != *create* && "$changes" != *elete* && "$out" == *"extra"* ]]'
+try "[$(entry 5 untagged-old true "$mine"),$(entry 7 untagged-new true "$mine")]"
+check 'With two untagged drafts, the newest one is repaired' \
+  '[[ $code == 0 && "$(head -1 <<< "$changes")" == *"releases/7"*"tag_name=v9.1"* && "$changes" != *"releases/5"* && "$changes" != *create* ]]'
+try "[$(entry 7 v9.1 true "$mine"),$(entry 5 untagged-old true "$mine,{\"name\":\"Folio.dmg\"}")]"
+check 'A download someone added to either draft stops the refresh' '[[ $code == 0 && -z "$changes" ]]'
+try "[$(entry 7 untagged-new true "$mine"),$(entry 5 untagged-old false "$mine")]"
+check 'A version published from an untagged draft still counts as published' '[[ $code == 0 && -z "$changes" ]]'
 try "$(draft true "$mine")" behind
 check 'Rerunning an older build leaves a newer draft alone' '[[ $code == 0 && -z "$changes" ]]'
 try "$(draft true "$mine,{\"name\":\"Folio.dmg\"}")"
