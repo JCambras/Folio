@@ -3,7 +3,7 @@ import CoreText
 
 /// Synthetic images only. No camera, accounts or user documents.
 @main enum CaptureChecks {
-    static func image(_ lines: [String], _ url: URL, inverted: Bool = false, ink: CGFloat = 0) throws {
+    static func image(_ lines: [String], _ url: URL, inverted: Bool = false, ink: CGFloat = 0, facing: [String] = []) throws {
         let bitmap = CGContext(data:nil,width:1400,height:860,bitsPerComponent:8,bytesPerRow:0,
                                space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.noneSkipLast.rawValue)!
         bitmap.setFillColor(CGColor(gray:1,alpha:1))
@@ -16,6 +16,12 @@ import CoreText
             let label = NSAttributedString(string:text,attributes:[.font:NSFont.systemFont(ofSize:48,weight:.semibold),
                 .foregroundColor:NSColor(white:ink,alpha:1)])
             bitmap.textPosition = CGPoint(x:80,y:730-i*112)
+            CTLineDraw(CTLineCreateWithAttributedString(label),bitmap)
+        }
+        for (i,text) in facing.enumerated() {
+            let label = NSAttributedString(string:text,attributes:[.font:NSFont.systemFont(ofSize:48,weight:.semibold),
+                .foregroundColor:NSColor.black])
+            bitmap.textPosition = CGPoint(x:820,y:730-i*112)
             CTLineDraw(CTLineCreateWithAttributedString(label),bitmap)
         }
         try NSBitmapImageRep(cgImage:bitmap.makeImage()!).representation(using:.png,properties:[ : ])!.write(to:url)
@@ -43,6 +49,9 @@ import CoreText
             for (i, page) in pages.enumerated() {
                 try image(page,root.appendingPathComponent("page-\(i).png"),inverted:i == 6,ink:i == 6 ? 0.82 : (i == 3 ? 0.52 : 0))
             }
+            try image(["Water flows", "from hills", "to streams", "and rivers", "44"],
+                      root.appendingPathComponent("page-7.png"),
+                      facing:["Wild birds", "fly south", "in late fall", "for warmth", "45"])
             let encode = Process()
             encode.executableURL = MediaTool.url
             encode.arguments = ["-nostdin","-loglevel","error","-framerate","1/2","-i",root.appendingPathComponent("page-%d.png").path,
@@ -51,7 +60,7 @@ import CoreText
             encode.waitUntilExit()
             guard encode.terminationStatus == 0 else { throw FolioError("Unable to make the test movie") }
             let pieces = try await Importer.read(movie) { _ in }
-            guard pieces.count == 6, pieces[0].text.localizedCaseInsensitiveContains("soup"),
+            guard pieces.count == 8, pieces[0].text.localizedCaseInsensitiveContains("soup"),
                   pieces[1].text.isEmpty, !pieces[1].warning.isEmpty, pieces[2].text.localizedCaseInsensitiveContains("ice")
             else { throw FolioError("A silent page turn must keep two distinct pages and an unreadable span. Received \(pieces.map(\.label))") }
             guard pieces[3].text.contains("41"), pieces[4].text.contains("42"),
@@ -62,6 +71,13 @@ import CoreText
             guard pieces[5].text.localizedCaseInsensitiveContains("sunlight"),
                   pieces[5].text.localizedCaseInsensitiveContains("leaves")
             else { throw FolioError("Recover upside-down, low-contrast text before review.") }
+            guard pieces[6].label.hasSuffix(" · left"), pieces[7].label.hasSuffix(" · right"),
+                  pieces[6].text.localizedCaseInsensitiveContains("streams"),
+                  !pieces[6].text.localizedCaseInsensitiveContains("birds"),
+                  pieces[7].text.localizedCaseInsensitiveContains("birds"),
+                  !pieces[7].text.localizedCaseInsensitiveContains("streams") else {
+                throw FolioError("Facing pages must remain separate, in left-to-right reading order")
+            }
             print("PASS silent video keeps numbered pages in order and one replaceable gap")
         } catch {
             FileHandle.standardError.write(Data("FAIL \(error.localizedDescription)\n".utf8))
