@@ -222,8 +222,7 @@ struct Block:Sendable {
     var words:Int { lines.reduce(0){$0+Direction.spokenWords($1.text)} }
     var marker:URL {file.appendingPathExtension("pending")}
     var cached:Bool {
-        guard ((try? file.resourceValues(forKeys:[.fileSizeKey]).fileSize) ?? 0)>100 else{return false}
-        return ((try? FolioAudio.duration(file)) ?? 0)>0.04
+        (try? FolioAudio.checkedRecordingDuration(file)) != nil
     }
     var uncertain:Bool { !cached && (reviewPriorRequest || FileManager.default.fileExists(atPath:marker.path) || FileManager.default.fileExists(atPath:file.path)) }
 }
@@ -339,7 +338,7 @@ enum Producer {
         }else{
             try await FolioAudio.speak(b.lines,to:temp,rate:1)
         }
-        guard ((try? temp.resourceValues(forKeys:[.fileSizeKey]).fileSize) ?? 0)>100, ((try? FolioAudio.duration(temp)) ?? 0)>0.04 else{throw FolioError("No audio returned. Check your voice selection.")}
+        _ = try FolioAudio.checkedRecordingDuration(temp)
         if FileManager.default.fileExists(atPath:b.file.path){try FileManager.default.removeItem(at:b.file)}
         try FileManager.default.moveItem(at:temp,to:b.file)
         try? FileManager.default.removeItem(at:b.marker)
