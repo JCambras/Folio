@@ -670,6 +670,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         guard let e=current else{return};deck.pause()
         start("Creating another cut…"){[self] in
             var o=e.options;o.seconds=seconds
+            o.flexible = false // A new edition needs its own approval, even at the same length.
             let data=try await Writer.draft(sources:e.pieces,options:o,after:e.follows?.heard ?? [],progress:reports())
             var copy=Episode(pieces:e.pieces,options:o,draft:data)
             copy.bookID = e.bookID
@@ -684,6 +685,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         guard let e=current,e.finished,!e.sample else{return};deck.pause()
         start("Finding what you haven’t heard…"){[self] in
             var o=e.options;o.seconds=minutes*60
+            o.flexible = false // A new edition needs its own approval, even at the same length.
             let next=e.continuation
             let data=try await Writer.draft(sources:e.pieces,options:o,after:next.heard,progress:reports())
             var copy=Episode(pieces:e.pieces,options:o,draft:data)

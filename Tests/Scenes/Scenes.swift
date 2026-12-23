@@ -352,6 +352,8 @@ enum SceneChecks {
         var heard = sample
         heard.id = UUID()
         heard.sample = false
+        heard.options.seconds = 300
+        heard.options.flexible = true
         heard.bookID = UUID()
         heard.pieces.append(SourcePiece(label:"Second visit",text:"""
             Restaurants often print a suggested tip beside the total. A table that shares dishes may argue about who pays for the wine. \
@@ -369,7 +371,8 @@ enum SceneChecks {
         await studio.task?.value
         guard studio.problem == nil, studio.page == .script, let next = studio.current, next.id != heard.id,
               next.follows?.part == 2, next.follows?.title == heard.draft.title, !next.finished, next.spent == 0,
-              next.options.seconds == 300, next.bookID == heard.bookID, next.key == heard.key else {
+              next.options.seconds == 300, next.options.limit == 300, heard.options.limit == 360,
+              next.bookID == heard.bookID, next.key == heard.key else {
             throw FolioError(studio.problem ?? "Going deeper must open a second part for review")
         }
         let script = next.draft.sections.flatMap(\.lines).map(\.text).joined(separator:" ")
