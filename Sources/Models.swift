@@ -25,7 +25,12 @@ struct SourcePiece: Codable, Hashable, Sendable {
     var label: String
     var text: String
     var warning: String = ""
+    // One capture can supply many locations. An unreadable location keeps
+    // its passage ID through correction. Legacy records may lack either ID.
     var passageID: UUID? = UUID()
+    var captureID: UUID? = UUID()
+    var sourceOrder: Int?
+    var isGap: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     var scanNumber:Int? {
         guard label.contains(" · p. ") else{return nil}
         return Int(label.components(separatedBy:" · p. ").last ?? "")
@@ -71,11 +76,22 @@ struct SectionDraft: Codable, Hashable, Sendable {
     var keyIdea: String? = nil
     var recall: String? = nil
 
+    func hasAmbiguousReference(in pieces: [SourcePiece]) -> Bool {
+        guard passageIDs == nil else { return false }
+        let labels = Set(source.components(separatedBy: " | "))
+        var seen = Set<String>()
+        for piece in pieces where labels.contains(piece.label) || source == piece.label {
+            if !seen.insert(piece.label).inserted { return true }
+        }
+        return false
+    }
+
     func references(in pieces: [SourcePiece]) -> [SourcePiece] {
         if let passageIDs {
             let ids = Set(passageIDs)
             return pieces.filter { $0.passageID.map(ids.contains) == true }
         }
+        guard !hasAmbiguousReference(in: pieces) else { return [] }
         let labels = Set(source.components(separatedBy:" | "))
         return pieces.filter { labels.contains($0.label) || source == $0.label }
     }
