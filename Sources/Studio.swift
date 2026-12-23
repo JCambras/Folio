@@ -177,7 +177,8 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
     var titleTime:String{seconds%60==0 ? "\(seconds/60)-minute" : stamp(Double(seconds))}
     var target:WriteOptions{
         let solo=defaults.bool(forKey:"solo")
-        return WriteOptions(seconds:seconds,focus:question.trimmingCharacters(in:.whitespacesAndNewlines),style:defaults.string(forKey:"style") ?? "Conversation",level:defaults.string(forKey:"level") ?? "Everyday",solo:solo,hostA:profile?.hostA ?? "Ellis",hostB:profile?.hostB ?? "June",persona:profile?.instructions ?? "",flexible:flexible)
+        return WriteOptions(seconds:seconds,focus:question.trimmingCharacters(in:.whitespacesAndNewlines),style:defaults.string(forKey:"style") ?? "Conversation",level:defaults.string(forKey:"level") ?? "Everyday",solo:solo,hostA:"Ellis",hostB:"June",persona:"",flexible:flexible)
+            .withHosts(profile)
     }
     init(){
         if let d=defaults.data(forKey:"pair"){profile=try? JSONDecoder().decode(ShowProfile.self,from:d)}
