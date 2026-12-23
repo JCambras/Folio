@@ -379,6 +379,7 @@ enum SceneChecks {
         }
         studio.closePlayer()
         var keyChecks = 0, providerCalls = 0, localClips = 0
+        studio.confirmTransmission = { _ in fatalError("Mac narration cannot request disclosure") }
         studio.hasVoiceKey = { keyChecks += 1; return false }
         studio.recordBlock = { block, settings, _ in
             guard !settings.paid else {
@@ -499,6 +500,7 @@ enum SceneChecks {
                 return draft
             }
             studio.hasVoiceKey = { true }
+            studio.confirmTransmission = { _ in true }
             var requests = [Bool]()
             studio.recordBlock = { _,settings,_ in
                 requests.append(settings.paid)
@@ -561,6 +563,7 @@ enum SceneChecks {
         let clip = URL(fileURLWithPath:"Assets/demo-0.mp3")
         let studio = Studio()
         studio.hasVoiceKey = { true }
+        studio.confirmTransmission = { _ in true }
         var sent = 0, asked = 0, answer = false
         studio.acceptLength = { _ in asked += 1; return answer }
         studio.recordBlock = { block,_,_ in
@@ -608,6 +611,7 @@ enum SceneChecks {
         let studio = Studio()
         studio.pick(episode)
         studio.hasVoiceKey = { true }
+        studio.confirmTransmission = { _ in true }
         var requests = 0, estimates = [Int]()
         studio.recordBlock = { _,_,_ in requests += 1; throw CancellationError() }
         studio.confirmCredits = { estimates.append($0); return true }
@@ -617,6 +621,16 @@ enum SceneChecks {
             throw FolioError("Confirmation cannot override the episode limit")
         }
         studio.problem = nil
+        defaults.set(100_000,forKey:"creditCap")
+        var inspected = [Eleven.SpeechPreview]()
+        studio.confirmTransmission = { inspected = $0; return false }
+        studio.render(preview:true)
+        await studio.task?.value
+        guard inspected.count == 1, inspected[0].destination.host == "api.elevenlabs.io",
+              requests == 0, estimates.isEmpty, studio.current?.spent == 0 else {
+            throw FolioError("A spending allowance cannot authorize transmission of the opening")
+        }
+        studio.confirmTransmission = { _ in true }
         defaults.set(0,forKey:"creditCap")
         studio.confirmCredits = { estimate in
             estimates.append(estimate)
@@ -645,6 +659,7 @@ enum SceneChecks {
         reopened.pick(interrupted)
         reopened.script.sections[0].lines[0].text = "Consider a different average."
         reopened.hasVoiceKey = { true }
+        reopened.confirmTransmission = { _ in true }
         reopened.recordBlock = studio.recordBlock
         reopened.confirmCredits = { estimates.append($0); return false }
         reopened.render(preview:true)
@@ -771,6 +786,7 @@ enum SceneChecks {
         studio.pick(revised)
         studio.script.notice = "" // Exercise the repair rule without a guided reading warning.
         studio.hasVoiceKey = { true }
+        studio.confirmTransmission = { _ in true }
         var estimates = [Int]()
         studio.confirmCredits = { estimates.append($0); return false }
         studio.render(preview:true)
