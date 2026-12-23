@@ -14,6 +14,8 @@ test -x Assets/ffmpeg || { echo "Run bash Tools/setup-ffmpeg.sh before testing."
 ln -s "$PWD/Assets/ffmpeg" "$scratch/ffmpeg"
 mkdir -p "$FOLIO_TEST_ROOT"
 touch "$FOLIO_TEST_ROOT/.isolated"
+# Three cached chapters of 40 seconds each exceed the 92-second fixture.
+"$scratch/ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i anullsrc=r=22050:cl=mono -t 40 "$FOLIO_TEST_ROOT/preview.wav"
 cache="${FOLIO_CACHE:-$PWD/build/modules}"
 mkdir -p "$cache"
 

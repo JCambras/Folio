@@ -410,11 +410,71 @@ enum SceneChecks {
               !shorter.draft.quiz.contains(sample.draft.quiz[1]),
               !shorter.finished, shorter.previous()?.finished == true,
               shorter.previous()?.draft == original.draft else { throw FolioError("Edits damaged the prior recording or guide") }
-        local.undoScript()
-        guard local.current?.finished == true, local.script == original.draft else { throw FolioError("Undo must restore the recording") }
-        local.recut(60)
+        guard let recording = original.file, let opening = Producer.plan(shorter, RenderSettings()).first else {
+            throw FolioError("Expected a recording and an opening block")
+        }
+        let audio = try Data(contentsOf:recording)
+        let fixture = FolioPaths.root.appendingPathComponent("preview.wav")
+        try FileManager.default.createDirectory(at:opening.file.deletingLastPathComponent(),withIntermediateDirectories:true)
+        try FileManager.default.copyItem(at:fixture,to:opening.file)
+        guard opening.cached else { throw FolioError("Expected a cached opening for offline preview") }
+        local.render(preview:true)
         await local.task?.value
-        guard let cut = local.current, cut.id != original.id, cut.bookID == book.id,
+        guard !local.active, local.problem == nil, local.isExcerpt else {
+            throw FolioError(local.problem ?? "Preview did not open")
+        }
+        local.section = 1
+        local.removeChapter()
+        let edited = try local.applyEdits()
+        guard edited.draft.sections.count == 1, !edited.finished, !local.isExcerpt else {
+            throw FolioError("A second edit must stop the preview and save a one-chapter draft")
+        }
+        let reopened = Studio()
+        guard let draft = reopened.library.first(where:{ $0.id == original.id }), draft.draft == edited.draft else {
+            throw FolioError("The latest draft must survive reopening")
+        }
+        reopened.pick(draft)
+        reopened.undoScript()
+        guard let restored = Episode.library().first(where:{ $0.id == original.id }),
+              restored.finished, restored.draft == original.draft, reopened.script == original.draft,
+              restored.marks == original.marks, restored.duration == original.duration,
+              let file = restored.file, file == recording, try Data(contentsOf:file) == audio,
+              try FolioAudio.duration(file) > 0 else {
+            throw FolioError("Undo after preview and two edits must recover the matching script, markers and recording")
+        }
+        print("PASS repeated edits preserve the playable edition across relaunch")
+
+        // A new title keeps the playable file. Failed replacement mixes must not consume Undo.
+        reopened.script.title = "Another title"
+        let renamed = try reopened.applyEdits()
+        reopened.render()
+        reopened.stop()
+        await reopened.task?.value
+        guard !reopened.active, reopened.problem == nil, renamed.previous()?.draft == original.draft else {
+            throw FolioError("Cancelling a recording must leave the prior edition available")
+        }
+        for block in Producer.plan(renamed,RenderSettings()) where !block.cached {
+            try FileManager.default.copyItem(at:fixture,to:block.file)
+            guard block.cached else { throw FolioError("Missing local recording fixture") }
+        }
+        reopened.render()
+        await reopened.task?.value
+        guard !reopened.active, reopened.problem?.contains("The mix exceeds") == true else {
+            throw FolioError(reopened.problem ?? "Expected the overlong mix to be rejected")
+        }
+        reopened.problem = nil
+        guard renamed.previous()?.draft == original.draft else {
+            throw FolioError("A rejected mix must not replace the prior edition on disk")
+        }
+        reopened.undoScript()
+        guard reopened.script == original.draft, reopened.current?.file == recording else {
+            throw FolioError("Failed recordings must leave Undo available in Studio")
+        }
+        print("PASS cancelled and overlong recordings preserve the prior edition")
+
+        reopened.recut(60)
+        await reopened.task?.value
+        guard let cut = reopened.current, cut.id != original.id, cut.bookID == book.id,
               cut.options.focus == original.options.focus, cut.options.seconds == 60,
               Episode.library().contains(where:{ $0.id == original.id && $0.finished }) else {
             throw FolioError("Creating a shorter edition must keep the original available")
