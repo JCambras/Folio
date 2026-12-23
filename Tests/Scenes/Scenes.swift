@@ -288,7 +288,39 @@ enum SceneChecks {
         }
     }
 
+    static func verifyAppendedReview() async throws {
+        defer { try? FileManager.default.removeItem(at: CreationBrief.file) }
+        let studio = Studio()
+        studio.home()
+        studio.addText("First note.")
+        studio.addText("First note.")
+        studio.create()
+        await studio.task?.value
+        guard studio.pieces.count == 2 else { throw FolioError("Expected duplicate review") }
+        studio.correctSource(0, text:"Corrected note.")
+        let corrected = studio.pieces[0]
+        let skipped = studio.pieces[1].passageID
+        studio.skipSource(1)
+        studio.home()
+        studio.addText("New note.")
+        studio.create()
+        studio.stop()
+        await studio.task?.value
+        let resumed = Studio()
+        var writes = 0
+        resumed.writeDraft = { _,_,_ in writes += 1; throw CancellationError() }
+        resumed.create()
+        await resumed.task?.value
+        guard resumed.page == .sources, writes == 0, resumed.pieces.count == 2,
+              resumed.pieces.first == corrected, resumed.pieces.last?.text == "New note.",
+              case .pending(let saved)? = try CreationBrief.load(), saved.imported == 3,
+              saved.removedGaps.map(\.passageID) == [skipped] else {
+            throw FolioError("Appending after Back must preserve corrections and skips and return to review")
+        }
+    }
+
     static func verifyInterruptedBrief() async throws {
+        try await verifyAppendedReview()
         try await verifyPendingPhoto()
         let studio = Studio()
         studio.defaults.set("secret-sentinel",forKey:"apiKey")
@@ -642,7 +674,9 @@ enum SceneChecks {
         let last = SourcePiece(label:"Item 3 · page.jpg", text:"", sourceOrder:2)
         original.pieces[0].text = "Some restaurants divide the bill equally among all the diners at a table."
         original.pieces[0].sourceOrder = 1
-        let plan = EpisodePlan(thesis:"Consider the dinner bill.", conclusion:"Read the receipt.")
+        // Keep the plan supported so the preview reaches the paid approval check.
+        let plan = EpisodePlan(thesis:"A tip is an extra payment for the server.",
+                               conclusion:original.pieces[0].text)
         original.options.episodePlan = plan
         original.options.focus = "How do we split the bill?"
         original.gaps = [first, last]
@@ -653,7 +687,7 @@ enum SceneChecks {
         studio.pick(studio.library.first { $0.id == original.id }!)
         var requests = 0
         studio.recordBlock = { _,_,_ in requests += 1; throw CancellationError() }
-        let text = "A tip is an extra payment for the server. Some restaurants add it automatically for groups of six or more."
+        let text = plan.thesis + " Some restaurants add it automatically for groups of six or more."
         studio.repairGap(first.passageID!, text:text)
         studio.stop()
         await studio.task?.value

@@ -249,7 +249,9 @@ enum Writer {
         var next = usePrompt ? 1-firstHost : firstHost
         var buffer = ""
         for p in selected {
-            if !buffer.isEmpty, length(buffer)+p.words > (quick ? 22 : 51) {
+            // Without a sentence ending, joining notes would turn two exact
+            // quotations into one claim that neither source contains.
+            if let last = buffer.last, !".!?。！？".contains(last) || length(buffer)+p.words > (quick ? 22 : 51) {
                 lines.append(SpokenLine(host:o.solo ? 0 : next,text:buffer))
                 buffer = ""
                 next = 1-next
