@@ -6,6 +6,11 @@ import MediaPlayer
 import CryptoKit
 
 typealias FSState<T> = SwiftUI.State<T>
+struct EpisodeGroup: Identifiable {
+    let id: UUID
+    var editions: [Episode]
+}
+
 enum Page {case create, bookshelf, ask, library, sources, script, play}
 enum Panel:String,Identifiable {case shelfReview, voices, shows, options, paste, time, transcript, explanation, prompt, files, source;var id:String{rawValue}}
 struct InputItem: Identifiable, Sendable, Codable, Equatable {
@@ -114,6 +119,14 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
     @Published private(set) var shelf: Bookshelf?
     @Published private(set) var selectedBook: ShelfBook?
     @Published var library:[Episode]=[]
+    var episodeGroups: [EpisodeGroup] {
+        // Preserve library order both between groups and within each group.
+        var byID = Dictionary(grouping: library, by: \.episodeID)
+        return library.compactMap { episode in
+            guard let editions = byID.removeValue(forKey: episode.episodeID) else { return nil }
+            return EpisodeGroup(id: episode.episodeID, editions: editions)
+        }
+    }
     @Published var current:Episode?
     @Published var script:Draft=Episode.demo.draft
     @Published var prior:Episode?
@@ -777,6 +790,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
             var o=e.options;o.seconds=seconds
             let data=try await Writer.draft(sources:e.pieces,options:o,after:e.follows?.heard ?? [],progress:reports())
             var copy=Episode(pieces:e.pieces,options:o,draft:data)
+            copy.originalID = e.episodeID
             copy.bookID = e.bookID
             copy.gaps = e.gaps
             copy.omissions = e.omissions

@@ -7,13 +7,10 @@ struct LibraryPage: View {
     @FocusState private var filtering: Bool
     @AppStorage("lastPlayed") private var lastPlayed = ""
     private var query: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var matches: [Episode] {
-        guard !query.isEmpty else { return vm.library }
-        return vm.library.filter { ep in
-            [ep.draft.title, ep.options.hostA, ep.options.solo ? "" : ep.options.hostB]
-                .contains { $0.localizedCaseInsensitiveContains(query) }
+    private func matches(_ ep: Episode) -> Bool {
+        query.isEmpty || [ep.draft.title, ep.options.hostA, ep.options.solo ? "" : ep.options.hostB]
+            .contains { $0.localizedCaseInsensitiveContains(query) }
             || ep.draft.sections.contains { $0.title.localizedCaseInsensitiveContains(query) }
-        }
     }
 
     private var feature: Episode? {
@@ -27,7 +24,9 @@ struct LibraryPage: View {
         GeometryReader { geo in
             let compact = geo.size.width < 940 || geo.size.height < 595
             let hero = feature
-            let rest = matches.filter { $0.id != hero?.id }
+            let groups = vm.episodeGroups
+            let featuredGroup = groups.first { $0.id == hero?.episodeID }
+            let rest = groups.filter { $0.id != hero?.episodeID && $0.editions.contains(where: matches) }
             VStack(alignment: .leading, spacing: compact ? 15 : 23) {
                 HStack(spacing: 16) {
                     Text("Episodes").folioHeading(compact ? 34 : 41)
@@ -44,14 +43,18 @@ struct LibraryPage: View {
                     ScrollView {
                         VStack(alignment: .leading, spacing: compact ? 15 : 21) {
                             if let hero {
-                                featured(hero, compact: compact)
+                                featured(hero, editions: featuredGroup?.editions ?? [hero], compact: compact)
                             }
                             if !rest.isEmpty {
                                 Text(hero == nil ? "Search results" : "More episodes")
                                     .eyebrow().foregroundStyle(Color.captionInk).padding(.top, 4)
                                 LazyVGrid(columns: [GridItem(.adaptive(minimum: compact ? 199 : 213), spacing: 20, alignment: .top)],
                                           alignment: .leading, spacing: 24) {
-                                    ForEach(rest) { ep in card(ep, compact: compact) }
+                                    ForEach(rest) { group in
+                                        if let ep = group.editions.first(where: matches) {
+                                            card(ep, editions: group.editions, compact: compact)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -98,7 +101,7 @@ struct LibraryPage: View {
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func featured(_ ep: Episode, compact: Bool) -> some View {
+    private func featured(_ ep: Episode, editions: [Episode], compact: Bool) -> some View {
         let side: CGFloat = compact ? 133 : 166
         let inProgress = ep.finished && ep.position > 1 && ep.duration - ep.position > 1
         let inBar = vm.docked && vm.current?.id == ep.id
@@ -111,7 +114,10 @@ struct LibraryPage: View {
                     .shadow(color: .black.opacity(0.13), radius: 7, y: 4)
             }.buttonStyle(.plain).accessibilityLabel("Open " + ep.draft.title)
             VStack(alignment: .leading, spacing: compact ? 8 : 12) {
-                Text(label).eyebrow().foregroundStyle(Color.lapis)
+                HStack {
+                    Text(label).eyebrow().foregroundStyle(Color.lapis)
+                    editionMenu(editions)
+                }
                 Button { vm.pick(ep) } label: {
                     Text(ep.draft.title).folioTitle(compact ? 29 : 36).lineLimit(2)
                         .minimumScaleFactor(0.73).multilineTextAlignment(.leading)
@@ -150,7 +156,7 @@ struct LibraryPage: View {
         .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.border.opacity(0.52)))
     }
 
-    private func card(_ ep: Episode, compact: Bool) -> some View {
+    private func card(_ ep: Episode, editions: [Episode], compact: Bool) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Button { vm.pick(ep) } label: {
                 Color.clear.aspectRatio(compact ? 1.72 : 1.55, contentMode: .fit)
@@ -176,6 +182,21 @@ struct LibraryPage: View {
                 Text("·")
                 Text(ep.created, format: .dateTime.month(.abbreviated).day()).fixedSize()
             }.font(.system(size: 12)).foregroundStyle(Color.captionInk)
+            editionMenu(editions)
+        }
+    }
+
+    @ViewBuilder
+    private func editionMenu(_ editions: [Episode]) -> some View {
+        if editions.count > 1 {
+            Menu("\(editions.count) editions") {
+                ForEach(Array(editions.enumerated()), id: \.element.id) { index, edition in
+                    let kind = edition.originalID == nil ? "Original" : "Edition \(editions.count - index)"
+                    let length = edition.finished ? stamp(edition.duration) : "Draft · " + stamp(Double(edition.options.seconds))
+                    Button("\(kind) · \(edition.draft.title) · \(length)") { vm.pick(edition) }
+                }
+            }
+            .menuStyle(.borderlessButton).fixedSize().foregroundStyle(Color.lapis)
         }
     }
 
@@ -190,7 +211,7 @@ struct LibraryPage: View {
             Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([ep.file ?? ep.dir]) }
             Divider()
             Button("Move to Trash", role: .destructive) {
-                if vm.check("Move this episode to the Trash?", ep.draft.title, "Move to Trash") {
+                if vm.check("Move this edition to the Trash?", ep.draft.title, "Move to Trash") {
                     do {
                         try FileManager.default.trashItem(at: ep.dir, resultingItemURL: nil)
                         if vm.current?.id == ep.id {
