@@ -39,6 +39,7 @@ struct Episode:Identifiable,Codable,Sendable {
     var episodeID: UUID { originalID ?? id }
     var bookID: UUID?
     var gaps: [SourcePiece]?
+    var repairedPassageID: UUID?
     var omissions: [String]?
     var coverageNote: String? {
         let skipped = gaps?.map(\.label) ?? omissions ?? []

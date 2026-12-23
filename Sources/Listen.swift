@@ -63,6 +63,51 @@ struct SourcePage:View {
     }
     func move(_ offset:Int){vm.rememberSources();vm.pieces.swapAt(index,index+offset);index+=offset}
 }
+private struct RepairGap: View {
+    @ObservedObject var vm: Studio
+    let episode: Episode
+    @FSState private var showing = false
+    @FSState private var index = 0
+    @FSState private var correction = ""
+
+    var body: some View {
+        let gaps = (episode.gaps ?? []).filter { $0.isGap && $0.passageID != nil }
+        if !gaps.isEmpty {
+            let edited = vm.page == .script && vm.script != episode.draft
+            Button("Repair gap…") {
+                vm.deck.pause()
+                index = 0
+                correction = ""
+                showing = true
+            }
+            .disabled(edited || vm.active)
+            .help(edited ? "Save your script before repairing a source." : "Write a separate draft with a skipped page.")
+            .sheet(isPresented:$showing) {
+                VStack(alignment:.leading, spacing:16) {
+                    Text("Repair a skipped source").folioHeading(26)
+                    Picker("Skipped source", selection:$index) {
+                        ForEach(gaps.indices, id:\.self) { i in
+                            Text("\(i + 1). \(gaps[i].label)").tag(i)
+                        }
+                    }.disabled(!correction.isEmpty)
+                    Text("Type or paste the missing text. Folio will rewrite the script from the updated sources and keep the original. You can review the new draft before recording.")
+                    TextEditor(text:$correction).font(.body).frame(height:185).insetCard(8)
+                    HStack {
+                        Spacer()
+                        Button("Cancel") { showing = false }.keyboardShortcut(.cancelAction)
+                        Button("Write new draft") {
+                            guard vm.current?.id == episode.id, gaps.indices.contains(index),
+                                  let id = gaps[index].passageID else { return }
+                            showing = false
+                            vm.repairGap(id, text:correction)
+                        }.disabled(correction.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                    }
+                }.padding(24).frame(width:460)
+            }
+        }
+    }
+}
+
 struct ScriptPage:View{
     @ObservedObject var vm:Studio
     @ObservedObject var deck:Deck
@@ -72,6 +117,7 @@ struct ScriptPage:View{
             HStack{
                 TextField("Episode title",text:$vm.script.title).textFieldStyle(.plain).folioTitle(30).lineLimit(1)
                 Spacer()
+                if let ep = vm.current { RepairGap(vm:vm, episode:ep).id(ep.id) }
                 Button("Save draft"){do{_ = try vm.applyEdits();vm.note="Saved on this Mac."}catch{vm.problem=error.localizedDescription}}.keyboardShortcut("s")
                 if let ep=vm.current,ep.finished{Button("Open last mix"){if vm.script==ep.draft || vm.check("Discard these unsaved edits?","The previous recording and its script will be restored.","Discard edits"){vm.pick(ep)}}}
             }
@@ -329,6 +375,7 @@ struct PlayerPage: View {
             .accessibilityLabel("Edit script")
             .help("Edit this chapter in the script")
             if !ep.sample {
+                RepairGap(vm:vm, episode:ep).id(ep.id)
                 Menu("New cut") {
                     Section("Go deeper") {
                         ForEach([5, 10, 15, 20], id: \.self) { n in

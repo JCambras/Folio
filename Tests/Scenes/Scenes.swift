@@ -67,6 +67,7 @@ enum SceneChecks {
         try await verifyPDFCoverage()
         try await verifyRemovedGap()
         try await verifySameNamedGaps()
+        try await verifySavedGapRepair(demo)
         vm.current = demo
         vm.script = demo.draft
         vm.deck.duration = demo.duration
@@ -447,6 +448,68 @@ enum SceneChecks {
         }
         for episode in [heard,next] { try FileManager.default.removeItem(at:episode.dir) }
         print("PASS Go deeper opens part two for review with new material, the same book and the same cover")
+    }
+
+    static func verifySavedGapRepair(_ sample: Episode) async throws {
+        var original = sample
+        original.id = UUID()
+        original.sample = false
+        original.bookID = UUID()
+        let first = SourcePiece(label:"Item 1 · page.jpg", text:"", warning:"Unreadable", sourceOrder:0)
+        let last = SourcePiece(label:"Item 3 · page.jpg", text:"", sourceOrder:2)
+        original.pieces[0].text = "Some restaurants divide the bill equally among all the diners at a table."
+        original.pieces[0].sourceOrder = 1
+        original.gaps = [first, last]
+        original.omissions = [first.label, last.label]
+        try attachClip(sample.file!, to:&original)
+        try original.save()
+        let studio = Studio()
+        studio.pick(studio.library.first { $0.id == original.id }!)
+        var requests = 0
+        studio.recordBlock = { _,_,_ in requests += 1; throw CancellationError() }
+        let text = "A tip is an extra payment for the server. Some restaurants add it automatically for groups of six or more."
+        studio.repairGap(first.passageID!, text:text)
+        studio.stop()
+        await studio.task?.value
+        guard studio.current?.id == original.id, Episode.library().filter({ $0.bookID == original.bookID }).count == 1
+        else { throw FolioError("Cancelling repair must keep only the original") }
+
+        studio.repairGap(first.passageID!, text:text)
+        await studio.task?.value
+        let saved = Episode.library()
+        guard studio.page == .script, requests == 0,
+              let revised = saved.first(where:{ $0.id == studio.current?.id }), revised.id != original.id,
+              revised.episodeID == original.episodeID,
+              revised.bookID == original.bookID, !revised.finished, revised.spent == 0,
+              revised.pieces.first?.passageID == first.passageID, revised.pieces.first?.captureID == first.captureID,
+              revised.pieces.first?.text == text, revised.pieces.first?.warning == "",
+              revised.draft.sections.contains(where:{ $0.passageIDs?.contains(first.passageID!) == true }),
+              revised.gaps == [last], revised.omissions == [last.label],
+              revised.transcript(true).contains("Skipped " + last.label + "."),
+              let old = saved.first(where:{ $0.id == original.id }), old.finished, old.file == original.file,
+              old.draft == original.draft, old.gaps == original.gaps, old.pieces == original.pieces,
+              try Data(contentsOf:old.file!) == Data(contentsOf:sample.file!)
+        else { throw FolioError(studio.problem ?? "Reopen both versions with distinct evidence and unchanged audio") }
+        let defaults = UserDefaults.standard
+        defaults.set(true,forKey:"useEleven")
+        defaults.set(100_000,forKey:"creditCap")
+        defaults.set("first",forKey:"voiceA")
+        defaults.set("second",forKey:"voiceB")
+        defer {
+            defaults.set(false,forKey:"useEleven")
+            for key in ["voiceA","voiceB","creditCap"] { defaults.removeObject(forKey:key) }
+        }
+        studio.pick(revised)
+        studio.script.notice = "" // Exercise the repair rule without a guided reading warning.
+        studio.hasVoiceKey = { true }
+        var estimates = [Int]()
+        studio.confirmCredits = { estimates.append($0); return false }
+        studio.render(preview:true)
+        await studio.task?.value
+        guard estimates.count == 1, estimates[0] > 0, requests == 0, studio.current?.spent == 0
+        else { throw FolioError("Even a below-cap paid preview needs approval after repair") }
+        for episode in [original,revised] { try FileManager.default.removeItem(at:episode.dir) }
+        print("PASS cancel and retry a saved repair, review a new draft and reopen the untouched recording")
     }
 
     static func verifySameNamedGaps() async throws {
