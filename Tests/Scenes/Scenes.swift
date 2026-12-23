@@ -63,6 +63,7 @@ enum SceneChecks {
         try await verifyLongEpisode()
         try await verifyDeeper(demo)
         try await verifyRemovedGap()
+        try await verifySameNamedGaps()
         vm.current = demo
         vm.script = demo.draft
         vm.deck.duration = demo.duration
@@ -379,6 +380,49 @@ enum SceneChecks {
         }
         for episode in [heard,next] { try FileManager.default.removeItem(at:episode.dir) }
         print("PASS Go deeper opens part two for review with new material, the same book and the same cover")
+    }
+
+    static func verifySameNamedGaps() async throws {
+        let root = FolioPaths.root
+        let files = try ["a", "b"].map { name -> URL in
+            let folder = root.appendingPathComponent(name)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let file = folder.appendingPathComponent("page.jpg")
+            try Data(name.utf8).write(to: file)
+            return file
+        }
+        let notes = root.appendingPathComponent("water.txt")
+        try "Rivers carry water to the ocean.".write(to: notes, atomically: true, encoding: .utf8)
+        let studio = Studio()
+        studio.plan(question: "Where does the water go?")
+        studio.accept(files + [files[0], notes], explicit: true)
+        studio.create()
+        await studio.task?.value
+        guard studio.page == .sources, studio.pieces.count == 3 else {
+            throw FolioError("A repeated file must appear only once")
+        }
+        let pages = Array(studio.pieces.prefix(2))
+        studio.pieces.append(pages[1])
+        var offered = [String]()
+        try await studio.makeScript { offered = $0; return false }
+        guard offered == pages.map(\.label), Set(offered).count == 2 else {
+            throw FolioError("Review must distinguish two unreadable page.jpg files and count a repeated view once")
+        }
+        studio.pieces[0].text = "Streams carry rainwater down the hillside."
+        studio.removeSource(1)
+        try await studio.makeScript { $0 == [pages[1].label] }
+        guard let saved = studio.current, let reopened = Episode.library().first(where: { $0.id == saved.id }),
+              reopened.pieces.first?.passageID == pages[0].passageID,
+              reopened.omissions == [pages[1].label], let note = reopened.coverageNote else {
+            throw FolioError("Repairing one page must leave the other gap after reopening")
+        }
+        for output in [note, reopened.transcript(), reopened.transcript(true)] {
+            guard output.components(separatedBy: pages[1].label).count == 2 else {
+                throw FolioError("Disclose the remaining page once per output")
+            }
+        }
+        try FileManager.default.removeItem(at: reopened.dir)
+        print("PASS same-named captures survive correction, approval, reopening and export")
     }
 
     static func verifyRemovedGap() async throws {
