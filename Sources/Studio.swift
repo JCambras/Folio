@@ -463,7 +463,11 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         guard var ep=current else{throw FolioError("Open a script first.")}
         guard !script.sections.isEmpty,script.sections.allSatisfy({$0.lines.contains{!$0.text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty}})else{throw FolioError("Add text to each chapter first.")}
         if ep.draft != script {
-            try ep.preserve();prior=ep
+            // Further draft saves must leave the playable edition available for Undo.
+            if ep.finished || prior?.finished != true {
+                try ep.preserve()
+                prior = ep
+            }
             if ep.draft.sections != script.sections{ep.filename=nil;ep.position=0;ep.marks=[];ep.duration=0;ep.answers=[:]}
             ep.draft=script
         }
@@ -515,7 +519,6 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
             try deck.load(blocks[0].file,title:"Opening preview");isExcerpt=true;deck.play();note="Opening cached for the final episode.";return
         }
         loading="Balancing voices and checking the mix…";progress=nil
-        if ep.finished {try ep.preserve();prior=ep}
         var finalBlocks=blocks
         if !cfg.paid && !ep.sample {
             let seconds=ep.options.limit
@@ -542,6 +545,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         }
         loading="Checking the final mix…"
         updated=try await Producer.master(updated,blocks:finalBlocks,config:cfg)
+        if ep.finished {try ep.preserve();prior=ep}
         try retain(updated)
         defaults.removeObject(forKey:"pos."+ep.id.uuidString)
         let before=prior;pick(updated,auto:true);prior=before
