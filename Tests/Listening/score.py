@@ -32,7 +32,9 @@ def assess(edition, revision):
     audio = edition.get("audio_sha256")
     checks = edition.get("checks", {})
     failures = {key for key in BLOCKERS if checks.get(key) is True}
-    if positive(measured) and positive(requested) and measured > requested:
+    if requested != 300:
+        failures.add("benchmark requires a 300-second request")
+    if positive(measured) and measured > 300:
         failures.add("overrun")
 
     lines = [f"Audio {audio or 'pending'}",

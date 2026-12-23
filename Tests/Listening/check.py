@@ -58,6 +58,15 @@ class Benchmark(unittest.TestCase):
         self.assertIn("chapter FAIL", self.score(1))
 
 
+    def test_longer_request_cannot_relax_the_five_minute_benchmark(self):
+        chapter = self.complete()
+        chapter.update(requested_seconds=600, measured_seconds=500)
+        report = self.score(1)
+        self.assertIn("chapter FAIL", report)
+        self.assertIn("overrun", report)
+        chapter["measured_seconds"] = 290
+        self.assertIn("300-second request", self.score(1))
+
     def test_a_single_blocker_overrides_perfect_ratings(self):
         chapter = self.complete()
         for kind in ("factual_error", "missing_conclusion", "inaudible_speech", "hidden_gap"):
