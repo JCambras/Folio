@@ -13,6 +13,7 @@ struct CreationBrief: Codable {
     let voices: RenderSettings
     var imported = 0
     var reviewing = false
+    var returnToReview: Bool? // Older checkpoints omit this flag.
     var pieces = [SourcePiece]()
     var removedGaps = [SourcePiece]()
 
