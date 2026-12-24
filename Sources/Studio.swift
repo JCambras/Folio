@@ -88,7 +88,17 @@ final class Deck:NSObject,ObservableObject,AVAudioPlayerDelegate {
     }
     func skip(_ t:Double){seek(elapsed+t)}
     func setSpeed(_ value:Float){speed=value;player?.rate=speed;signal()}
-    func play(){guard let player else{return};if elapsed>=duration-0.15{seek(0)};playing=player.play();if playing{startClock()};signal()}
+    func play() {
+        guard player != nil else { return }
+        if elapsed >= duration - 0.15 { seek(0) }
+        resume()
+    }
+    func resume() {
+        guard let player else { return }
+        playing = player.play()
+        if playing { startClock() }
+        signal()
+    }
     func toggle(){if playing{pause()}else{play()}}
     func pause(){player?.pause();clock?.invalidate();if let player,playing{elapsed=player.currentTime};playing=false;onSave?(elapsed);signal()}
     func stop(){pause();readPeaks?.cancel();peaks=[];player?.stop();player=nil;onSave=nil;finished=nil;elapsed=0;duration=0;if showNow{MPNowPlayingInfoCenter.default().nowPlayingInfo=nil};showNow=false}
@@ -96,10 +106,31 @@ final class Deck:NSObject,ObservableObject,AVAudioPlayerDelegate {
         Task{@MainActor in guard player===self.player else{return};self.clock?.invalidate();self.elapsed=self.duration;self.playing=false;self.onSave?(0);self.signal();self.finished?()}
     }
 }
-final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
-    var complete:(()->Void)?
-    func speechSynthesizer(_ synthesizer:AVSpeechSynthesizer,didFinish utterance:AVSpeechUtterance){
-        DispatchQueue.main.async{self.complete?()}
+@MainActor final class AsideReader: NSObject, AVSpeechSynthesizerDelegate {
+    private let narration = AVSpeechSynthesizer()
+    private var pending: (utterance: AVSpeechUtterance, complete: () -> Void)?
+
+    func speak(_ text: String, complete: @escaping () -> Void) {
+        stop()
+        let utterance = AVSpeechUtterance(string:text)
+        utterance.voice = AVSpeechSynthesisVoice(language:"en-US")
+        utterance.rate = 0.49
+        pending = (utterance, complete)
+        narration.delegate = self
+        narration.speak(utterance)
+    }
+
+    func stop() {
+        pending = nil
+        narration.stopSpeaking(at:.immediate)
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        Task { @MainActor in
+            guard let pending = self.pending, pending.utterance === utterance else { return }
+            self.pending = nil
+            pending.complete()
+        }
     }
 }
 @MainActor final class Studio:ObservableObject {
@@ -117,7 +148,11 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
     }
 
     @Published var page:Page = .create
-    @Published var panel:Panel?
+    @Published var panel:Panel? {
+        didSet {
+            if oldValue == .explanation && panel != .explanation { endExplanation(resume:true) }
+        }
+    }
     @Published var problem:String?
     @Published var jacket = Jacket()
     @Published var items = [InputItem]() {
@@ -269,7 +304,8 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         if pieces[index].isGap { removedGaps.append(pieces[index]) }
         pieces.remove(at: index)
     }
-    var resumeAfterExplanation=false
+    private var aside: (id: UUID, edition: UUID, player: AVAudioPlayer, position: Double, playing: Bool)?
+    var explanationPosition: Double? { aside?.position }
     var asideTask:Task<Void,Never>?
     var selectedInfo=0
     var fromStudio=true
@@ -283,8 +319,9 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
     var recordBlock: @MainActor (Block, RenderSettings, Bool) async throws -> Void = Producer.render
     let defaults=UserDefaults.standard
     let deck=Deck()
-    let narration=AVSpeechSynthesizer()
-    let asideReader=AsideReader()
+    private let asideReader = AsideReader()
+    lazy var readExplanation: (String, @escaping () -> Void) -> Void = asideReader.speak
+    var writeExplanation: @MainActor (SectionDraft, [SourcePiece], WriteOptions) async throws -> String = Writer.alternative
     var active:Bool{!loading.isEmpty}
     var titleTime:String{seconds%60==0 ? "\(seconds/60)-minute" : stamp(Double(seconds))}
     var target:WriteOptions{
@@ -359,11 +396,6 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
                 }
             }
         } catch { problem = "Could not reopen the active brief. " + error.localizedDescription }
-        narration.delegate=asideReader
-        asideReader.complete={ [weak self] in
-            guard let self,self.panel == .explanation,self.resumeAfterExplanation else{return}
-            self.panel=nil
-        }
     }
     func check(_ title:String,_ detail:String,_ positive:String="Continue",negative:String="Cancel")->Bool{
         let alert=NSAlert();alert.messageText=title;alert.informativeText=detail
@@ -454,7 +486,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         }
         objectWillChange.send()
     }
-    func shutdown(){if page == .script && current?.draft != script{_ = try? applyEdits()};deck.pause();asideTask?.cancel();task?.cancel()}
+    func shutdown(){if page == .script && current?.draft != script{_ = try? applyEdits()};endExplanation(resume:false);deck.pause();task?.cancel()}
     func keepDraft()->Bool{
         if page == .script && current?.draft != script{
             do{_ = try applyEdits()}catch{problem=error.localizedDescription;return false}
@@ -472,7 +504,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         let canDock = (page == .play || docked) && !isExcerpt && deck.showNow &&
             deck.player != nil && current?.finished == true
         if canDock { docked = true } else { closePlayer() }
-        narration.stopSpeaking(at: .immediate)
+        endExplanation(resume:false)
         page = destination
         note = ""
     }
@@ -538,12 +570,16 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         page = .play
     }
     func closePlayer() {
+        endExplanation(resume:false)
         deck.stop()
         docked = false
         isExcerpt = false
     }
     func retain(_ ep:Episode)throws{
         try ep.save()
+        updateEdition(ep)
+    }
+    private func updateEdition(_ ep: Episode) {
         if let i=library.firstIndex(where:{$0.id==ep.id}){library[i]=ep}else{library.insert(ep,at:0)}
         current=ep
     }
@@ -857,12 +893,15 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         prior = episode
         return revision
     }
-    // Write from the latest manifest so a preview in another window cannot
-    // lose its billing history when the script and recording are unchanged.
-    private func editableEdition(_ ep: Episode) throws -> Episode {
+    private func requireIdleEdition(_ ep: Episode) throws {
         guard !Self.recording.contains(ep.episodeID) else {
             throw FolioError("This episode is already recording. Wait for it to finish.")
         }
+    }
+    // Write from the latest manifest so a preview in another window cannot
+    // lose its billing history when the script and recording are unchanged.
+    private func editableEdition(_ ep: Episode) throws -> Episode {
+        try requireIdleEdition(ep)
         var saved = try ep.requireSavedPlan()
         saved.position = ep.position
         return saved
@@ -1191,7 +1230,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         panel = .source
     }
     func explain(){
-        guard let ep=current else{return}
+        guard aside == nil, let ep = current, let player = deck.player else { return }
         let i=ep.marks.lastIndex(where:{$0<=deck.elapsed}) ?? 0
         guard ep.draft.sections.indices.contains(i) else{return}
         var chapter=ep.draft.sections[i]
@@ -1209,32 +1248,69 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         }
         let idea=chapter
         let hash=SHA256.hash(data:Data(chapter.lines.map(\.text).joined(separator:"\n").utf8)).map{String(format:"%02x",$0)}.joined()
-        resumeAfterExplanation=deck.playing;deck.pause();panel = .explanation;explanation=""
+        let playing = deck.playing
+        deck.pause()
+        let id = UUID()
+        aside = (id, ep.id, player, deck.elapsed, playing)
+        panel = .explanation
+        explanation = ""
         asideTask=Task{[weak self] in
             guard let self else{return}
             var answer=ep.answers[hash] ?? ""
             if answer.isEmpty{
                 if ep.sample && ep.draft==Episode.demo.draft {answer=["Imagine five backpacks. Four weigh one pound each and one weighs twenty-one pounds. Redistribute the twenty-five pounds equally and each person carries five. That’s the mean. But it hardly describes what most people carried.","Imagine five runners finishing in ten, eleven, twelve, thirteen and sixty minutes. The middle runner finishes in twelve. Let the last runner take an extra hour. The runner in third place still finished in twelve. That is why a single extreme time need not move the median.","A delivery van carries four one-pound packages and a twenty-one-pound parcel. The median package weighs a pound. But you would underestimate the load by twenty pounds if you used that to plan the trip. The mean is five, which gives you the full twenty-five pounds when multiplied by five."][min(2,i)]}
-                else {do{answer=try await Writer.alternative(section:idea,sources:ep.pieces,options:ep.options)}catch{if !Task.isCancelled{self.explanation="This explanation couldn’t be prepared. "+error.localizedDescription};return}}
+                else {
+                    do {
+                        answer = try await self.writeExplanation(idea, ep.pieces, ep.options)
+                    } catch {
+                        guard !Task.isCancelled, self.aside?.id == id else { return }
+                        self.panel = nil
+                        self.problem = "This explanation couldn’t be prepared. " + error.localizedDescription
+                        return
+                    }
+                }
             }
-            guard !Task.isCancelled, let selected = self.current, selected.id == ep.id,
-                  selected.draft == ep.draft, selected.filename == ep.filename else { return }
-            do {
-                var saved = try self.editableEdition(selected)
-                saved.answers[hash] = answer
-                try self.retain(saved)
-            } catch {
-                self.explanation = error.localizedDescription
+            guard !Task.isCancelled, self.aside?.id == id else { return }
+            guard let selected = self.current, selected.id == ep.id, self.deck.player === player,
+                  selected.draft == ep.draft, selected.filename == ep.filename else {
+                self.panel = nil
                 return
             }
-            self.explanation = answer
+            do {
+                // Another window may have updated credits, playback or cached answers while writing.
+                try self.requireIdleEdition(ep)
+                let cached = try ep.cacheExplanation(answer, for:hash)
+                var saved = cached.episode
+                saved.position = selected.position
+                self.updateEdition(saved)
+                self.explanation = cached.answer
+            } catch {
+                self.panel = nil
+                self.problem = "This explanation couldn’t be saved. " + error.localizedDescription
+                return
+            }
             self.speakExplanation()
         }
     }
-    func speakExplanation(){narration.stopSpeaking(at:.immediate);let u=AVSpeechUtterance(string:explanation);u.voice=AVSpeechSynthesisVoice(language:"en-US");u.rate=0.49;narration.speak(u)}
-    func closeAside(){
-        asideTask?.cancel();asideTask=nil;narration.stopSpeaking(at:.immediate)
-        if resumeAfterExplanation{deck.play()};resumeAfterExplanation=false
+    func speakExplanation() {
+        guard let id = aside?.id else { return }
+        readExplanation(explanation) { [weak self] in
+            guard let self, self.aside?.id == id else { return }
+            self.panel = nil
+        }
+    }
+
+    private func endExplanation(resume: Bool) {
+        guard let saved = aside else { return }
+        aside = nil
+        asideTask?.cancel()
+        asideTask = nil
+        asideReader.stop()
+        if panel == .explanation { panel = nil }
+        guard current?.id == saved.edition, deck.player === saved.player else { return }
+        if deck.playing { deck.pause() }
+        if deck.elapsed != saved.position { deck.seek(saved.position) }
+        if resume && saved.playing { deck.resume() }
     }
     func export(_ type:String){
         guard let ep=current else{return}

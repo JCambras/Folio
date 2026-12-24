@@ -83,6 +83,7 @@ struct Episode:Identifiable,Codable,Sendable {
     var dir:URL { FolioPaths.root.appendingPathComponent("Episodes").appendingPathComponent(id.uuidString) }
     var file:URL? { guard let n=filename,!n.contains("/"),!n.hasPrefix(".") else{return nil};return dir.appendingPathComponent(n) }
     var archive:URL {dir.appendingPathComponent("Previous.json")}
+    private var manifest: URL { dir.appendingPathComponent("Episode.json") }
     private struct Edits: Codable {
         let base: Draft
         let script: Draft
@@ -200,12 +201,22 @@ struct Episode:Identifiable,Codable,Sendable {
     }
     func save()throws{
         try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
-        try JSONEncoder().encode(self).write(to:dir.appendingPathComponent("Episode.json"),options:.atomic)
+        try JSONEncoder().encode(self).write(to:manifest,options:.atomic)
+    }
+    func cacheExplanation(_ answer: String, for hash: String) throws -> (episode: Episode, answer: String) {
+        var saved = try requireSavedPlan()
+        guard saved.finished, saved.duration == duration, saved.marks == marks,
+              saved.recordedMixFingerprint == recordedMixFingerprint else {
+            throw FolioError("This edition changed. Reopen it from the library.")
+        }
+        if let cached = saved.answers[hash], !cached.isEmpty { return (saved, cached) }
+        saved.answers[hash] = answer
+        try JSONEncoder().encode(saved).write(to:manifest,options:.atomic)
+        return (saved, answer)
     }
     // Position can change during playback. The plan and recorded result cannot.
     @discardableResult
     func requireSavedPlan() throws -> Episode {
-        let manifest = dir.appendingPathComponent("Episode.json")
         guard let data = try? Data(contentsOf:manifest),
               let saved = try? JSONDecoder().decode(Self.self,from:data),
               saved.id == id, saved.episodeID == episodeID, saved.draft == draft,

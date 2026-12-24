@@ -86,6 +86,7 @@ enum SceneChecks {
         try await verifyRemovedGap()
         try await verifySameNamedGaps()
         try await verifySavedGapRepair(demo)
+        try await verifyExplanations(demo)
         vm.current = demo
         vm.script = demo.draft
         vm.deck.duration = demo.duration
@@ -1231,11 +1232,30 @@ enum SceneChecks {
         fresh.draft = recordingDraft(fresh.draft)
         try fresh.save()
         defer { try? FileManager.default.removeItem(at:fresh.dir) }
+        var playingEdition = fresh
+        playingEdition.id = UUID()
+        playingEdition.originalID = fresh.episodeID
+        try attachClip(clip,to:&playingEdition)
+        try playingEdition.save()
+        defer { try? FileManager.default.removeItem(at:playingEdition.dir) }
+        let listener = Studio()
+        listener.pick(playingEdition)
+        listener.writeExplanation = { _,_,_ in "An explanation during recording." }
+        var spokeWhileRecording = false
+        listener.readExplanation = { _,_ in spokeWhileRecording = true }
+        defer { listener.closePlayer() }
         relaunched.pick(fresh)
         relaunched.confirmCredits = { _ in true }
         var delivered = 0
         relaunched.recordBlock = { block,_,_ in
             delivered += 1
+            listener.explain()
+            await listener.asideTask?.value
+            guard listener.panel == nil, !spokeWhileRecording,
+                  listener.problem?.contains("already recording") == true,
+                  Episode.library().first(where:{ $0.id == playingEdition.id })?.answers.isEmpty == true else {
+                throw FolioError("An explanation must not write another edition during recording")
+            }
             var other = fresh
             other.draft.title = "Newer work"
             try other.save()
@@ -1281,7 +1301,8 @@ enum SceneChecks {
             throw FolioError("Undo in a stale editor must preserve the newer recording and undo history")
         }
 
-        let sample = Episode.demo
+        var sample = Episode.demo
+        try attachClip(URL(fileURLWithPath:"Assets/demo-0.mp3"), to:&sample)
         try sample.save()
         let listener = Studio()
         listener.pick(sample)
@@ -1289,9 +1310,11 @@ enum SceneChecks {
         // Both run on the main actor. Remove the edition before the answer task runs.
         try FileManager.default.removeItem(at:sample.dir)
         await listener.asideTask?.value
-        guard !FileManager.default.fileExists(atPath:sample.dir.path), !listener.explanation.isEmpty else {
+        guard !FileManager.default.fileExists(atPath:sample.dir.path), listener.panel == nil,
+              listener.explanation.isEmpty, listener.problem?.contains("couldn’t be saved") == true else {
             throw FolioError("An explanation must not recreate a removed edition")
         }
+        listener.closePlayer()
         print("PASS stale Undo and explanations leave newer and removed editions alone")
     }
 
@@ -1969,6 +1992,243 @@ enum SceneChecks {
         restored.closePlayer()
         print("PASS interrupted edits and repeated previews preserve three playable editions")
         print("PASS recuts resume independently after reopening and unrelated legacy entries stay separate")
+    }
+
+    static func verifyExplanations(_ sample: Episode) async throws {
+        var a = sample
+        a.id = UUID()
+        a.sample = false
+        try attachClip(sample.file!, to:&a)
+        try a.save()
+        var b = try a.revision(a.draft)
+        b.draft.title = "A different cut"
+        b.draft.takeaways = ["Check the middle bill."]
+        b.duration = 40
+        b.marks = [0, 12, 28]
+        b.position = 21
+        b.filename = "Edition.wav"
+        try FileManager.default.copyItem(at:FolioPaths.root.appendingPathComponent("preview.wav"), to:b.file!)
+        try b.save()
+        defer {
+            try? FileManager.default.removeItem(at:a.dir)
+            try? FileManager.default.removeItem(at:b.dir)
+        }
+        let aBytes = try Data(contentsOf:a.file!)
+        let bBytes = try Data(contentsOf:b.file!)
+        let studio = Studio()
+        var finish: (() -> Void)?
+        studio.readExplanation = { _, completion in finish = completion }
+        studio.pick(a)
+        // Hold the writer across a switch, even when cancellation is requested.
+        var delayed: CheckedContinuation<String, Never>?
+        studio.writeExplanation = { _, _, _ in
+            await withCheckedContinuation { delayed = $0 }
+        }
+        studio.deck.seek(10)
+        studio.deck.play()
+        guard studio.deck.playing else { throw FolioError("Could not start edition A") }
+        studio.explain()
+        let pending = studio.asideTask
+        for _ in 0..<100 where delayed == nil { try await Task.sleep(for:.milliseconds(10)) }
+        guard let answer = delayed else { throw FolioError("Expected a pending answer") }
+        studio.pick(b)
+        answer.resume(returning:"A delayed answer")
+        await pending?.value
+        guard studio.current?.id == b.id, studio.panel == nil, finish == nil,
+              !studio.deck.playing, studio.deck.elapsed == 21 else {
+            throw FolioError("An answer prepared for A must not reach B")
+        }
+
+        studio.pick(a)
+        for playing in [true, false] {
+            studio.writeExplanation = { _, _, _ in throw FolioError("Simulated failure") }
+            studio.deck.seek(10)
+            if playing { studio.deck.play() }
+            guard studio.deck.playing == playing else { throw FolioError("Unexpected starting state") }
+            studio.explain()
+            let moment = studio.deck.elapsed
+            await studio.asideTask?.value
+            guard studio.panel == nil, studio.problem != nil, finish == nil,
+                  studio.deck.playing == playing, studio.deck.elapsed == moment else {
+                throw FolioError("A failed answer must report the error and restore the paused moment")
+            }
+            studio.problem = nil
+            studio.deck.pause()
+        }
+        // An unreadable manifest must prevent an explanation from saving.
+        let manifest = a.dir.appendingPathComponent("Episode.json")
+        let backup = a.dir.appendingPathComponent("SavedManifest.json")
+        let files = FileManager.default
+        studio.writeExplanation = { _, _, _ in "An answer that cannot be saved." }
+        for playing in [true, false] {
+            studio.deck.seek(10)
+            if playing { studio.deck.play() }
+            try files.moveItem(at:manifest,to:backup)
+            try files.createDirectory(at:manifest,withIntermediateDirectories:false)
+            studio.explain()
+            let moment = studio.deck.elapsed
+            await studio.asideTask?.value
+            try files.removeItem(at:manifest)
+            try files.moveItem(at:backup,to:manifest)
+            guard studio.panel == nil, studio.problem?.contains("saved") == true,
+                  finish == nil, studio.current?.answers == a.answers,
+                  studio.deck.playing == playing, studio.deck.elapsed == moment else {
+                throw FolioError("A failed cache write must end the explanation and restore playback")
+            }
+            studio.problem = nil
+            studio.deck.pause()
+        }
+        var latest = a
+        latest.spent = 17
+        let attempt = UUID()
+        latest.requests = [attempt:Episode.Request(segment:"pending.mp3",credits:17)]
+        latest.outstanding = "pending.mp3"
+        latest.position = 19
+        latest.answers["other exchange"] = "Another window’s answer."
+        studio.writeExplanation = { _, _, _ in "A fresh explanation." }
+        studio.deck.seek(10)
+        studio.explain()
+        try latest.save()
+        await studio.asideTask?.value
+        guard let merged = Episode.library().first(where:{ $0.id == a.id }),
+              merged.spent == 17, merged.position == 19,
+              merged.requests?[attempt]?.credits == 17,
+              merged.outstanding == latest.outstanding,
+              merged.answers["other exchange"] == "Another window’s answer.",
+              merged.answers.values.contains("A fresh explanation."),
+              studio.current?.position == 10, studio.deck.elapsed == 10,
+              studio.panel == .explanation else {
+            throw FolioError("Caching an answer must preserve newer credits, saved position and answers")
+        }
+        studio.panel = nil
+        studio.writeExplanation = Writer.alternative
+        for playing in [true, false] {
+            for cancel in [false, true] {
+                finish = nil
+                studio.deck.seek(10)
+                if playing { studio.deck.play() }
+                guard studio.deck.playing == playing else { throw FolioError("Unexpected starting state") }
+                studio.explain()
+                let moment = studio.deck.elapsed
+                await studio.asideTask?.value
+                guard let completed = finish, studio.panel == .explanation, !studio.deck.playing,
+                      abs(moment - 10) < 0.25 else { throw FolioError("Expected an answer at the selected sentence") }
+                // A media-key seek during the answer must not change its return point.
+                studio.deck.skip(15)
+                guard studio.explanationPosition == moment else {
+                    throw FolioError("The explanation must display its original return point")
+                }
+                if cancel { studio.panel = nil } else { completed() }
+                guard studio.panel == nil, studio.deck.elapsed == moment, studio.deck.playing == playing else {
+                    throw FolioError("Finishing or cancelling should restore the same moment and playback state")
+                }
+                studio.deck.pause()
+            }
+        }
+        finish = nil
+        studio.explain()
+        await studio.asideTask?.value
+        guard let cancelledFinish = finish else { throw FolioError("Expected a spoken explanation") }
+        studio.panel = nil
+        finish = nil
+        studio.explain()
+        await studio.asideTask?.value
+        guard let currentFinish = finish else { throw FolioError("Expected a new spoken explanation") }
+        cancelledFinish()
+        guard studio.panel == .explanation, !studio.deck.playing else {
+            throw FolioError("An old callback must not close a new explanation on the same player")
+        }
+        currentFinish()
+
+        finish = nil
+        studio.deck.seek(10)
+        studio.deck.play()
+        guard let player = studio.deck.player, studio.deck.playing else {
+            throw FolioError("Could not start edition A")
+        }
+        // Freeze the audio clock at the tail while retaining the deck's playing state.
+        player.pause()
+        let tail = studio.deck.duration - 0.10
+        studio.deck.seek(tail)
+        studio.explain()
+        let tailReturn = studio.deck.elapsed
+        await studio.asideTask?.value
+        guard let tailFinish = finish, abs(tailReturn - tail) < 0.01 else {
+            throw FolioError("Expected an explanation just before the end")
+        }
+        tailFinish()
+        guard studio.deck.playing, studio.deck.elapsed == tailReturn else {
+            throw FolioError("Returning from an explanation near the end must resume at that moment")
+        }
+        studio.deck.pause()
+        studio.deck.seek(tail)
+        studio.deck.play()
+        guard studio.deck.playing, studio.deck.elapsed == 0 else {
+            throw FolioError("Playing normally from the end must restart the edition")
+        }
+        studio.deck.pause()
+
+        finish = nil
+        studio.deck.seek(10)
+        studio.deck.play()
+        guard studio.deck.playing else { throw FolioError("Could not start edition A") }
+        studio.explain()
+        await studio.asideTask?.value
+        let returnPoint = studio.deck.elapsed
+        guard let lateFinish = finish, !studio.deck.playing else {
+            throw FolioError("Expected a spoken explanation while A is paused")
+        }
+        studio.pick(b)
+        lateFinish()
+        guard studio.current?.id == b.id, studio.panel == nil,
+              !studio.deck.playing, studio.deck.elapsed == 21 else {
+            throw FolioError("A late explanation must not start or move edition B")
+        }
+        studio.closePlayer()
+        let reopened = Studio()
+        for (expected, position, bytes) in [(a, returnPoint, aBytes), (b, 21.0, bBytes)] {
+            guard let edition = reopened.library.first(where:{ $0.id == expected.id }),
+                  let file = edition.file, try Data(contentsOf:file) == bytes,
+                  edition.transcript() == expected.transcript(),
+                  edition.transcript(true) == expected.transcript(true) else {
+                throw FolioError("An explanation changed a saved recording, transcript or guide")
+            }
+            reopened.pick(edition)
+            guard reopened.page == .play, reopened.deck.elapsed == position, !reopened.deck.playing else {
+                throw FolioError("Each edition should reopen at its own saved position")
+            }
+        }
+        reopened.closePlayer()
+        reopened.pick(b)
+        var spokeOutdatedAnswer = false
+        reopened.readExplanation = { _, _ in spokeOutdatedAnswer = true }
+        reopened.writeExplanation = { _, _, _ in "An answer for a stale edition." }
+        var changed = b
+        changed.draft.title = "Edited in another window"
+        reopened.explain()
+        try changed.save()
+        await reopened.asideTask?.value
+        guard reopened.panel == nil, !spokeOutdatedAnswer, !reopened.deck.playing,
+              reopened.deck.elapsed == 21, reopened.problem?.contains("couldn’t be saved") == true,
+              let saved = Episode.library().first(where:{ $0.id == b.id }),
+              saved.draft == changed.draft, saved.answers == b.answers else {
+            throw FolioError("A late answer must not overwrite a changed edition")
+        }
+        reopened.pick(changed)
+        reopened.problem = nil
+        reopened.deck.play()
+        guard reopened.deck.playing else { throw FolioError("Could not start edition B") }
+        reopened.explain()
+        let deletedPosition = reopened.deck.elapsed
+        try files.removeItem(at:b.dir)
+        await reopened.asideTask?.value
+        guard !files.fileExists(atPath:b.dir.path), reopened.panel == nil, !spokeOutdatedAnswer,
+              reopened.problem?.contains("couldn’t be saved") == true,
+              reopened.deck.playing, reopened.deck.elapsed == deletedPosition else {
+            throw FolioError("A late answer must not recreate a deleted edition")
+        }
+        reopened.closePlayer()
+        print("PASS explanation completion, cancellation, failure and delayed callbacks preserve both editions")
     }
 
     /// File existence controls the draft badge. Playback is never started.
