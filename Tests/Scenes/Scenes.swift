@@ -724,6 +724,8 @@ enum SceneChecks {
         reopened.render()
         await reopened.task?.value
         guard reopened.page == .play, !reopened.isExcerpt, reopened.problem == nil,
+              reopened.current?.id == approved.id,
+              Episode.library().filter({ $0.episodeID == approved.episodeID }).count == 1,
               approvalChecks == 0, requests == 2, abs(reopened.deck.elapsed - approved.position) < 0.05,
               let unchanged = Episode.library().first(where:{ $0.id == episode.id }),
               unchanged.draft == approved.draft, unchanged.spent == approved.spent,
@@ -757,6 +759,8 @@ enum SceneChecks {
         await reopened.task?.value
         guard reopened.page == .play, reopened.problem == nil, approvalChecks == 0, requests == 2,
               let repaired = reopened.current, let repairedFile = repaired.file, repairedFile != master,
+              repaired.id != approved.id, repaired.previous()?.id == approved.id,
+              Episode.library().first(where: { $0.id == approved.id })?.file == master,
               abs(repaired.duration - approved.duration) < 0.1, repaired.spent == approved.spent else {
             throw FolioError("A short master must be rebuilt from cached audio without another request")
         }
@@ -767,6 +771,8 @@ enum SceneChecks {
         await reopened.task?.value
         guard reopened.page == .script, approvalChecks == 1, requests == 2,
               reopened.problem?.contains("connect your key") == true,
+              reopened.current?.id == repaired.id,
+              Episode.library().filter({ $0.episodeID == approved.episodeID }).count == 2,
               reopened.current?.file == repairedFile, reopened.current?.spent == approved.spent else {
             throw FolioError("A new voice selection must use the normal provider checks")
         }

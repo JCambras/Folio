@@ -813,15 +813,23 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
             }else{try await produce(ep,preview:false)}
         }
     }
-    func applyEdits(rerecord: Bool = false)throws->Episode{
+    private func saveRevision(of episode: Episode, draft: Draft) throws -> Episode {
+        let revision = try episode.revision(draft)
+        do {
+            try retain(revision)
+        } catch {
+            try? FileManager.default.removeItem(at:revision.dir)
+            throw error
+        }
+        prior = episode
+        return revision
+    }
+    func applyEdits()throws->Episode{
         guard var ep=current else{throw FolioError("Open a script first.")}
         guard !script.sections.isEmpty,script.sections.allSatisfy({$0.lines.contains{!$0.text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty}})else{throw FolioError("Add text to each chapter first.")}
         let base = ep
-        if ep.finished && (ep.draft != script || rerecord) {
-            let revision = try ep.revision(script)
-            try retain(revision)
-            prior = ep
-            ep = revision
+        if ep.finished && ep.draft != script {
+            ep = try saveRevision(of:ep,draft:script)
         } else if ep.draft != script {
             if prior?.finished != true {
                 try ep.preserve()
@@ -840,11 +848,12 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
     func render(preview:Bool=false){
         deck.stop();isExcerpt=false
         start("Preparing your script…"){[self] in
-            let ep=try applyEdits(rerecord: !preview)
+            let ep=try applyEdits()
             try await produce(ep,preview:preview)
         }
     }
-    func produce(_ ep:Episode,preview:Bool)async throws{
+    func produce(_ source:Episode,preview:Bool)async throws{
+        var ep = source
         for (index, chapter) in ep.draft.sections.enumerated() {
             let lines = ClaimReview.review(chapter, in:ep.pieces)
             for (exchange, checks) in lines.enumerated() {
@@ -882,8 +891,9 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
             return false
         }
         guard try settled() else{return}
-        var approved=Set<URL>()
-        let pending=blocks.filter{!$0.cached && approved.insert($0.file).inserted}
+        // Segment filenames identify the approved voice, model and text across editions.
+        var approved = Set<String>()
+        let pending = blocks.filter { !$0.cached && approved.insert($0.file.lastPathComponent).inserted }
         let total=pending.reduce(0){$0+$1.estimate}
         let uncertain=pending.contains{$0.uncertain}
         if cfg.paid && total>0 {
@@ -898,13 +908,20 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         let room=(try? ep.dir.resourceValues(forKeys:[.volumeAvailableCapacityKey]).volumeAvailableCapacity) ?? Int.max
         let desired=min(8_000_000_000,max(35_000_000,(preview ? 60 : max(ep.options.seconds,ep.words/2))*210_000))
         if room<desired{throw FolioError("Folio needs about \(desired/1_000_000) MB free to mix this cut safely. Your script is saved.")}
+        // A matching mix or a declined recording must leave the listener on the saved edition.
+        if !preview && ep.finished {
+            try Task.checkCancellation()
+            ep = try saveRevision(of:updated,draft:ep.draft)
+            updated = ep
+            blocks = Producer.plan(ep,cfg)
+        }
         for (idx,block) in blocks.enumerated(){
             try Task.checkCancellation()
             loading="Recording part \(idx+1) of \(blocks.count)";progress=Double(idx)/Double(blocks.count+1)
             if !block.cached{
                 if cfg.paid{
                     guard try settled() else{return}
-                    guard approved.remove(block.file) != nil else{throw FolioError("A previously cached part changed. Review the refreshed estimate before resuming.")}
+                    guard approved.remove(block.file.lastPathComponent) != nil else{throw FolioError("A previously cached part changed. Review the refreshed estimate before resuming.")}
                     updated.spent+=block.estimate;try retain(updated)
                 }
                 try await recordBlock(block,cfg,ep.options.solo)
