@@ -550,7 +550,8 @@ enum SceneChecks {
         studio.deepen(5)
         await studio.task?.value
         guard studio.problem == nil, studio.page == .script, let next = studio.current, next.id != heard.id,
-              next.follows?.part == 2, next.follows?.title == heard.draft.title, !next.finished, next.spent == 0,
+              next.episodeID != heard.episodeID, next.follows?.part == 2, next.follows?.title == heard.draft.title,
+              !next.finished, next.spent == 0,
               next.options.seconds == 300, next.options.limit == 300, heard.options.limit == 360,
               next.bookID == heard.bookID, next.key == heard.key else {
             throw FolioError(studio.problem ?? "Going deeper must open a second part for review")
@@ -1011,6 +1012,7 @@ enum SceneChecks {
             throw FolioError("Creating a shorter edition must keep the original available")
         }
         print("PASS chapter removal updates the guide, Undo restores audio, and a new cut preserves the original")
+        try await verifyEditions(reopened, original: original, cut: cut, recording: recording)
         let png = out.appendingPathComponent("sample-cover.png")
         try await CoverExport.write(sample, audio: false, to: png)
         let dimensions = NSBitmapImageRep(data: try Data(contentsOf:png))
@@ -1024,6 +1026,53 @@ enum SceneChecks {
         let savedTime = try FolioAudio.duration(mp3)
         precondition(abs(savedTime - sample.duration) < 0.2)
         print("PASS cover selection, undo and persistence, seek math, PNG and tagged MP3 export")
+    }
+
+    static func verifyEditions(_ studio: Studio, original: Episode, cut: Episode, recording: URL) async throws {
+        studio.recut(45)
+        await studio.task?.value
+        guard let second = studio.current, second.id != cut.id else {
+            throw FolioError(studio.problem ?? "Expected a recut of the first cut")
+        }
+        // A legacy entry has no lineage, even with the same title, book and cover.
+        var unrelated = original
+        unrelated.id = UUID()
+        try attachClip(recording, to: &unrelated)
+        try unrelated.save()
+        var expected = [original]
+        for (index, draft) in [cut, second].enumerated() {
+            var edition = draft
+            edition.draft.title = "Cut \(index + 1)"
+            edition.draft.sections[0].source = "Reading \(index + 1)"
+            edition.marks = [0, Double(index + 5)]
+            edition.duration = original.duration
+            try attachClip(recording, to: &edition)
+            try edition.save()
+            expected.append(edition)
+        }
+        for (index, edition) in expected.enumerated() {
+            studio.pick(edition)
+            studio.deck.seek(Double(index + 10))
+        }
+        studio.closePlayer()
+        let reopened = Studio()
+        guard let group = reopened.episodeGroups.first(where: { $0.id == original.id }),
+              Set(group.editions.map(\.id)) == Set(expected.map(\.id)),
+              reopened.episodeGroups.first(where: { $0.id == unrelated.id })?.editions.count == 1 else {
+            throw FolioError("Recuts must stay together without absorbing same-title legacy entries")
+        }
+        for (index, edition) in expected.enumerated() {
+            guard let saved = group.editions.first(where: { $0.id == edition.id }) else {
+                throw FolioError("Missing edition")
+            }
+            reopened.pick(saved)
+            guard reopened.page == .play, reopened.deck.elapsed == Double(index + 10),
+                  reopened.current?.marks == edition.marks, reopened.script == edition.draft else {
+                throw FolioError("Each edition must restore its own position, chapters, title and sources")
+            }
+        }
+        reopened.closePlayer()
+        print("PASS recuts resume independently after reopening and unrelated legacy entries stay separate")
     }
 
     /// File existence controls the draft badge. Playback is never started.

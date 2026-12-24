@@ -33,6 +33,10 @@ struct Episode:Identifiable,Codable,Sendable {
         return older
     }
     func preserve()throws{try JSONEncoder().encode(self).write(to:archive,options:.atomic)}
+    // id owns this edition's files and playback state. Legacy entries have
+    // no known parent, so each starts its own group without a disk migration.
+    var originalID: UUID?
+    var episodeID: UUID { originalID ?? id }
     var bookID: UUID?
     var gaps: [SourcePiece]?
     var omissions: [String]?
