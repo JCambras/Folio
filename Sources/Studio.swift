@@ -824,8 +824,19 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         prior = episode
         return revision
     }
+    // Write from the latest manifest so a preview in another window cannot
+    // lose its billing history when the script and recording are unchanged.
+    private func editableEdition(_ ep: Episode) throws -> Episode {
+        guard !Self.recording.contains(ep.episodeID) else {
+            throw FolioError("This episode is already recording. Wait for it to finish.")
+        }
+        var saved = try ep.requireSavedPlan()
+        saved.position = ep.position
+        return saved
+    }
     func applyEdits()throws->Episode{
-        guard var ep=current else{throw FolioError("Open a script first.")}
+        guard let selected = current else{throw FolioError("Open a script first.")}
+        var ep = try editableEdition(selected)
         guard !script.sections.isEmpty,script.sections.allSatisfy({$0.lines.contains{!$0.text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty}})else{throw FolioError("Add text to each chapter first.")}
         let base = ep
         if ep.finished && ep.draft != script {
@@ -852,8 +863,14 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
             try await produce(ep,preview:preview)
         }
     }
+    // Hold through the last await, including calls from another Studio window.
+    private static var recording = Set<UUID>()
     func produce(_ source:Episode,preview:Bool)async throws{
         var ep = source
+        guard Self.recording.insert(ep.episodeID).inserted else {
+            throw FolioError("This episode is already recording. Wait for it to finish.")
+        }
+        defer { Self.recording.remove(source.episodeID) }
         for (index, chapter) in ep.draft.sections.enumerated() {
             let lines = ClaimReview.review(chapter, in:ep.pieces)
             for (exchange, checks) in lines.enumerated() {
@@ -878,6 +895,9 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
             guard let cut = Producer.shorterDraft(ep.draft, protecting:[ep.options.focus]) else { throw FolioError(note) }
             let proposal = detail + " Remove " + cut.removal + " and keep the ending at the same pace? Review the draft before recording again."
             guard acceptLength?(duration) ?? check(title,proposal,"Save shorter draft",negative:"Keep script") else { return }
+            // A cut ends this recording attempt. Save it through the normal
+            // edit path without releasing the lock across an await.
+            Self.recording.remove(ep.episodeID)
             script = cut.draft
             section = 0
             _ = try applyEdits()
@@ -891,26 +911,36 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
             return false
         }
         guard try settled() else{return}
+        let review = Producer.review(blocks)
+        let pending = review.pending
         // Segment filenames identify the approved voice, model and text across editions.
-        var approved = Set<String>()
-        let pending = blocks.filter { !$0.cached && approved.insert($0.file.lastPathComponent).inserted }
-        let total=pending.reduce(0){$0+$1.estimate}
-        let uncertain=pending.contains{$0.uncertain}
+        var approved = Set(pending.map { $0.file.lastPathComponent })
+        let total = review.credits
+        var updated = ep
+        var ledger = Episode.Ledger()
         if cfg.paid && total>0 {
+            ledger = try ep.billingHistory()
+            updated.spent = ledger.spent
+            updated.requests = ledger.attempts
+            let previous = Set(ledger.attempts.values.map(\.segment))
+            let uncertain = ledger.uncertain || pending.contains { $0.uncertain || previous.contains($0.file.lastPathComponent) }
             guard hasVoiceKey(),!cfg.a.isEmpty,ep.options.solo || (!cfg.b.isEmpty && cfg.b != cfg.a) else{throw FolioError("Open Voices, connect your key and choose a different voice for each host.")}
-            if ep.repairedPassageID != nil || uncertain || ep.spent>0 || cfg.cap==0 || ep.spent+total>cfg.cap || !ep.draft.notice.isEmpty {
+            guard cfg.cap <= 0 || (updated.spent >= 0 && updated.spent <= cfg.cap - total) else {
+                throw FolioError("This recording needs about \(total) more credits. The episode has already requested about \(updated.spent) of \(cfg.cap). Change the allowance in Voice settings or choose Mac voices.")
+            }
+            if ep.repairedPassageID != nil || uncertain || updated.spent > 0 || cfg.cap<=0 || !ep.draft.notice.isEmpty {
                 let context=uncertain ? "A previous request may have been billed. Check your ElevenLabs history before retrying. A retry could charge you twice.\n\n" : ""
-                let text=context+"Send the uncached script to ElevenLabs for \(cfg.name)? This step is estimated at \(total) credits. This project has already requested about \(ep.spent) credits. Your account determines the final cost. A key quota at ElevenLabs sets a firm limit."
+                let text=context+"Send the uncached script to ElevenLabs for \(cfg.name)? This step is estimated at \(total) credits. This project has already requested about \(updated.spent) credits. Your account determines the final cost. A key quota at ElevenLabs sets a firm limit."
                 guard confirmCredits?(total) ?? check(uncertain ? "Review a previous request" : "About \(total) credits",text,uncertain ? "I checked · Retry":"Generate audio",negative:"Keep script")else{return}
             }
         }
-        var updated=ep
         let room=(try? ep.dir.resourceValues(forKeys:[.volumeAvailableCapacityKey]).volumeAvailableCapacity) ?? Int.max
         let desired=min(8_000_000_000,max(35_000_000,(preview ? 60 : max(ep.options.seconds,ep.words/2))*210_000))
         if room<desired{throw FolioError("Folio needs about \(desired/1_000_000) MB free to mix this cut safely. Your script is saved.")}
         // A matching mix or a declined recording must leave the listener on the saved edition.
         if !preview && ep.finished {
             try Task.checkCancellation()
+            try ep.requireSavedPlan()
             ep = try saveRevision(of:updated,draft:ep.draft)
             updated = ep
             blocks = Producer.plan(ep,cfg)
@@ -921,10 +951,33 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
             if !block.cached{
                 if cfg.paid{
                     guard try settled() else{return}
+                    try Task.checkCancellation()
+                    guard current?.id == ep.id, current?.draft == ep.draft, script == ep.draft,
+                          cfg == RenderSettings(sample:ep.sample,solo:ep.options.solo), hasVoiceKey() else {
+                        throw FolioError("Your script or voice settings changed. Review the new estimate before recording.")
+                    }
                     guard approved.remove(block.file.lastPathComponent) != nil else{throw FolioError("A previously cached part changed. Review the refreshed estimate before resuming.")}
-                    updated.spent+=block.estimate;try retain(updated)
+                    try ep.requireSavedPlan()
+                    // Persist before crossing the provider boundary, including a
+                    // cancellation or crash before the first response is saved.
+                    try block.markPending()
+                    let segment = block.file.lastPathComponent
+                    ledger.attempts[UUID()] = Episode.Request(segment:segment,credits:block.estimate)
+                    ledger.uncertain = true
+                    updated.requests = ledger.attempts
+                    updated.outstanding = segment
+                    updated.spent = ledger.spent
+                    try retain(updated)
+                    try ep.saveLedger(ledger)
                 }
                 try await recordBlock(block,cfg,ep.options.solo)
+                if cfg.paid && block.cached {
+                    try ep.requireSavedPlan()
+                    updated.outstanding = nil
+                    try retain(updated)
+                    ledger.uncertain = false
+                    try ep.saveLedger(ledger)
+                }
             }
         }
         try Task.checkCancellation()
@@ -938,6 +991,13 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
             try Task.checkCancellation()
             try offerCut(overrun.seconds,"This mix exceeds your limit",overrun.localizedDescription)
             return
+        }
+        do {
+            try Task.checkCancellation()
+            try ep.requireSavedPlan()
+        } catch {
+            if let candidate = updated.file, candidate != ep.file { try? FileManager.default.removeItem(at:candidate) }
+            throw error
         }
         try retain(updated)
         defaults.removeObject(forKey:"pos."+ep.id.uuidString)
@@ -979,8 +1039,19 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
             section = 0
             return
         }
-        var prev=old;prev.spent=max(old.spent,current?.spent ?? 0);let other=current
-        do{try other?.preserve();try retain(prev);script=prev.draft;section=0;prior=other}catch{problem=error.localizedDescription}
+        guard let selected = current else { return }
+        do {
+            let other = try editableEdition(selected)
+            var prev = old
+            prev.spent = max(old.spent, other.spent)
+            prev.requests = other.requests ?? prev.requests
+            prev.outstanding = other.outstanding
+            try other.preserve()
+            try retain(prev)
+            script = prev.draft
+            section = 0
+            prior = other
+        } catch { problem = error.localizedDescription }
     }
     func regenerate(){
         guard let e=current,script.sections.indices.contains(section)else{return}
@@ -1109,8 +1180,17 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
                 if ep.sample && ep.draft==Episode.demo.draft {answer=["Imagine five backpacks. Four weigh one pound each and one weighs twenty-one pounds. Redistribute the twenty-five pounds equally and each person carries five. That’s the mean. But it hardly describes what most people carried.","Imagine five runners finishing in ten, eleven, twelve, thirteen and sixty minutes. The middle runner finishes in twelve. Let the last runner take an extra hour. The runner in third place still finished in twelve. That is why a single extreme time need not move the median.","A delivery van carries four one-pound packages and a twenty-one-pound parcel. The median package weighs a pound. But you would underestimate the load by twenty pounds if you used that to plan the trip. The mean is five, which gives you the full twenty-five pounds when multiplied by five."][min(2,i)]}
                 else {do{answer=try await Writer.alternative(section:idea,sources:ep.pieces,options:ep.options)}catch{if !Task.isCancelled{self.explanation="This explanation couldn’t be prepared. "+error.localizedDescription};return}}
             }
-            guard !Task.isCancelled,var e=self.current,e.id==ep.id else{return}
-            self.explanation=answer;e.answers[hash]=answer;try? self.retain(e)
+            guard !Task.isCancelled, let selected = self.current, selected.id == ep.id,
+                  selected.draft == ep.draft, selected.filename == ep.filename else { return }
+            do {
+                var saved = try self.editableEdition(selected)
+                saved.answers[hash] = answer
+                try self.retain(saved)
+            } catch {
+                self.explanation = error.localizedDescription
+                return
+            }
+            self.explanation = answer
             self.speakExplanation()
         }
     }

@@ -459,7 +459,7 @@ struct VoiceSettings: View {
                     }
                 Text("credits").foregroundStyle(.secondary)
             }
-            Text(cap > 0 ? "Approve up to \(cap.formatted()) estimated credits per episode automatically. Enter 0 to ask every time." :
+            Text(cap > 0 ? "Pause if the episode would exceed \(cap.formatted()) estimated credits. Enter 0 to ask every time without a limit." :
                     "Ask before each paid recording. Enter a limit above zero to approve smaller estimates automatically.")
                 .font(.callout).fixedSize(horizontal:false,vertical:true)
             Text("We estimate one credit per character, including the short delivery notes Folio adds for expression. Your plan’s actual charge may vary. Set a hard key quota in ElevenLabs for a firm limit.")

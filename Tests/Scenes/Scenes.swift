@@ -66,6 +66,8 @@ enum SceneChecks {
         try await verifyClaimReview()
         try await verifyOfflineEpisode()
         try await verifyLongEpisode()
+        try await verifyBilling()
+        try await verifyStaleEditionWrites()
         try await verifyDeeper(demo)
         try await verifyPDFCoverage()
         try await verifyRemovedGap()
@@ -1034,6 +1036,214 @@ enum SceneChecks {
         try FileManager.default.removeItem(at:cut.dir)
         defaults.removeObject(forKey:"lastPlayed")
         print("PASS a shorter draft is recoverable without authorizing more narration")
+    }
+
+    static func verifyBilling() async throws {
+        let defaults = UserDefaults.standard
+        defaults.set(true,forKey:"useEleven")
+        defaults.set("first",forKey:"voiceA")
+        defaults.set("second",forKey:"voiceB")
+        defaults.set(1,forKey:"creditCap")
+        defer {
+            for key in ["voiceA","voiceB","creditCap","useEleven"] { defaults.removeObject(forKey:key) }
+        }
+        var episode = Episode.demo
+        episode.id = UUID()
+        episode.sample = false
+        episode.draft = recordingDraft(episode.draft)
+        try episode.save()
+        defer { try? FileManager.default.removeItem(at:episode.dir) }
+        let studio = Studio()
+        studio.pick(episode)
+        studio.hasVoiceKey = { true }
+        var requests = 0, estimates = [Int]()
+        studio.recordBlock = { _,_,_ in requests += 1; throw CancellationError() }
+        studio.confirmCredits = { estimates.append($0); return true }
+        studio.render(preview:true)
+        await studio.task?.value
+        guard requests == 0, estimates.isEmpty, studio.current?.spent == 0,
+              studio.problem?.contains("allowance") == true else {
+            throw FolioError("Confirmation cannot override the episode limit")
+        }
+        studio.problem = nil
+        defaults.set(0,forKey:"creditCap")
+        studio.confirmCredits = { estimate in
+            estimates.append(estimate)
+            defaults.set("changed",forKey:"voiceA")
+            return true
+        }
+        studio.render(preview:true)
+        await studio.task?.value
+        guard estimates.count == 1, requests == 0, studio.current?.spent == 0,
+              studio.problem?.contains("voice settings changed") == true else {
+            throw FolioError("Changing voice during approval must invalidate the estimate")
+        }
+        studio.problem = nil
+        let estimate = Producer.plan(episode,RenderSettings())[0].estimate
+        studio.confirmCredits = { estimates.append($0); return true }
+        studio.render(preview:true)
+        studio.render(preview:true)
+        await studio.task?.value
+        guard requests == 1, estimates.count == 2, estimates.last == estimate,
+              let interrupted = Episode.library().first(where:{ $0.id == episode.id }),
+              interrupted.spent == estimate else {
+            throw FolioError("Save the attempted charge before dispatch and submit only once")
+        }
+        defaults.set(100_000,forKey:"creditCap")
+        defaults.set("replacement",forKey:"voiceA")
+        let reopened = Studio()
+        reopened.pick(interrupted)
+        reopened.script.sections[0].lines[0].text = "Five people are having lunch."
+        reopened.hasVoiceKey = { true }
+        reopened.recordBlock = studio.recordBlock
+        reopened.confirmCredits = { estimates.append($0); return false }
+        reopened.render(preview:true)
+        await reopened.task?.value
+        guard requests == 1, estimates.count == 3, reopened.current?.spent == estimate else {
+            throw FolioError("A new script or voice cannot silently retry an interrupted recording")
+        }
+        // A successful response may be lost later with the entire cache.
+        let clip = URL(fileURLWithPath:"Assets/demo-0.mp3")
+        reopened.confirmCredits = { estimates.append($0); return true }
+        reopened.recordBlock = { block,_,_ in
+            requests += 1
+            try FileManager.default.copyItem(at:clip,to:block.file)
+        }
+        reopened.render(preview:true)
+        await reopened.task?.value
+        reopened.closePlayer()
+        guard let saved = reopened.current, requests == 2, estimates.count == 4 else {
+            throw FolioError("Explicit review permits one new recording")
+        }
+        try FileManager.default.removeItem(at:saved.dir.appendingPathComponent("Segments"))
+        reopened.confirmCredits = { estimates.append($0); return false }
+        reopened.render(preview:true)
+        await reopened.task?.value
+        guard requests == 2, estimates.count == 5, reopened.current?.spent == saved.spent else {
+            throw FolioError("Losing cached audio must not silently repeat a paid request")
+        }
+        var recut = Episode(pieces:saved.pieces,options:saved.options,draft:saved.draft)
+        recut.originalID = saved.episodeID
+        try recut.save()
+        defer { try? FileManager.default.removeItem(at:recut.dir) }
+        defaults.set(saved.spent,forKey:"creditCap")
+        reopened.pick(recut)
+        reopened.render(preview:true)
+        await reopened.task?.value
+        guard requests == 2, reopened.problem != nil, estimates.count == 5 else {
+            throw FolioError("A recut must count previous attempts against the episode allowance")
+        }
+        // B alone holds the new attempt. Remove B and save a stale copy of A
+        // before relaunching. A different voice also changes the segment hash.
+        defaults.set(100_000,forKey:"creditCap")
+        defaults.set("third",forKey:"voiceA")
+        reopened.confirmCredits = { _ in true }
+        reopened.recordBlock = studio.recordBlock
+        reopened.render(preview:true)
+        await reopened.task?.value
+        guard requests == 3, let charged = reopened.current, charged.id == recut.id,
+              charged.spent > saved.spent, charged.outstanding != nil else {
+            throw FolioError("The new edition should have one interrupted request")
+        }
+        try FileManager.default.removeItem(at:recut.dir)
+        try saved.save()
+        let relaunched = Studio()
+        guard let original = Episode.library().first(where: { $0.id == saved.id }) else {
+            throw FolioError("The original edition must survive")
+        }
+        relaunched.pick(original)
+        relaunched.hasVoiceKey = { true }
+        relaunched.recordBlock = studio.recordBlock
+        var reviews = 0
+        relaunched.confirmCredits = { _ in reviews += 1; return false }
+        defaults.set("fourth",forKey:"voiceA")
+        let next = Producer.plan(original,RenderSettings())[0].estimate
+        defaults.set(charged.spent + next - 1,forKey:"creditCap")
+        relaunched.render(preview:true)
+        await relaunched.task?.value
+        guard requests == 3, reviews == 0, relaunched.problem?.contains("allowance") == true else {
+            throw FolioError("Removing an edition must not restore the episode allowance")
+        }
+        relaunched.problem = nil
+        defaults.set(charged.spent + next,forKey:"creditCap")
+        relaunched.render(preview:true)
+        await relaunched.task?.value
+        guard requests == 3, reviews == 1, relaunched.problem == nil else {
+            throw FolioError("A removed edition's interrupted attempt needs review, counted exactly once")
+        }
+        print("PASS deleted edition charges and uncertainty survive relaunch")
+        print("PASS paid approval, changed voice, interrupted delivery, cache loss and episode cap")
+
+        // Another editor saves while a paid response is in flight.
+        defaults.set(0,forKey:"creditCap")
+        var fresh = Episode.demo
+        fresh.id = UUID()
+        fresh.sample = false
+        fresh.draft = recordingDraft(fresh.draft)
+        try fresh.save()
+        defer { try? FileManager.default.removeItem(at:fresh.dir) }
+        relaunched.pick(fresh)
+        relaunched.confirmCredits = { _ in true }
+        var delivered = 0
+        relaunched.recordBlock = { block,_,_ in
+            delivered += 1
+            var other = fresh
+            other.draft.title = "Newer work"
+            try other.save()
+            try FileManager.default.copyItem(at:clip,to:block.file)
+        }
+        relaunched.render(preview:true)
+        await relaunched.task?.value
+        guard delivered == 1, relaunched.problem != nil,
+              Episode.library().first(where:{ $0.id == fresh.id })?.draft.title == "Newer work" else {
+            throw FolioError("A late paid response must not overwrite a newer draft")
+        }
+        relaunched.render(preview:true)
+        await relaunched.task?.value
+        guard delivered == 1, relaunched.problem != nil,
+              Episode.library().first(where:{ $0.id == fresh.id })?.draft.title == "Newer work" else {
+            throw FolioError("Stale preview must stop before saving or resending")
+        }
+        print("PASS late audio and stale retries preserve the newer draft")
+    }
+
+    static func verifyStaleEditionWrites() async throws {
+        var draft = Episode.demo
+        draft.sample = false
+        try draft.save()
+        defer { try? FileManager.default.removeItem(at:draft.dir) }
+        let editor = Studio()
+        editor.pick(draft)
+        draft.spent = 17
+        draft.outstanding = "pending.mp3"
+        try draft.save()
+        editor.script.title = "Second draft"
+        var finished = try editor.applyEdits()
+        guard finished.spent == 17, finished.outstanding == draft.outstanding else {
+            throw FolioError("Saving an edit must preserve another window’s pending request")
+        }
+        let archive = try Data(contentsOf:finished.archive)
+        try attachClip(URL(fileURLWithPath:"Assets/demo-0.mp3"), to:&finished)
+        try finished.save()
+        editor.undoScript()
+        guard editor.problem != nil, editor.script == finished.draft,
+              try Data(contentsOf:finished.archive) == archive,
+              Episode.library().first(where:{ $0.id == finished.id })?.file == finished.file else {
+            throw FolioError("Undo in a stale editor must preserve the newer recording and undo history")
+        }
+
+        let sample = Episode.demo
+        try sample.save()
+        let listener = Studio()
+        listener.pick(sample)
+        listener.explain()
+        // Both run on the main actor. Remove the edition before the answer task runs.
+        try FileManager.default.removeItem(at:sample.dir)
+        await listener.asideTask?.value
+        guard !FileManager.default.fileExists(atPath:sample.dir.path), !listener.explanation.isEmpty else {
+            throw FolioError("An explanation must not recreate a removed edition")
+        }
+        print("PASS stale Undo and explanations leave newer and removed editions alone")
     }
 
     static func verifyDeeper(_ sample: Episode) async throws {
