@@ -1575,8 +1575,10 @@ enum SceneChecks {
             fresh.closePlayer()
             let export = root.appendingPathComponent(copy.id.uuidString + ".mp3")
             try await CoverExport.write(copy,audio:true,to:export)
-            let seconds = try FolioAudio.duration(export)
-            guard seconds > 0, seconds <= copy.options.limit, abs(seconds - copy.duration) < 1 else {
+            // Check the tagged MP3 including frames hidden by gapless playback.
+            let seconds = try FolioAudio.encodedDuration(export)
+            guard seconds > 0, seconds <= copy.options.limit, abs(seconds - copy.duration) < 1,
+                  copy.options.seconds != 300 || seconds >= 299 else {
                 throw FolioError("Export changed the length of the recording")
             }
             print("Release demo · target \(copy.options.seconds)s · exported \(seconds)s · resumed \(position)s")
