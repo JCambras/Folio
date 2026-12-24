@@ -26,6 +26,7 @@ struct Episode:Identifiable,Codable,Sendable {
     var answers:[String:String]=[:]
     var sample:Bool=false
     var voiceNote:String=""
+    var recordedMixFingerprint: String?
     var dir:URL { FolioPaths.root.appendingPathComponent("Episodes").appendingPathComponent(id.uuidString) }
     var file:URL? { guard let n=filename,!n.contains("/"),!n.hasPrefix(".") else{return nil};return dir.appendingPathComponent(n) }
     var archive:URL {dir.appendingPathComponent("Previous.json")}
@@ -166,6 +167,37 @@ struct MixOverrun: LocalizedError {
 }
 
 enum Producer {
+    private struct MixInputs: Encodable {
+        let draft: Draft
+        let options: WriteOptions
+        let segments: [String]
+        let pronunciation: String
+        let voiceNote: String
+        let music: Bool
+    }
+
+    private static func usesMusic(_ episode: Episode) -> Bool {
+        !episode.sample && UserDefaults.standard.bool(forKey:"music")
+    }
+
+    private static func mixFingerprint(_ episode: Episode, blocks: [Block], config: RenderSettings, music: Bool) -> String? {
+        let inputs = MixInputs(draft:episode.draft, options:episode.options,
+                               segments:blocks.map { $0.file.lastPathComponent },
+                               pronunciation:config.pronunciation, voiceNote:config.name, music:music)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let data = try? encoder.encode(inputs) else { return nil }
+        return SHA256.hash(data:data).map { String(format:"%02x",$0) }.joined()
+    }
+
+    static func matchesSavedMix(_ episode: Episode, blocks: [Block], config: RenderSettings) -> Bool {
+        guard let saved = episode.recordedMixFingerprint,
+              saved == mixFingerprint(episode,blocks:blocks,config:config,music:usesMusic(episode)),
+              let file = episode.file,
+              let duration = try? FolioAudio.encodedDuration(file) else { return false }
+        return abs(duration - episode.duration) < 0.1
+    }
+
     static func chunks(_ lines:[SpokenLine],limit:Int=1640)->[[SpokenLine]]{
         var groups=[[SpokenLine]](),group=[SpokenLine](),count=0
         func flush(){if !group.isEmpty{groups.append(group);group=[];count=0}}
@@ -313,7 +345,8 @@ enum Producer {
         let audio=ep.dir.appendingPathComponent(UUID().uuidString+"."+ext)
         var accepted = false
         defer { if !accepted { try? FileManager.default.removeItem(at: audio) } }
-        let lengths=try await FolioAudio.mix(urls,to:audio,speed:1,music:!ep.sample && UserDefaults.standard.bool(forKey:"music"))
+        let music = usesMusic(ep)
+        let lengths=try await FolioAudio.mix(urls,to:audio,speed:1,music:music)
         guard lengths.count==blocks.count else{throw FolioError("Audio chapters didn’t align. Please try mixing again.")}
         let seconds=try FolioAudio.encodedDuration(audio)
         guard seconds>0 else{throw FolioError("The mixed episode was empty. Your sections are saved.")}
@@ -327,6 +360,7 @@ enum Producer {
             pos += l*scale
         }
         out.marks=marks;out.duration=seconds;out.filename=audio.lastPathComponent;out.position=0;out.voiceNote=config.name
+        out.recordedMixFingerprint = mixFingerprint(ep,blocks:blocks,config:config,music:music)
         try Task.checkCancellation()
         accepted = true
         return out
@@ -341,14 +375,34 @@ struct ClaimReview {
         case quotation = "Quotation"
         case commentary = "Commentary"
         case unsupported = "Unsupported"
+        case filler = "Remove filler"
         case paraphrase = "Paraphrase"
         case interpretation = "Interpretation"
     }
+    var blocksRecording: Bool { kind == .unsupported || kind == .filler }
     let statement: String
     let kind: Kind
     let support: SourcePiece?
     var excerpt: String? = nil
     var candidates: [Candidate] = []
+
+    private(set) var suggestion: String? = nil
+
+    // Return an editable proposal only. The revised exchange goes through
+    // the same claim and dialogue checks as any other edit.
+    static func revision(_ checks: [ClaimReview]) -> String? {
+        guard checks.contains(where: \.blocksRecording) else { return nil }
+        var result = [String]()
+        for claim in checks {
+            if claim.blocksRecording {
+                guard let suggestion = claim.suggestion else { return nil }
+                if !suggestion.isEmpty { result.append(suggestion) }
+            } else {
+                result.append(claim.statement)
+            }
+        }
+        return result.joined(separator:" ")
+    }
 
     struct Candidate {
         let piece: SourcePiece
@@ -368,6 +422,31 @@ struct ClaimReview {
     private static func figures(_ text: String) -> [String] {
         let pattern = #/[+−-]?\d+(?:[.,]\d+)*%?/#
         return text.matches(of: pattern).map { String($0.output) }
+    }
+
+    // Keep words, signs and units fixed. An earlier approval can restore a
+    // single changed figure only while the exact evidence remains selected.
+    private static func figureRevision(_ statement: String, numbers: [String], reviews: [SpokenLine.Review],
+                                       passages: [String:[SourcePiece]]) -> String? {
+        let digits = #/\d+(?:[.,]\d+)*/#
+        let wording = statement.split(separator:digits,omittingEmptySubsequences:false)
+        let approved = Set(reviews.compactMap { review -> String? in
+            guard review.statement.split(separator:digits,omittingEmptySubsequences:false) == wording,
+                  passages[review.excerpt]?.contains(where:{ $0.passageID == review.passageID }) == true,
+                  terms(review.statement).intersection(terms(review.excerpt)).count >= 2 else { return nil }
+            let confirmed = figures(review.statement)
+            guard confirmed == figures(review.excerpt), confirmed.count == numbers.count,
+                  zip(confirmed,numbers).filter({ $0.0 != $0.1 }).count == 1 else { return nil }
+            return review.statement
+        })
+        if approved.count == 1 { return approved.first }
+        guard approved.isEmpty, numbers.count == 1 else { return nil }
+        let alternatives = passages.keys.filter {
+            $0.split(separator:digits,omittingEmptySubsequences:false) == wording
+        }
+        guard let alternative = alternatives.first, alternatives.count == 1,
+              passages[alternative]?.count == 1 else { return nil }
+        return alternative
     }
 
     private static func sentences(_ text: String) -> [String] {
@@ -394,6 +473,22 @@ struct ClaimReview {
                 $0.hasSuffix("?") && figures($0).isEmpty
             })
             return sentences(line.text).map { statement in
+                if Writer.dialogueText(statement).isEmpty {
+                    return ClaimReview(statement:statement, kind:.filler, support:nil, suggestion:"")
+                }
+                if let remainder = Writer.remainderAfterRepeatedPraise(statement) {
+                    let capitalized = remainder.prefix(1).uppercased() + String(remainder.dropFirst())
+                    let wording = [remainder,capitalized]
+                    var suggestion = wording.first { passages[$0]?.count == 1 }
+                    let numbers = figures(remainder)
+                    if suggestion == nil, !numbers.isEmpty {
+                        let alternatives = Set(wording.compactMap {
+                            figureRevision($0,numbers:numbers,reviews:line.reviews ?? [],passages:passages)
+                        })
+                        if alternatives.count == 1 { suggestion = alternatives.first }
+                    }
+                    return ClaimReview(statement:statement, kind:.filler, support:nil, suggestion:suggestion)
+                }
                 if let matches = passages[statement], matches.count == 1 {
                     return ClaimReview(statement:statement, kind:.quotation, support:matches[0])
                 }
@@ -415,6 +510,9 @@ struct ClaimReview {
                         }
                         pending.candidates.append(candidate)
                     }
+                }
+                if !numbers.isEmpty {
+                    pending.suggestion = figureRevision(statement,numbers:numbers,reviews:line.reviews ?? [],passages:passages)
                 }
                 return pending
             }

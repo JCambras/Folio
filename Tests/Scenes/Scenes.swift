@@ -541,10 +541,20 @@ enum SceneChecks {
         print("PASS Producer plan survives switching and interrupted import and reaches the editable script")
     }
 
+    // The bundled audio contains a standalone “Exactly.” Preserve its transcript,
+    // but remove that filler from copies submitted as new, ordinary recordings.
+    static func recordingDraft(_ source: Draft) -> Draft {
+        var draft = source
+        let opening = draft.sections[2].lines[0].text
+        precondition(opening.hasPrefix("Exactly. "))
+        draft.sections[2].lines[0].text = String(opening.dropFirst("Exactly. ".count))
+        return draft
+    }
+
     static func verifyClaimReview() async throws {
         var episode = Episode.demo
         episode.sample = false
-        let north = SourcePiece(label:"page.jpg", text:"The northern station counted 14 birds.")
+        let north = SourcePiece(label:"page.jpg", text:"The northern station counted 14 birds during the spring migration census.")
         let south = SourcePiece(label:"page.jpg", text:"The southern station counted 21 birds.")
         episode.pieces = [north,south]
         episode.options.persona = "The southern station counted 99 birds."
@@ -584,11 +594,190 @@ enum SceneChecks {
         guard ClaimReview.review(section, in:episode.pieces)[0][0].kind == .unsupported else {
             throw FolioError("An edit must invalidate the previous review")
         }
-        let prompt = "What would you check? Where would you start? The station closed early. Did it count 99 birds?"
+        let objection = "But the second observer disputed the count."
+        let repeated = "Great point, great point, but the second observer disputed the count."
+        let substantive = "Great point, but this depends on the count."
+        let notes = SourcePiece(label:"Interview", text:"Great question, great question! Great point! " + objection + " " + repeated + " " + substantive)
+        episode.pieces.append(notes)
+        var revised = saved
+        revised.passageIDs?.append(notes.passageID!)
+        revised.lines.append(.init(host:1,text:"Great question, great question! Great point! Great point! " + repeated))
+        episode.draft.sections = [revised]
+        try episode.save()
+        studio.pick(episode)
+        studio.problem = nil
+        studio.render()
+        await studio.task?.value
+        guard requests == 1, studio.problem?.contains("Exchange 2") == true else {
+            throw FolioError("Even praise copied from the interview must block recording at the affected exchange")
+        }
+        revised.lines[0].text = "The southern station saw 99 birds."
+        studio.script.sections = [revised]
+        studio.problem = nil
+        studio.render(preview:true)
+        await studio.task?.value
+        guard requests == 1, studio.problem?.contains("Exchange 1") == true,
+              studio.problem?.contains("99 birds") == true else {
+            throw FolioError("An earlier confirmation authorized an edited figure")
+        }
+        let feedback = ClaimReview.review(revised, in:episode.pieces)
+        guard let correction = ClaimReview.revision(feedback[0]), correction == saved.lines[0].text,
+              let reply = ClaimReview.revision(feedback[1]), reply == objection else {
+            throw FolioError("Restore the approved paraphrase and preserve the supported disagreement")
+        }
+        var uncertain = revised
+        uncertain.passageIDs?.removeAll { $0 == south.passageID }
+        guard ClaimReview.revision(ClaimReview.review(uncertain,in:episode.pieces)[0]) == nil else {
+            throw FolioError("A withdrawn source passage cannot restore an old paraphrase")
+        }
+        uncertain = revised
+        uncertain.lines[0].text = "Great point, great point, the southern station saw 99 birds."
+        let combined = ClaimReview.review(uncertain,in:episode.pieces)[0]
+        guard combined.first?.kind == .filler, ClaimReview.revision(combined) == correction else {
+            throw FolioError("Remove repeated praise and restore the approved figure in the same revision")
+        }
+        uncertain.lines[0].text = "The southern station counted 99 birds."
+        guard ClaimReview.revision(ClaimReview.review(uncertain,in:episode.pieces)[0]) == south.text else {
+            throw FolioError("A single figure can be corrected from an otherwise identical source sentence")
+        }
+        for statement in ["The southern station counted 99 birds during the spring migration census.",
+                          "The southern station counted 99 birds, but the second observer disputed the count."] {
+            uncertain.lines[0].text = statement
+            let checks = ClaimReview.review(uncertain,in:episode.pieces)[0]
+            guard checks.contains(where: \.blocksRecording), ClaimReview.revision(checks) == nil else {
+                throw FolioError("A figure correction must preserve the subject and the entire statement")
+            }
+        }
+        let numbered = SourcePiece(label:"By station",text:"Station 21 counted 14 birds.")
+        uncertain.passageIDs?.append(numbered.passageID!)
+        uncertain.lines[0].text = "Station 99 counted 15 birds."
+        guard ClaimReview.revision(ClaimReview.review(uncertain,in:episode.pieces + [numbered])[0]) == nil else {
+            throw FolioError("A new sentence cannot swap multiple numbers from another station")
+        }
+        uncertain.lines[1].text = substantive
+        guard ClaimReview.review(uncertain,in:episode.pieces)[1].first?.kind == .quotation else {
+            throw FolioError("Keep substantive dialogue that begins with praise")
+        }
+        uncertain.lines[1].text = "Great point, great point, but the station closed early."
+        let unresolved = ClaimReview.review(uncertain,in:episode.pieces)[1]
+        guard unresolved.first?.kind == .filler, ClaimReview.revision(unresolved) == nil else {
+            throw FolioError("Removing repeated praise must not discard an unresolved statement")
+        }
+        revised.lines[0].text = correction
+        revised.lines[1].text = reply
+        let rechecked = ClaimReview.review(revised,in:episode.pieces)
+        guard rechecked[0].first?.kind == .paraphrase, rechecked[1].first?.kind == .quotation else {
+            throw FolioError("Recheck the repaired paraphrase and disagreement against their sources")
+        }
+        studio.problem = nil
+        studio.script.sections = [revised]
+        studio.render(preview:true)
+        await studio.task?.value
+        guard requests == 2, studio.problem == nil else { throw FolioError("Recheck the corrected script before recording") }
+
+        // Reopen a paid edition with its approved paraphrase and cached take.
+        let defaults = UserDefaults.standard
+        defaults.set(true,forKey:"useEleven")
+        defaults.set("first",forKey:"voiceA")
+        defaults.set("second",forKey:"voiceB")
+        defer {
+            defaults.set(false,forKey:"useEleven")
+            for key in ["voiceA","voiceB"] { defaults.removeObject(forKey:key) }
+        }
+        episode.draft.sections = [saved]
+        let clip = URL(fileURLWithPath:"Assets/demo-2.mp3")
+        let settings = RenderSettings(solo:episode.options.solo)
+        let blocks = Producer.plan(episode,settings)
+        guard blocks.count == 1, let opening = blocks.first else {
+            throw FolioError("Expected a single take for the approved edition")
+        }
+        try FileManager.default.createDirectory(at:opening.file.deletingLastPathComponent(),withIntermediateDirectories:true)
+        try FileManager.default.copyItem(at:clip,to:opening.file)
+        episode.spent = opening.estimate
+        episode = try await Producer.master(episode,blocks:blocks,config:settings)
+        episode.position = 7
+        try episode.save()
+        guard let master = episode.file else { throw FolioError("Expected the approved master") }
+        let recordedAudio = try Data(contentsOf:master)
+        let previousEdition = try Data(contentsOf:episode.archive)
+        let reopened = Studio()
+        guard let approved = reopened.library.first(where:{ $0.id == episode.id }),
+              let chapter = approved.draft.sections.first,
+              ClaimReview.review(chapter,in:approved.pieces)[0][0].kind == .paraphrase else {
+            throw FolioError("The paid edition did not reopen with its approval")
+        }
+        reopened.pick(approved)
+        guard reopened.page == .play else { throw FolioError("The approved edition must reopen in the player") }
+        // Edit script in the player, then use its Preview opening action.
+        reopened.deck.pause()
+        reopened.page = .script
+        var approvalChecks = 0
+        reopened.hasVoiceKey = { approvalChecks += 1; return false }
+        reopened.confirmCredits = { _ in approvalChecks += 1; return false }
+        reopened.recordBlock = { _,_,_ in requests += 1; throw CancellationError() }
+        reopened.render(preview:true)
+        await reopened.task?.value
+        guard reopened.page == .script, reopened.isExcerpt, reopened.problem == nil,
+              approvalChecks == 0, requests == 2 else {
+            throw FolioError("Previewing a reviewed opening must reuse its take")
+        }
+        reopened.render()
+        await reopened.task?.value
+        guard reopened.page == .play, !reopened.isExcerpt, reopened.problem == nil,
+              approvalChecks == 0, requests == 2, abs(reopened.deck.elapsed - approved.position) < 0.05,
+              let unchanged = Episode.library().first(where:{ $0.id == episode.id }),
+              unchanged.draft == approved.draft, unchanged.spent == approved.spent,
+              unchanged.duration == approved.duration, unchanged.marks == approved.marks,
+              unchanged.voiceNote == approved.voiceNote, unchanged.position == approved.position,
+              try Data(contentsOf:unchanged.archive) == previousEdition,
+              let file = unchanged.file, file == approved.file,
+              try Data(contentsOf:file) == recordedAudio else {
+            throw FolioError("Recording an unchanged approved edition must reopen the same master at the saved position")
+        }
+        var renamed = approved
+        renamed.draft.title += " (revised)"
+        guard !Producer.matchesSavedMix(renamed,blocks:blocks,config:settings) else {
+            throw FolioError("A renamed edition must follow the normal recording path")
+        }
+        var legacy = approved
+        legacy.recordedMixFingerprint = nil
+        guard !Producer.matchesSavedMix(legacy,blocks:blocks,config:settings) else {
+            throw FolioError("An older edition has no saved mix settings to verify")
+        }
+        reopened.closePlayer()
+        let shortClip = URL(fileURLWithPath:"Assets/demo-1.mp3")
+        let shortDuration = try FolioAudio.encodedDuration(shortClip)
+        guard shortDuration < approved.duration - 0.5 else {
+            throw FolioError("Expected a readable fixture shorter than the approved master")
+        }
+        try Data(contentsOf:shortClip).write(to:master,options:.atomic)
+        reopened.pick(approved)
+        reopened.page = .script
+        reopened.render()
+        await reopened.task?.value
+        guard reopened.page == .play, reopened.problem == nil, approvalChecks == 0, requests == 2,
+              let repaired = reopened.current, let repairedFile = repaired.file, repairedFile != master,
+              abs(repaired.duration - approved.duration) < 0.1, repaired.spent == approved.spent else {
+            throw FolioError("A short master must be rebuilt from cached audio without another request")
+        }
+        defaults.set("third",forKey:"voiceA")
+        reopened.deck.pause()
+        reopened.page = .script
+        reopened.render()
+        await reopened.task?.value
+        guard reopened.page == .script, approvalChecks == 1, requests == 2,
+              reopened.problem?.contains("connect your key") == true,
+              reopened.current?.file == repairedFile, reopened.current?.spent == approved.spent else {
+            throw FolioError("A new voice selection must use the normal provider checks")
+        }
+        reopened.closePlayer()
+        print("PASS edited exchanges need review and unchanged paid editions reopen without another request")
+
+        let prompt = "Great question! What would you check? Where would you start? The station closed early. Did it count 99 birds?"
         section.lines = [SpokenLine(host:0,text:prompt,studyPrompt:prompt)]
         guard ClaimReview.review(section, in:episode.pieces).first?.map(\.kind)
-                == [.commentary, .commentary, .unsupported, .unsupported] else {
-            throw FolioError("Review each sentence of a study prompt without exempting claims or figures")
+                == [.filler, .commentary, .commentary, .unsupported, .unsupported] else {
+            throw FolioError("Review each sentence of a study prompt without exempting filler, claims or figures")
         }
         let report = SourcePiece(label:"Tank report",text:"""
             The pressure inside the tank fell during the inspection because water escaped through the damaged seal.
@@ -608,7 +797,7 @@ enum SceneChecks {
             }
             let reviewed = ClaimReview.review(chapter, in:[report])
             guard reviewed.first?.first?.kind == .commentary,
-                  !reviewed.flatMap({ $0 }).contains(where:{ $0.kind == .unsupported }) else {
+                  !reviewed.flatMap({ $0 }).contains(where: \.blocksRecording) else {
                 throw FolioError("The guided question and original evidence must pass source review")
             }
         }
@@ -676,7 +865,7 @@ enum SceneChecks {
             let studio = Studio()
             // Offline guided reading always adds a notice, which alone would force review.
             studio.writeDraft = { _,_,_ in
-                var draft = Episode.demo.draft
+                var draft = recordingDraft(Episode.demo.draft)
                 draft.notice = ""
                 return draft
             }
@@ -737,6 +926,7 @@ enum SceneChecks {
         var episode = Episode.demo
         episode.id = UUID()
         episode.sample = false
+        episode.draft = recordingDraft(episode.draft)
         episode.options.seconds = 30
         try episode.save()
         let blocks = Producer.plan(episode,RenderSettings())
@@ -1249,6 +1439,7 @@ enum SceneChecks {
         precondition(TimelineScale.chapter(at: 54, marks: [0,30,54]) == 2)
         var original = sample
         original.sample = false
+        original.draft = recordingDraft(original.draft)
         original.bookID = book.id
         original.options.focus = "Why do averages mislead?"
         try local.retain(original)
@@ -1286,7 +1477,7 @@ enum SceneChecks {
         local.section = 1
         local.removeChapter()
         let shorter = try local.applyEdits()
-        guard shorter.draft.sections == [sample.draft.sections[0], sample.draft.sections[2]],
+        guard shorter.draft.sections == [original.draft.sections[0], original.draft.sections[2]],
               !shorter.draft.takeaways.contains(sample.draft.takeaways[1]),
               !shorter.draft.quiz.contains(sample.draft.quiz[1]),
               !shorter.finished, shorter.previous()?.finished == true,
