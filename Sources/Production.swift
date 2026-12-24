@@ -23,6 +23,59 @@ struct Episode:Identifiable,Codable,Sendable {
     var duration:Double=0
     var position:Double=0
     var spent:Int=0
+    // Store the plan's content hash, never script text or authentication data.
+    // The hash includes the paid provider format, model, voices and delivery notes.
+    struct Request: Codable, Sendable {
+        let segment: String
+        let credits: Int
+    }
+    var requests: [UUID:Request]?
+    var outstanding: String?
+    // Edition manifests can be overwritten by a stale window or moved to
+    // Trash. Keep only billing metadata in a separate file per episode.
+    struct Ledger: Codable {
+        var attempts: [UUID:Request] = [:]
+        var legacy = 0
+        var uncertain = false
+        var spent: Int { legacy + attempts.values.reduce(0) { $0 + $1.credits } }
+
+        mutating func include(_ edition: Episode) {
+            let saved = edition.requests ?? [:]
+            legacy = max(legacy, edition.spent - saved.values.reduce(0) { $0 + $1.credits })
+            // Forks inherit requests. Count each attempt only once.
+            attempts.merge(saved) { existing,_ in existing }
+            if edition.outstanding != nil { uncertain = true }
+        }
+    }
+    private var ledgerFile: URL {
+        FolioPaths.root.appendingPathComponent("Credits").appendingPathComponent(episodeID.uuidString + ".json")
+    }
+    func billingHistory() throws -> Ledger {
+        var ledger: Ledger
+        do {
+            ledger = try JSONDecoder().decode(Ledger.self,from:Data(contentsOf:ledgerFile))
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            ledger = Ledger()
+        }
+        ledger.include(self)
+        for edition in Episode.library() where edition.episodeID == episodeID {
+            ledger.include(edition)
+        }
+        return ledger
+    }
+    func saveLedger(_ ledger: Ledger) throws {
+        try FileManager.default.createDirectory(at:ledgerFile.deletingLastPathComponent(),withIntermediateDirectories:true)
+        try JSONEncoder().encode(ledger).write(to:ledgerFile,options:.atomic)
+    }
+    func trashEdition() throws {
+        // Import pre-ledger charges from disk even when the shelf is stale.
+        let saved = try JSONDecoder().decode(Episode.self,from:Data(contentsOf:dir.appendingPathComponent("Episode.json")))
+        guard saved.id == id, saved.episodeID == episodeID else { throw FolioError("Reload the library before removing this edition.") }
+        var history = try saved.billingHistory()
+        history.include(self)
+        if history.spent > 0 || history.uncertain { try saveLedger(history) }
+        try FileManager.default.trashItem(at:dir,resultingItemURL:nil)
+    }
     var answers:[String:String]=[:]
     var sample:Bool=false
     var voiceNote:String=""
@@ -151,11 +204,8 @@ struct Episode:Identifiable,Codable,Sendable {
         try JSONEncoder().encode(self).write(to:manifest,options:.atomic)
     }
     func cacheExplanation(_ answer: String, for hash: String) throws -> (episode: Episode, answer: String) {
-        let data = try Data(contentsOf:manifest)
-        var saved = try JSONDecoder().decode(Self.self,from:data)
-        guard saved.id == id, saved.episodeID == episodeID, saved.finished,
-              saved.draft == draft, saved.options == options, saved.pieces == pieces, saved.gaps == gaps,
-              saved.filename == filename, saved.duration == duration, saved.marks == marks,
+        var saved = try requireSavedPlan()
+        guard saved.finished, saved.duration == duration, saved.marks == marks,
               saved.recordedMixFingerprint == recordedMixFingerprint else {
             throw FolioError("This edition changed. Reopen it from the library.")
         }
@@ -163,6 +213,18 @@ struct Episode:Identifiable,Codable,Sendable {
         saved.answers[hash] = answer
         try JSONEncoder().encode(saved).write(to:manifest,options:.atomic)
         return (saved, answer)
+    }
+    // Position can change during playback. The plan and recorded result cannot.
+    @discardableResult
+    func requireSavedPlan() throws -> Episode {
+        guard let data = try? Data(contentsOf:manifest),
+              let saved = try? JSONDecoder().decode(Self.self,from:data),
+              saved.id == id, saved.episodeID == episodeID, saved.draft == draft,
+              saved.filename == filename, saved.options == options,
+              saved.pieces == pieces, saved.gaps == gaps else {
+            throw FolioError("This edition changed or was removed. Reopen it in the library before continuing.")
+        }
+        return saved
     }
     static func library()->[Episode]{
         let parent=FolioPaths.root.appendingPathComponent("Episodes")
@@ -238,6 +300,10 @@ struct Block:Sendable {
     var macVoices: MacVoices?
     var words:Int { lines.reduce(0){$0+Direction.spokenWords($1.text)} }
     var marker:URL {file.appendingPathExtension("pending")}
+    func markPending() throws {
+        try FileManager.default.createDirectory(at:file.deletingLastPathComponent(),withIntermediateDirectories:true)
+        try Data("Verify this request in ElevenLabs before retrying.".utf8).write(to:marker,options:.atomic)
+    }
     var cachedSeconds:Double? { try? FolioAudio.checkedRecordingDuration(file) }
     // Keep the destination and billing marker private to this edition. Other
     // editions can supply audio for playback and mixing, never a write target.
@@ -468,7 +534,7 @@ enum Producer {
         let temp=b.file.deletingLastPathComponent().appendingPathComponent(UUID().uuidString+"."+b.file.pathExtension)
         defer {try? FileManager.default.removeItem(at:temp)}
         if config.paid {
-            try Data("Verify this request in ElevenLabs before retrying.".utf8).write(to:b.marker,options:.atomic)
+            if !FileManager.default.fileExists(atPath:b.marker.path) { try b.markPending() }
             try await Eleven.render(b.lines,voiceA:config.a,voiceB:config.b,solo:solo,to:temp)
         }else{
             try await FolioAudio.speak(b.lines,to:temp,rate:1,voices:b.macVoices)

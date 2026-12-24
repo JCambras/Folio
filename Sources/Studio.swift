@@ -134,6 +134,19 @@ final class Deck:NSObject,ObservableObject,AVAudioPlayerDelegate {
     }
 }
 @MainActor final class Studio:ObservableObject {
+    @Published private(set) var showFirstEpisodeGuide = true
+
+    var firstEpisodeHelp: String {
+        Writer.available
+            ? "Folio writes on your Mac. If writing is unavailable, you can still record a guided reading."
+            : "Apple Intelligence is unavailable. You can still record a guided reading using passages from your material."
+    }
+
+    func skipFirstEpisodeGuide() {
+        showFirstEpisodeGuide = false
+        defaults.set(true, forKey:"firstEpisodeGuideComplete")
+    }
+
     @Published var page:Page = .create
     @Published var panel:Panel? {
         didSet {
@@ -300,6 +313,7 @@ final class Deck:NSObject,ObservableObject,AVAudioPlayerDelegate {
     private var defaultsAtResume: WriteOptions?
     var writeDraft = Writer.write
     var hasVoiceKey = { Eleven.hasKey }
+    var confirmTransmission: (([Eleven.SpeechPreview]) -> Bool)?
     var acceptLength:((Double)->Bool)?
     var confirmCredits: ((Int) -> Bool)?
     var recordBlock: @MainActor (Block, RenderSettings, Bool) async throws -> Void = Producer.render
@@ -341,6 +355,8 @@ final class Deck:NSObject,ObservableObject,AVAudioPlayerDelegate {
         if defaults.integer(forKey:"seconds")>0{seconds=defaults.integer(forKey:"seconds")}
         flexible = defaults.integer(forKey:"approvedFlexibleSeconds") == seconds
         library=Episode.library()
+        showFirstEpisodeGuide = !defaults.bool(forKey:"firstEpisodeGuideComplete")
+            && !library.contains { !$0.sample && $0.finished }
         do { shelf = try Bookshelf() }
         catch { problem = "The bookshelf could not be opened. Your saved file is unchanged. " + error.localizedDescription }
         for i in library.indices {
@@ -385,6 +401,22 @@ final class Deck:NSObject,ObservableObject,AVAudioPlayerDelegate {
         let alert=NSAlert();alert.messageText=title;alert.informativeText=detail
         let go=alert.addButton(withTitle:positive);let stop=alert.addButton(withTitle:negative)
         go.keyEquivalent="";stop.keyEquivalent="\r"
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+    private func inspectTransmission(_ previews:[Eleven.SpeechPreview], review:RecordingReview) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = "Allow this script to go to ElevenLabs?"
+        alert.informativeText = review.summary + "\nReview the destinations, text, delivery notes and voice IDs below. Your spending allowance still applies. Cancel to keep the script on this Mac."
+        let scroll = NSTextView.scrollableTextView()
+        scroll.frame = NSRect(x:0,y:0,width:500,height:270)
+        guard let text = scroll.documentView as? NSTextView else { return false }
+        text.isEditable = false
+        text.font = .monospacedSystemFont(ofSize:12,weight:.regular)
+        text.string = previews.map(\.display).joined(separator:"\n\n")
+        text.scrollRangeToVisible(NSRange(location:0,length:0))
+        alert.accessoryView = scroll
+        alert.addButton(withTitle:"Allow ElevenLabs").keyEquivalent = ""
+        alert.addButton(withTitle:"Cancel").keyEquivalent = "\r"
         return alert.runModal() == .alertFirstButtonReturn
     }
     func openVoices(){deck.pause();panel = .voices}
@@ -574,6 +606,7 @@ final class Deck:NSObject,ObservableObject,AVAudioPlayerDelegate {
             }
             if defaults.object(forKey:"pos."+ep.id.uuidString) != nil && !auto {let t=defaults.double(forKey:"pos."+ep.id.uuidString);deck.seek(t>=deck.duration-0.3 ? 0:t)}
             page = .play
+            if !ep.sample && showFirstEpisodeGuide { skipFirstEpisodeGuide() }
             if auto {deck.play()}
         }catch{page = .script;problem="The master couldn’t open. Your script and audio export are still available. "+error.localizedDescription}
     }
@@ -860,8 +893,22 @@ final class Deck:NSObject,ObservableObject,AVAudioPlayerDelegate {
         prior = episode
         return revision
     }
+    private func requireIdleEdition(_ ep: Episode) throws {
+        guard !Self.recording.contains(ep.episodeID) else {
+            throw FolioError("This episode is already recording. Wait for it to finish.")
+        }
+    }
+    // Write from the latest manifest so a preview in another window cannot
+    // lose its billing history when the script and recording are unchanged.
+    private func editableEdition(_ ep: Episode) throws -> Episode {
+        try requireIdleEdition(ep)
+        var saved = try ep.requireSavedPlan()
+        saved.position = ep.position
+        return saved
+    }
     func applyEdits()throws->Episode{
-        guard var ep=current else{throw FolioError("Open a script first.")}
+        guard let selected = current else{throw FolioError("Open a script first.")}
+        var ep = try editableEdition(selected)
         guard !script.sections.isEmpty,script.sections.allSatisfy({$0.lines.contains{!$0.text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty}})else{throw FolioError("Add text to each chapter first.")}
         let base = ep
         if ep.finished && ep.draft != script {
@@ -888,8 +935,14 @@ final class Deck:NSObject,ObservableObject,AVAudioPlayerDelegate {
             try await produce(ep,preview:preview)
         }
     }
+    // Hold through the last await, including calls from another Studio window.
+    private static var recording = Set<UUID>()
     func produce(_ source:Episode,preview:Bool)async throws{
         var ep = source
+        guard Self.recording.insert(ep.episodeID).inserted else {
+            throw FolioError("This episode is already recording. Wait for it to finish.")
+        }
+        defer { Self.recording.remove(source.episodeID) }
         for (index, chapter) in ep.draft.sections.enumerated() {
             let lines = ClaimReview.review(chapter, in:ep.pieces)
             for (exchange, checks) in lines.enumerated() {
@@ -914,6 +967,9 @@ final class Deck:NSObject,ObservableObject,AVAudioPlayerDelegate {
             guard let cut = Producer.shorterDraft(ep.draft, protecting:[ep.options.focus]) else { throw FolioError(note) }
             let proposal = detail + " Remove " + cut.removal + " and keep the ending at the same pace? Review the draft before recording again."
             guard acceptLength?(duration) ?? check(title,proposal,"Save shorter draft",negative:"Keep script") else { return }
+            // A cut ends this recording attempt. Save it through the normal
+            // edit path without releasing the lock across an await.
+            Self.recording.remove(ep.episodeID)
             script = cut.draft
             section = 0
             _ = try applyEdits()
@@ -927,26 +983,40 @@ final class Deck:NSObject,ObservableObject,AVAudioPlayerDelegate {
             return false
         }
         guard try settled() else{return}
+        let review = Producer.review(blocks)
+        let pending = review.pending
         // Segment filenames identify the approved voice, model and text across editions.
-        var approved = Set<String>()
-        let pending = blocks.filter { !$0.cached && approved.insert($0.file.lastPathComponent).inserted }
-        let total=pending.reduce(0){$0+$1.estimate}
-        let uncertain=pending.contains{$0.uncertain}
+        var approved = Set(pending.map { $0.file.lastPathComponent })
+        let total = review.credits
+        var updated = ep
+        var ledger = Episode.Ledger()
         if cfg.paid && total>0 {
+            ledger = try ep.billingHistory()
+            updated.spent = ledger.spent
+            updated.requests = ledger.attempts
+            let previous = Set(ledger.attempts.values.map(\.segment))
+            let uncertain = ledger.uncertain || pending.contains { $0.uncertain || previous.contains($0.file.lastPathComponent) }
             guard hasVoiceKey(),!cfg.a.isEmpty,ep.options.solo || (!cfg.b.isEmpty && cfg.b != cfg.a) else{throw FolioError("Open Voices, connect your key and choose a different voice for each host.")}
-            if ep.repairedPassageID != nil || uncertain || ep.spent>0 || cfg.cap==0 || ep.spent+total>cfg.cap || !ep.draft.notice.isEmpty {
+            guard cfg.cap <= 0 || (updated.spent >= 0 && updated.spent <= cfg.cap - total) else {
+                throw FolioError("This recording needs about \(total) more credits. The episode has already requested about \(updated.spent) of \(cfg.cap). Change the allowance in Voice settings or choose Mac voices.")
+            }
+            let previews = try pending.map {
+                try Eleven.speechPreview($0.lines,voiceA:cfg.a,voiceB:cfg.b,solo:ep.options.solo)
+            }
+            guard confirmTransmission?(previews) ?? inspectTransmission(previews,review:review) else { return }
+            if ep.repairedPassageID != nil || uncertain || updated.spent > 0 || cfg.cap<=0 || !ep.draft.notice.isEmpty {
                 let context=uncertain ? "A previous request may have been billed. Check your ElevenLabs history before retrying. A retry could charge you twice.\n\n" : ""
-                let text=context+"Send the uncached script to ElevenLabs for \(cfg.name)? This step is estimated at \(total) credits. This project has already requested about \(ep.spent) credits. Your account determines the final cost. A key quota at ElevenLabs sets a firm limit."
+                let text=context+"Approve recording with \(cfg.name)? This step is estimated at \(total) credits. This project has already requested about \(updated.spent) credits. Your account determines the final cost. A key quota at ElevenLabs sets a firm limit."
                 guard confirmCredits?(total) ?? check(uncertain ? "Review a previous request" : "About \(total) credits",text,uncertain ? "I checked · Retry":"Generate audio",negative:"Keep script")else{return}
             }
         }
-        var updated=ep
         let room=(try? ep.dir.resourceValues(forKeys:[.volumeAvailableCapacityKey]).volumeAvailableCapacity) ?? Int.max
         let desired=min(8_000_000_000,max(35_000_000,(preview ? 60 : max(ep.options.seconds,ep.words/2))*210_000))
         if room<desired{throw FolioError("Folio needs about \(desired/1_000_000) MB free to mix this cut safely. Your script is saved.")}
         // A matching mix or a declined recording must leave the listener on the saved edition.
         if !preview && ep.finished {
             try Task.checkCancellation()
+            try ep.requireSavedPlan()
             ep = try saveRevision(of:updated,draft:ep.draft)
             updated = ep
             blocks = Producer.plan(ep,cfg)
@@ -957,10 +1027,33 @@ final class Deck:NSObject,ObservableObject,AVAudioPlayerDelegate {
             if !block.cached{
                 if cfg.paid{
                     guard try settled() else{return}
+                    try Task.checkCancellation()
+                    guard current?.id == ep.id, current?.draft == ep.draft, script == ep.draft,
+                          cfg == RenderSettings(sample:ep.sample,solo:ep.options.solo), hasVoiceKey() else {
+                        throw FolioError("Your script or voice settings changed. Review the new estimate before recording.")
+                    }
                     guard approved.remove(block.file.lastPathComponent) != nil else{throw FolioError("A previously cached part changed. Review the refreshed estimate before resuming.")}
-                    updated.spent+=block.estimate;try retain(updated)
+                    try ep.requireSavedPlan()
+                    // Persist before crossing the provider boundary, including a
+                    // cancellation or crash before the first response is saved.
+                    try block.markPending()
+                    let segment = block.file.lastPathComponent
+                    ledger.attempts[UUID()] = Episode.Request(segment:segment,credits:block.estimate)
+                    ledger.uncertain = true
+                    updated.requests = ledger.attempts
+                    updated.outstanding = segment
+                    updated.spent = ledger.spent
+                    try retain(updated)
+                    try ep.saveLedger(ledger)
                 }
                 try await recordBlock(block,cfg,ep.options.solo)
+                if cfg.paid && block.cached {
+                    try ep.requireSavedPlan()
+                    updated.outstanding = nil
+                    try retain(updated)
+                    ledger.uncertain = false
+                    try ep.saveLedger(ledger)
+                }
             }
         }
         try Task.checkCancellation()
@@ -974,6 +1067,13 @@ final class Deck:NSObject,ObservableObject,AVAudioPlayerDelegate {
             try Task.checkCancellation()
             try offerCut(overrun.seconds,"This mix exceeds your limit",overrun.localizedDescription)
             return
+        }
+        do {
+            try Task.checkCancellation()
+            try ep.requireSavedPlan()
+        } catch {
+            if let candidate = updated.file, candidate != ep.file { try? FileManager.default.removeItem(at:candidate) }
+            throw error
         }
         try retain(updated)
         defaults.removeObject(forKey:"pos."+ep.id.uuidString)
@@ -1015,8 +1115,19 @@ final class Deck:NSObject,ObservableObject,AVAudioPlayerDelegate {
             section = 0
             return
         }
-        var prev=old;prev.spent=max(old.spent,current?.spent ?? 0);let other=current
-        do{try other?.preserve();try retain(prev);script=prev.draft;section=0;prior=other}catch{problem=error.localizedDescription}
+        guard let selected = current else { return }
+        do {
+            let other = try editableEdition(selected)
+            var prev = old
+            prev.spent = max(old.spent, other.spent)
+            prev.requests = other.requests ?? prev.requests
+            prev.outstanding = other.outstanding
+            try other.preserve()
+            try retain(prev)
+            script = prev.draft
+            section = 0
+            prior = other
+        } catch { problem = error.localizedDescription }
     }
     func regenerate(){
         guard let e=current,script.sections.indices.contains(section)else{return}
@@ -1160,12 +1271,14 @@ final class Deck:NSObject,ObservableObject,AVAudioPlayerDelegate {
                 }
             }
             guard !Task.isCancelled, self.aside?.id == id else { return }
-            guard let selected = self.current, selected.id == ep.id, self.deck.player === player else {
+            guard let selected = self.current, selected.id == ep.id, self.deck.player === player,
+                  selected.draft == ep.draft, selected.filename == ep.filename else {
                 self.panel = nil
                 return
             }
             do {
                 // Another window may have updated credits, playback or cached answers while writing.
+                try self.requireIdleEdition(ep)
                 let cached = try ep.cacheExplanation(answer, for:hash)
                 var saved = cached.episode
                 saved.position = selected.position
