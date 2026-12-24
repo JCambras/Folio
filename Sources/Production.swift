@@ -26,9 +26,11 @@ struct Episode:Identifiable,Codable,Sendable {
     var answers:[String:String]=[:]
     var sample:Bool=false
     var voiceNote:String=""
+    var recordedMixFingerprint: String?
     var dir:URL { FolioPaths.root.appendingPathComponent("Episodes").appendingPathComponent(id.uuidString) }
     var file:URL? { guard let n=filename,!n.contains("/"),!n.hasPrefix(".") else{return nil};return dir.appendingPathComponent(n) }
     var archive:URL {dir.appendingPathComponent("Previous.json")}
+    private var manifest: URL { dir.appendingPathComponent("Episode.json") }
     private struct Edits: Codable {
         let base: Draft
         let script: Draft
@@ -146,7 +148,21 @@ struct Episode:Identifiable,Codable,Sendable {
     }
     func save()throws{
         try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
-        try JSONEncoder().encode(self).write(to:dir.appendingPathComponent("Episode.json"),options:.atomic)
+        try JSONEncoder().encode(self).write(to:manifest,options:.atomic)
+    }
+    func cacheExplanation(_ answer: String, for hash: String) throws -> (episode: Episode, answer: String) {
+        let data = try Data(contentsOf:manifest)
+        var saved = try JSONDecoder().decode(Self.self,from:data)
+        guard saved.id == id, saved.episodeID == episodeID, saved.finished,
+              saved.draft == draft, saved.options == options, saved.pieces == pieces, saved.gaps == gaps,
+              saved.filename == filename, saved.duration == duration, saved.marks == marks,
+              saved.recordedMixFingerprint == recordedMixFingerprint else {
+            throw FolioError("This edition changed. Reopen it from the library.")
+        }
+        if let cached = saved.answers[hash], !cached.isEmpty { return (saved, cached) }
+        saved.answers[hash] = answer
+        try JSONEncoder().encode(saved).write(to:manifest,options:.atomic)
+        return (saved, answer)
     }
     static func library()->[Episode]{
         let parent=FolioPaths.root.appendingPathComponent("Episodes")
@@ -219,14 +235,99 @@ struct Block:Sendable {
     var file:URL
     var estimate:Int
     var reviewPriorRequest = false
+    var macVoices: MacVoices?
     var words:Int { lines.reduce(0){$0+Direction.spokenWords($1.text)} }
     var marker:URL {file.appendingPathExtension("pending")}
-    var cached:Bool {
-        (try? FolioAudio.checkedRecordingDuration(file)) != nil
+    var cachedSeconds:Double? { try? FolioAudio.checkedRecordingDuration(file) }
+    // Keep the destination and billing marker private to this edition. Other
+    // editions can supply audio for playback and mixing, never a write target.
+    var otherRecordings: [URL] = []
+    var cachedRecording: (url: URL, seconds: Double)? {
+        if let seconds = cachedSeconds { return (file,seconds) }
+        for url in otherRecordings {
+            if let seconds = try? FolioAudio.checkedRecordingDuration(url) { return (url,seconds) }
+        }
+        return nil
     }
+    var recording: URL { otherRecordings.isEmpty ? file : (cachedRecording?.url ?? file) }
+    var cached:Bool { cachedRecording != nil }
     var uncertain:Bool { !cached && (reviewPriorRequest || FileManager.default.fileExists(atPath:marker.path) || FileManager.default.fileExists(atPath:file.path)) }
 }
+struct MixOverrun: LocalizedError {
+    let seconds: Double
+    let limit: Double
+    var errorDescription: String? {
+        "The complete mix runs " + stamp(ceil(seconds)) + " rounded up. Your limit is " + stamp(limit) + ". Your recorded parts are saved."
+    }
+}
+
+struct RecordingReview: Sendable {
+    var pending = [Block]()
+    var savedSeconds = 0.0
+    var reusable = 0
+    var details = [String]()
+    var credits: Int { pending.reduce(0) { $0 + $1.estimate } }
+    var summary: String {
+        "Record \(pending.count) · Reuse \(reusable) · \(stamp(savedSeconds)) of narration saved · Est. \(credits) credits"
+    }
+}
+
 enum Producer {
+    private struct MixInputs: Encodable {
+        let draft: Draft
+        let options: WriteOptions
+        let segments: [String]
+        let pronunciation: String
+        let voiceNote: String
+        let music: Bool
+    }
+
+    private static func usesMusic(_ episode: Episode) -> Bool {
+        !episode.sample && UserDefaults.standard.bool(forKey:"music")
+    }
+
+    private static func mixFingerprint(_ episode: Episode, blocks: [Block], config: RenderSettings, music: Bool) -> String? {
+        let inputs = MixInputs(draft:episode.draft, options:episode.options,
+                               segments:blocks.map { $0.file.lastPathComponent },
+                               pronunciation:config.pronunciation, voiceNote:config.name, music:music)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let data = try? encoder.encode(inputs) else { return nil }
+        return SHA256.hash(data:data).map { String(format:"%02x",$0) }.joined()
+    }
+
+    static func matchesSavedMix(_ episode: Episode, blocks: [Block], config: RenderSettings) -> Bool {
+        guard let saved = episode.recordedMixFingerprint,
+              saved == mixFingerprint(episode,blocks:blocks,config:config,music:usesMusic(episode)),
+              let file = episode.file,
+              let duration = try? FolioAudio.encodedDuration(file) else { return false }
+        return abs(duration - episode.duration) < 0.1
+    }
+
+    /// Predict the work before forking an edition. Repeated passages only
+    /// require one recording, even when that recording is missing.
+    static func review(_ blocks: [Block]) -> RecordingReview {
+        var result = RecordingReview()
+        var first = [URL:Int]()
+        for (index,block) in blocks.enumerated() {
+            let action: String
+            if let seconds = block.cachedRecording?.seconds {
+                result.savedSeconds += seconds
+                result.reusable += 1
+                action = "Reuse · " + stamp(seconds)
+            } else if let earlier = first[block.file] {
+                action = "Repeat part \(earlier)"
+            } else {
+                first[block.file] = index + 1
+                result.pending.append(block)
+                action = "Record · \(block.estimate) credits"
+            }
+            let excerpt = block.lines.first?.text.prefix(65) ?? ""
+            result.details.append("Part \(index + 1) · Chapter \(block.section + 1) · \(action)\n\(excerpt)")
+        }
+        return result
+    }
+
     static func chunks(_ lines:[SpokenLine],limit:Int=1640)->[[SpokenLine]]{
         var groups=[[SpokenLine]](),group=[SpokenLine](),count=0
         func flush(){if !group.isEmpty{groups.append(group);group=[];count=0}}
@@ -244,44 +345,65 @@ enum Producer {
         flush()
         return groups
     }
-    /// The most the final mix may quicken a recording to meet its limit.
-    static let quickest = 1.08
     /// The expected length, when a paid episode is on course to miss its limit.
     /// Uses finished parts first, then the pace of these voices. Returns nil if there is nothing to go on.
     static func overrun(_ ep:Episode,_ blocks:[Block],_ config:RenderSettings)->Double? {
         guard config.paid, !ep.sample else { return nil }
         var seconds = 0.0, spoken = 0
         for block in blocks {
-            if let duration = try? FolioAudio.checkedRecordingDuration(block.file) {
-                seconds += duration
-                spoken += block.words
-            }
+            guard let recording = block.cachedRecording else { continue }
+            seconds += recording.seconds
+            spoken += block.words
         }
         let measured = spoken < 30 || seconds <= 0 ? nil : Double(spoken)*60/seconds
         guard let pace = Pace.learned(config.voices) ?? measured else { return nil }
         let left = blocks.reduce(0){$0+$1.words}-spoken
         let expected = seconds+Double(left)*60/pace
-        return expected > ep.options.limit*quickest ? expected : nil
+        return expected > ep.options.limit ? expected : nil
     }
-    static func lengthWarning(_ expected:Double,_ ep:Episode,_ blocks:[Block])->(title:String,detail:String,accept:String) {
+    static func lengthWarning(_ expected:Double,_ ep:Episode,_ blocks:[Block])->(title:String,detail:String) {
         let done = blocks.filter(\.cached).count
         let basis = done == 0 ? "That’s how quickly these voices have read before. Nothing has been sent to ElevenLabs." :
             done < blocks.count ? "That’s based on the parts already recorded, which are saved. The rest hasn’t been sent to ElevenLabs." :
             "Every part is already recorded, so finishing it uses no more credits."
         return ("This episode may run "+stamp(expected),
-                "Your limit is "+stamp(ep.options.limit)+". "+basis+" Keep the script to trim it or remove a chapter.",
-                "Let it run "+stamp(expected))
+                "Your limit is "+stamp(ep.options.limit)+". "+basis)
     }
-    /// The listener agreed to a longer episode, so make room for what was recorded.
-    static func allowed(_ ep:Episode,_ blocks:[Block])->Episode {
-        let length = blocks.reduce(0){$0+((try? FolioAudio.duration($1.file)) ?? 0)}
-        var longer = ep
-        if length > ep.options.limit-1 { longer.options.seconds = Int(length.rounded(.up))+1 }
-        return longer
+
+    /// Suggest one named cut for review. Keep the opening and ending intact.
+    static func shorterDraft(_ original: Draft, protecting authored: [String] = []) -> (draft: Draft, removal: String)? {
+        var draft = original
+        let protected = authored.map { $0.trimmingCharacters(in:.whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        func reserved(_ line: SpokenLine) -> Bool {
+            protected.contains { line.text.localizedCaseInsensitiveContains($0) }
+        }
+        for index in draft.sections.indices.dropFirst().dropLast().reversed() {
+            let chapter = draft.sections[index]
+            guard !chapter.lines.contains(where:reserved) else { continue }
+            draft.removeChapter(at:index)
+            return (draft, "chapter “" + chapter.title + "”")
+        }
+        // Keep chapter boundaries, the key sentence and question/answer pairs.
+        // A short first chapter may leave the only secondary turn in the second.
+        for index in draft.sections.indices {
+            let chapter = draft.sections[index]
+            for turn in chapter.lines.indices.dropFirst().dropLast() {
+                let line = chapter.lines[turn]
+                guard !reserved(line), !line.text.contains("?"),
+                      !chapter.lines[turn-1].text.hasSuffix("?") else { continue }
+                if let key = chapter.keyIdea, !key.isEmpty, line.text.localizedCaseInsensitiveContains(key) { continue }
+                draft.sections[index].lines.remove(at:turn)
+                draft.sections[index].recall = nil
+                (draft.takeaways,draft.quiz) = Writer.guide(for:draft.sections)
+                return (draft, "the line “" + line.text + "”")
+            }
+        }
+        return nil
     }
     static func plan(_ ep:Episode,_ config:RenderSettings)->[Block]{
         let folder=ep.dir.appendingPathComponent("Segments")
         var result=[Block]()
+        let voices = config.paid ? nil : ep.options.cast?.voices
         for (i,section) in ep.draft.sections.enumerated(){
             let mood=Direction.mood(of:section.lines,style:ep.options.style)
             var lines=section.lines.map{SpokenLine(host:ep.options.solo ? 0:$0.host,text:config.spoken($0.text))}
@@ -298,14 +420,22 @@ enum Producer {
                     }
                     prefix.append(lines.removeFirst());wc+=words.count
                 }
-                result += make(prefix,i,folder,ep.options.solo,config,mood,opening:true)
+                result += make(prefix,i,folder,ep.options.solo,config,mood,voices,opening:true)
             }
-            result += make(lines,i,folder,ep.options.solo,config,mood)
+            result += make(lines,i,folder,ep.options.solo,config,mood,voices)
         }
-        // Editing a line or switching voices gives the next request a new hash.
-        // Account for unresolved responses from the previous plan in this episode.
-        if config.paid && needsBillingReview(in:folder) {
-            for i in result.indices { result[i].reviewPriorRequest = true }
+        if config.paid && !ep.sample {
+            let others = Episode.library().filter {
+                !$0.sample && $0.id != ep.id && $0.episodeID == ep.episodeID
+            }.map { $0.dir.appendingPathComponent("Segments") }
+            // Even a changed script or voice must surface unresolved requests.
+            let uncertain = ([folder] + others).contains { needsBillingReview(in:$0) }
+            for i in result.indices {
+                let name = result[i].file.lastPathComponent
+                result[i].otherRecordings = others.map { $0.appendingPathComponent(name) }
+                    .filter { FileManager.default.fileExists(atPath:$0.path) }
+                result[i].reviewPriorRequest = uncertain || !result[i].otherRecordings.isEmpty
+            }
         }
         return result
     }
@@ -319,15 +449,16 @@ enum Producer {
             return !prior.cached
         }
     }
-    private static func make(_ lines:[SpokenLine],_ index:Int,_ folder:URL,_ solo:Bool,_ config:RenderSettings,_ mood:Direction.Mood,opening:Bool=false)->[Block]{
+    private static func make(_ lines:[SpokenLine],_ index:Int,_ folder:URL,_ solo:Bool,_ config:RenderSettings,_ mood:Direction.Mood,_ voices:MacVoices?,opening:Bool=false)->[Block]{
         chunks(lines).enumerated().map{ part,script in
             let group=config.paid ? Direction.perform(script,mood:mood,opensEpisode:opening && part==0,solo:solo) : script
             let encoder=JSONEncoder();encoder.outputFormatting=[.sortedKeys]
-            // A different ElevenLabs model needs a new recording. Mac voice names stay the same.
+            // Preserve old cache keys for automatic voices and paid recordings.
             var data=Data(((config.paid ? "folio3|\(Eleven.model)|" : "folio2|false|")+"\(config.a)|\(config.b)|\(solo)|").utf8)
+            if let voices { data.append((try? encoder.encode(voices)) ?? Data()) }
             data.append((try? encoder.encode(group)) ?? Data())
             let hash=SHA256.hash(data:data).map{String(format:"%02x",$0)}.joined()
-            return Block(section:index,lines:group,file:folder.appendingPathComponent(hash+(config.paid ? ".mp3":".wav")),estimate:config.paid ? Eleven.estimatedCredits(group,solo:solo):0)
+            return Block(section:index,lines:group,file:folder.appendingPathComponent(hash+(config.paid ? ".mp3":".wav")),estimate:config.paid ? Eleven.estimatedCredits(group,solo:solo):0,macVoices:voices)
         }
     }
     static func render(_ b:Block,_ config:RenderSettings,solo:Bool)async throws{
@@ -340,7 +471,7 @@ enum Producer {
             try Data("Verify this request in ElevenLabs before retrying.".utf8).write(to:b.marker,options:.atomic)
             try await Eleven.render(b.lines,voiceA:config.a,voiceB:config.b,solo:solo,to:temp)
         }else{
-            try await FolioAudio.speak(b.lines,to:temp,rate:1)
+            try await FolioAudio.speak(b.lines,to:temp,rate:1,voices:b.macVoices)
         }
         let seconds = try FolioAudio.publishRecording(temp,to:b.file,paid:config.paid)
         try? FileManager.default.removeItem(at:b.marker)
@@ -348,21 +479,18 @@ enum Producer {
     }
     static func master(_ ep:Episode,blocks:[Block],config:RenderSettings)async throws->Episode {
         var out=ep
-        let urls=blocks.map(\.file)
+        let urls=blocks.map(\.recording)
         let ext=config.paid ? "mp3" : FolioAudio.preferredExtension
         let audio=ep.dir.appendingPathComponent(UUID().uuidString+"."+ext)
         var accepted = false
         defer { if !accepted { try? FileManager.default.removeItem(at: audio) } }
-        let estimated=urls.reduce(0){$0+((try? FolioAudio.duration($1)) ?? 0)}
-        // Leave room for MP3 frame padding, then measure the actual output.
-        let diff=estimated/max(0.5, ep.options.limit - 0.35)
-        let speed = ep.sample ? 1.0 : min(quickest, max(1.0, diff))
-        let lengths=try await FolioAudio.mix(urls,to:audio,speed:speed,music:!ep.sample && UserDefaults.standard.bool(forKey:"music"))
+        let music = usesMusic(ep)
+        let lengths=try await FolioAudio.mix(urls,to:audio,speed:1,music:music)
         guard lengths.count==blocks.count else{throw FolioError("Audio chapters didn’t align. Please try mixing again.")}
-        let seconds=try FolioAudio.duration(audio)
+        let seconds=try FolioAudio.encodedDuration(audio)
         guard seconds>0 else{throw FolioError("The mixed episode was empty. Your sections are saved.")}
         if !ep.sample && seconds > ep.options.limit {
-            throw FolioError("The mix exceeds " + stamp(ep.options.limit) + ". Shorten the script or choose a longer cut. Your sections are saved.")
+            throw MixOverrun(seconds:seconds,limit:ep.options.limit)
         }
         let scale=seconds/max(lengths.reduce(0,+),0.1)
         var marks=[Double](),pos=0.0
@@ -371,6 +499,7 @@ enum Producer {
             pos += l*scale
         }
         out.marks=marks;out.duration=seconds;out.filename=audio.lastPathComponent;out.position=0;out.voiceNote=config.name
+        out.recordedMixFingerprint = mixFingerprint(ep,blocks:blocks,config:config,music:music)
         try Task.checkCancellation()
         accepted = true
         return out
@@ -385,20 +514,41 @@ struct ClaimReview {
         case quotation = "Quotation"
         case commentary = "Commentary"
         case unsupported = "Unsupported"
+        case filler = "Remove filler"
         case paraphrase = "Paraphrase"
         case interpretation = "Interpretation"
     }
+    var blocksRecording: Bool { kind == .unsupported || kind == .filler }
     let statement: String
     let kind: Kind
     let support: SourcePiece?
     var excerpt: String? = nil
     var candidates: [Candidate] = []
 
+    private(set) var suggestion: String? = nil
+
+    // Return an editable proposal only. The revised exchange goes through
+    // the same claim and dialogue checks as any other edit.
+    static func revision(_ checks: [ClaimReview]) -> String? {
+        guard checks.contains(where: \.blocksRecording) else { return nil }
+        var result = [String]()
+        for claim in checks {
+            if claim.blocksRecording {
+                guard let suggestion = claim.suggestion else { return nil }
+                if !suggestion.isEmpty { result.append(suggestion) }
+            } else {
+                result.append(claim.statement)
+            }
+        }
+        return result.joined(separator:" ")
+    }
+
     struct Candidate {
         let piece: SourcePiece
         let id: UUID
         let excerpt: String
         let statement: String
+        let isQuestion: Bool
         func approval(_ reading: SpokenLine.Review.Reading) -> SpokenLine.Review {
             .init(statement:statement, passageID:id, excerpt:excerpt, reading:reading)
         }
@@ -412,6 +562,47 @@ struct ClaimReview {
     private static func figures(_ text: String) -> [String] {
         let pattern = #/[+−-]?\d+(?:[.,]\d+)*%?/#
         return text.matches(of: pattern).map { String($0.output) }
+    }
+
+    // Keep words, signs and units fixed. An earlier approval can restore a
+    // single changed figure only while the exact evidence remains selected.
+    private static func figureRevision(_ statement: String, numbers: [String], reviews: [SpokenLine.Review],
+                                       passages: [String:[SourcePiece]]) -> String? {
+        let digits = #/\d+(?:[.,]\d+)*/#
+        let wording = statement.split(separator:digits,omittingEmptySubsequences:false)
+        let approved = Set(reviews.compactMap { review -> String? in
+            guard review.statement.split(separator:digits,omittingEmptySubsequences:false) == wording,
+                  passages[review.excerpt]?.contains(where:{ $0.passageID == review.passageID }) == true,
+                  terms(review.statement).intersection(terms(review.excerpt)).count >= 2 else { return nil }
+            let confirmed = figures(review.statement)
+            guard confirmed == figures(review.excerpt), confirmed.count == numbers.count,
+                  zip(confirmed,numbers).filter({ $0.0 != $0.1 }).count == 1 else { return nil }
+            return review.statement
+        })
+        if approved.count == 1 { return approved.first }
+        guard approved.isEmpty, numbers.count == 1 else { return nil }
+        let alternatives = passages.keys.filter {
+            $0.split(separator:digits,omittingEmptySubsequences:false) == wording
+        }
+        guard let alternative = alternatives.first, alternatives.count == 1,
+              passages[alternative]?.count == 1 else { return nil }
+        return alternative
+    }
+
+    // A follow-up can share just one topic with its answer. Only suggest a
+    // passage for explicit review. Never infer support from punctuation alone.
+    private static func questionTopics(_ statement: String) -> Set<String> {
+        guard statement.hasSuffix("?"), !statement.contains(where: \.isNumber) else { return [] }
+        let words = statement.lowercased().split { !$0.isLetter }
+        guard let first = words.drop(while: { $0 == "so" || $0 == "and" }).first,
+              ["how", "why", "what", "when", "where", "which", "who"].contains(String(first)) else { return [] }
+        let quantities: Set<Substring> = ["zero","one","two","three","four","five","six","seven","eight","nine",
+            "ten","eleven","twelve","thirteen","fourteen","fifteen","sixteen","seventeen","eighteen","nineteen",
+            "twenty","thirty","forty","fifty","sixty","seventy","eighty","ninety","hundred","thousand","million","billion",
+            "trillion","half","third","quarter","double","twice","dozen"]
+        guard quantities.isDisjoint(with:words) else { return [] }
+        return terms(statement).subtracting(["what","when","where","which","much","many","does","that","this",
+            "from","with","were","will","would","should","could","have","been","about","after","before","there","they"])
     }
 
     private static func sentences(_ text: String) -> [String] {
@@ -429,33 +620,70 @@ struct ClaimReview {
             ? pieces : section.references(in: pieces)
         var passages = [String:[SourcePiece]]()
         for piece in evidence where !piece.isGap {
-            for sentence in Set(sentences(piece.text)) {
+            var excerpts = Set(Writer.evidenceSentences(piece))
+            for sentence in Array(excerpts) {
+                let blocks = Writer.evidenceBlocks(sentence)
+                if blocks.count > 1 { excerpts.formUnion(blocks.map { $0.joined(separator:" ") }) }
+            }
+            for sentence in excerpts {
                 passages[sentence, default: []].append(piece)
             }
         }
         return section.lines.map { line in
-            sentences(line.text).map { statement in
+            let questions = Set(sentences(line.studyPrompt ?? "").filter {
+                $0.hasSuffix("?") && figures($0).isEmpty
+            })
+            return sentences(line.text).map { statement in
+                if Writer.dialogueText(statement).isEmpty {
+                    return ClaimReview(statement:statement, kind:.filler, support:nil, suggestion:"")
+                }
+                if let remainder = Writer.remainderAfterRepeatedPraise(statement) {
+                    let capitalized = remainder.prefix(1).uppercased() + String(remainder.dropFirst())
+                    let wording = [remainder,capitalized]
+                    var suggestion = wording.first { passages[$0]?.count == 1 }
+                    let numbers = figures(remainder)
+                    if suggestion == nil, !numbers.isEmpty {
+                        let alternatives = Set(wording.compactMap {
+                            figureRevision($0,numbers:numbers,reviews:line.reviews ?? [],passages:passages)
+                        })
+                        if alternatives.count == 1 { suggestion = alternatives.first }
+                    }
+                    return ClaimReview(statement:statement, kind:.filler, support:nil, suggestion:suggestion)
+                }
                 if let matches = passages[statement], matches.count == 1 {
                     return ClaimReview(statement:statement, kind:.quotation, support:matches[0])
                 }
-                if statement == line.studyPrompt, statement.hasSuffix("?"), figures(statement).isEmpty {
+                if questions.contains(statement) {
                     return ClaimReview(statement:statement, kind:.commentary, support:nil)
                 }
                 let words = terms(statement)
                 let numbers = figures(statement)
+                let topics = questionTopics(statement)
                 var pending = ClaimReview(statement:statement, kind:.unsupported, support:nil)
                 for excerpt in passages.keys.sorted() {
-                    guard words.intersection(terms(excerpt)).count >= 2,
-                          numbers.isEmpty || numbers == figures(excerpt) else { continue }
+                    let sourceTerms = terms(excerpt)
+                    let question = !topics.isDisjoint(with:sourceTerms)
+                    let factual = words.intersection(sourceTerms).count >= 2 &&
+                        (numbers.isEmpty || numbers == figures(excerpt))
+                    guard question || factual else { continue }
                     for piece in passages[excerpt] ?? [] {
                         guard let id = piece.passageID else { continue }
-                        let candidate = Candidate(piece:piece,id:id,excerpt:excerpt,statement:statement)
+                        let candidate = Candidate(piece:piece,id:id,excerpt:excerpt,statement:statement,isQuestion:question)
                         for review in line.reviews ?? [] where review == candidate.approval(review.reading) {
-                            let kind: Kind = review.reading == .paraphrase ? .paraphrase : .interpretation
+                            let kind: Kind
+                            switch review.reading {
+                            case .commentary where question: kind = .commentary
+                            case .paraphrase where factual: kind = .paraphrase
+                            case .interpretation where factual: kind = .interpretation
+                            default: continue
+                            }
                             return ClaimReview(statement:statement, kind:kind, support:piece, excerpt:excerpt)
                         }
                         pending.candidates.append(candidate)
                     }
+                }
+                if !numbers.isEmpty {
+                    pending.suggestion = figureRevision(statement,numbers:numbers,reviews:line.reviews ?? [],passages:passages)
                 }
                 return pending
             }

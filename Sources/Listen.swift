@@ -108,6 +108,59 @@ private struct RepairGap: View {
     }
 }
 
+private struct RecordingPreview: View {
+    let episode: Episode
+    let script: Draft
+    let busy: Bool
+    @FSState private var review: RecordingReview?
+    @FSState private var showing = false
+
+    private struct Input: Equatable {
+        let id: UUID
+        let script: Draft
+        let settings: RenderSettings
+        let busy: Bool
+    }
+
+    var body: some View {
+        let settings = RenderSettings(sample:episode.sample, solo:episode.options.solo)
+        HStack {
+            if let review {
+                Text(review.summary).monospacedDigit()
+                Button("View parts") { showing = true }
+                    .popover(isPresented:$showing) {
+                        VStack(alignment:.leading,spacing:12) {
+                            Text("Recording plan").font(.headline)
+                            Text(settings.name + " · " + review.summary)
+                            ScrollView {
+                                LazyVStack(alignment:.leading,spacing:8) {
+                                    ForEach(review.details.indices,id:\.self) { index in
+                                        Divider()
+                                        Text(review.details[index]).textSelection(.enabled)
+                                    }
+                                }
+                            }
+                        }.padding(20).frame(width:440,height:380)
+                    }
+            } else {
+                Text("Checking saved audio…")
+            }
+        }.font(.callout)
+        .task(id:Input(id:episode.id,script:script,settings:settings,busy:busy)) {
+            review = nil
+            guard !busy else { return }
+            // Debounce typing and keep disk reads off the editor's main thread.
+            do { try await Task.sleep(for:.milliseconds(200)) } catch { return }
+            var candidate = episode
+            candidate.draft = script
+            let next = await Task.detached(priority:.userInitiated) { [candidate] in
+                Producer.review(Producer.plan(candidate,settings))
+            }.value
+            if !Task.isCancelled { review = next }
+        }
+    }
+}
+
 struct ScriptPage:View{
     @ObservedObject var vm:Studio
     @ObservedObject var deck:Deck
@@ -161,6 +214,9 @@ struct ScriptPage:View{
             }
             Divider()
             if !vm.note.isEmpty{Text(vm.note).font(.caption).foregroundStyle(.secondary)}
+            if let episode = vm.current {
+                RecordingPreview(episode:episode, script:vm.script, busy:vm.active || vm.panel != nil)
+            }
             HStack(spacing:12){
                 Button("Undo"){vm.undoScript()}.disabled(!vm.canUndoScript)
                 Button("New take",action:vm.regenerate).help("Rewrite this chapter using its source")
@@ -196,15 +252,22 @@ private struct StatementEvidence: View {
                             line.reviews?.removeAll { $0.statement == claim.statement }
                         }
                     }
+                } else if claim.kind == .filler {
+                    Text("Remove this stock response before recording.")
                 } else if claim.kind == .unsupported {
                     Text("Edit or remove this statement before recording. Only confirm a passage if it supports the entire statement.")
                     ForEach(claim.candidates.indices,id:\.self) { index in
                         let match = claim.candidates[index]
                         Text(sourceName(match.piece)).bold()
                         Text(match.excerpt).textSelection(.enabled)
-                        HStack {
-                            Button("Confirm paraphrase") { confirm(match.approval(.paraphrase)) }
-                            Button("Confirm interpretation") { confirm(match.approval(.interpretation)) }
+                        if match.isQuestion {
+                            Button("Confirm question as commentary") { confirm(match.approval(.commentary)) }
+                                .help("Only confirm if the passage supports the premise of the question.")
+                        } else {
+                            HStack {
+                                Button("Confirm paraphrase") { confirm(match.approval(.paraphrase)) }
+                                Button("Confirm interpretation") { confirm(match.approval(.interpretation)) }
+                            }
                         }
                     }
                 } else {
@@ -213,7 +276,7 @@ private struct StatementEvidence: View {
             }.frame(maxWidth:.infinity,alignment:.leading)
         } label: {
             Text(claim.kind.rawValue + " · " + claim.statement)
-                .lineLimit(1).foregroundColor(claim.kind == .unsupported ? .orange : .secondary)
+                .lineLimit(1).foregroundColor(claim.blocksRecording ? .orange : .secondary)
         }.font(.caption)
     }
 }
@@ -235,9 +298,20 @@ struct SceneForm:View{
                                 Picker("Host",selection:$s.lines[i].host){Text(opt.hostA).tag(0);Text(opt.hostB).tag(1)}.labelsHidden().frame(width:92).controlSize(.small)
                             }
                             VStack(alignment:.leading,spacing:6) {
+                                if checks[i].contains(where: \.blocksRecording) {
+                                    Text("Exchange \(i+1) needs review").font(.caption.bold()).foregroundStyle(.orange)
+                                }
                                 TextField("Spoken dialogue",text:$s.lines[i].text,axis:.vertical).textFieldStyle(.plain).font(.system(size:15)).lineLimit(1...).fixedSize(horizontal:false,vertical:true)
                                 ForEach(checks[i].indices,id:\.self) { row in
                                     StatementEvidence(claim:checks[i][row],line:$s.lines[i])
+                                }
+                                if let revision = ClaimReview.revision(checks[i]) {
+                                    if revision.isEmpty {
+                                        Button("Remove filler") { s.lines.remove(at:i) }.disabled(s.lines.count == 1)
+                                    } else {
+                                        Text(revision).font(.callout).textSelection(.enabled)
+                                        Button("Use revision") { s.lines[i].text = revision }
+                                    }
                                 }
                             }
                             Menu{
