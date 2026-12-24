@@ -530,6 +530,8 @@ enum SceneChecks {
         var heard = sample
         heard.id = UUID()
         heard.sample = false
+        heard.options.seconds = 300
+        heard.options.flexible = true
         heard.bookID = UUID()
         heard.pieces.append(SourcePiece(label:"Second visit",text:"""
             Restaurants often print a suggested tip beside the total. A table that shares dishes may argue about who pays for the wine. \
@@ -547,7 +549,8 @@ enum SceneChecks {
         await studio.task?.value
         guard studio.problem == nil, studio.page == .script, let next = studio.current, next.id != heard.id,
               next.follows?.part == 2, next.follows?.title == heard.draft.title, !next.finished, next.spent == 0,
-              next.options.seconds == 300, next.bookID == heard.bookID, next.key == heard.key else {
+              next.options.seconds == 300, next.options.limit == 300, heard.options.limit == 360,
+              next.bookID == heard.bookID, next.key == heard.key else {
             throw FolioError(studio.problem ?? "Going deeper must open a second part for review")
         }
         let script = next.draft.sections.flatMap(\.lines).map(\.text).joined(separator:" ")
@@ -748,7 +751,22 @@ enum SceneChecks {
         local.openQuestion()
         guard local.page == .ask else { throw FolioError("Ask Folio should be optional") }
         local.plan(question:"  Why do averages mislead?  ")
-        local.flexible = true
+        for (requested, maximum) in [(300,360), (1020,1200), (1800,1980), (304,364)] {
+            local.seconds = requested
+            var preview: Int?
+            local.offerExtraTime { limit in
+                preview = limit
+                return false
+            }
+            guard preview == maximum, local.target.limit == Double(requested) else {
+                throw FolioError("Cancel must preserve the strict limit after previewing the maximum")
+            }
+        }
+        local.seconds = 300
+        local.offerExtraTime { $0 == 360 }
+        guard Studio().target.limit == 360 else {
+            throw FolioError("Reopening must preserve the approved five-minute extension")
+        }
         guard local.page == .create, local.target.focus == "Why do averages mislead?",
               local.target.limit == 360, local.selectedBook == book, local.items.isEmpty, local.reviewPlan else {
             throw FolioError("Ask Folio must keep the chosen book and time without treating the question as evidence")
@@ -773,7 +791,15 @@ enum SceneChecks {
         local.items = []
         local.undoMove()
         precondition(local.jacket.key == originalKey && local.jacketTitle == "Measuring the middle")
-        local.seconds = 60
+        var revised: Int?
+        local.changeDuration(60) { limit in
+            revised = limit
+            return false
+        }
+        guard revised == 72, local.target.limit == 60, Studio().target.limit == 60 else {
+            throw FolioError("A duration edit must preview the revised maximum and discard stale approval")
+        }
+        local.offerExtraTime { $0 == 72 }
         let missing = SourcePiece(label:"pages.mp4 · 00:02",text:"",warning:"Unreadable frame")
         local.pieces = sample.pieces + [missing]
         try await local.makeScript(confirmOmission: { _ in false })
@@ -792,7 +818,7 @@ enum SceneChecks {
         }
         print("PASS approved gaps persist in the transcript and guide, outside the evidence")
         guard saved.first?.bookID == book.id, saved.first?.options.focus == "Why do averages mislead?",
-              saved.first?.options.flexible == true, local.selectedBook == nil, local.target.focus.isEmpty else {
+              saved.first?.options.limit == 72, local.target.limit == 60, local.selectedBook == nil, local.target.focus.isEmpty else {
             throw FolioError("The question and book belong to the saved episode, not the next one")
         }
         print("PASS Ask Folio and Bookshelf feed a single saved brief in Studio")

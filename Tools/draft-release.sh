@@ -17,13 +17,14 @@ notes="docs/release-notes/$version.md"
 tag="v$version"
 name="Folio-$version-not-notarized.dmg"
 
-found="$(gh api "repos/$repo/releases?per_page=100" --jq ".[] | select(.tag_name == \"$tag\") | [.id, .draft, .target_commitish, ([.assets[].name | select(. != \"$name\")] | length)] | @tsv")"
-if [[ $(grep -c . <<< "$found") -gt 1 ]]; then echo "More than one release is named $tag. Remove the extra draft." >&2; exit 1; fi
-IFS=$'\t' read -r id draft target added <<< "$found" || true
+# An update can leave a draft without its tag, so look for the title too. Tagged first, then newest.
+found="$(gh api "repos/$repo/releases?per_page=100" --jq "map(select(.tag_name == \"$tag\" or .name == \"Folio $version\")) | sort_by([.tag_name != \"$tag\", -.id]) | .[] | [.id, .draft, .target_commitish, ([.assets[].name | select(. != \"$name\")] | length)] | @tsv")"
+if grep -q $'\tfalse\t' <<< "$found"; then echo "Folio $version is already published. Raise the version for the next release."; exit 0; fi
+if grep -q $'\t[1-9][0-9]*$' <<< "$found"; then echo "A Folio $version draft has a download someone added, so it stays as it is."; exit 0; fi
+if [[ $(wc -l <<< "$found") -gt 1 ]]; then echo "There is an extra Folio $version draft. Delete the older one on the releases page."; fi
+IFS=$'\t' read -r id _ target _ <<< "$found" || true
 
 if [[ -n "$id" ]]; then
-    if [[ "$draft" != true ]]; then echo "Folio $version is already published. Raise the version for the next release."; exit 0; fi
-    if [[ "$added" != 0 ]]; then echo "The Folio $version draft has a download someone added, so it stays as it is."; exit 0; fi
     order="$(gh api "repos/$repo/compare/$target...$commit" --jq .status)"
     if [[ "$order" != ahead && "$order" != identical ]]; then echo "The Folio $version draft already has a newer build."; exit 0; fi
 fi
@@ -34,7 +35,8 @@ cp "$image" "$stage/$name"
 if [[ -z "$id" ]]; then
     gh release create "$tag" "$stage/$name" --repo "$repo" --draft --target "$commit" --title "Folio $version" --notes-file "$notes"
 else
+    # GitHub drops the tag from a draft unless every update names it again.
+    gh api -X PATCH "repos/$repo/releases/$id" -f tag_name="$tag" -f target_commitish="$commit" -F draft=true --silent
     gh release upload "$tag" "$stage/$name" --repo "$repo" --clobber
-    gh api -X PATCH "repos/$repo/releases/$id" -f target_commitish="$commit" -F draft=true --silent
 fi
 echo "The Folio $version draft is ready to review."

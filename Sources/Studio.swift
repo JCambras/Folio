@@ -137,8 +137,38 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         }
     }
     @Published private(set) var reviewPlan = false
-    @Published var flexible = false
-    @Published var seconds:Int=600 {didSet{defaults.set(seconds,forKey:"seconds")}}
+    @Published var flexible = false {
+        didSet {
+            if flexible { defaults.set(seconds, forKey:"approvedFlexibleSeconds") }
+            else { defaults.removeObject(forKey:"approvedFlexibleSeconds") }
+        }
+    }
+    @Published var seconds: Int = 600 {
+        didSet {
+            guard seconds != oldValue else { return }
+            if flexible { flexible = false }
+            defaults.set(seconds, forKey:"seconds")
+        }
+    }
+
+    func offerExtraTime(confirm: ((Int) -> Bool)? = nil) {
+        let requested = seconds
+        let maximum = target.flexibleLimit
+        let ceiling = stamp(Double(maximum))
+        let accepted = confirm?(maximum) ?? check(
+            "Allow up to " + ceiling + "?",
+            "Your requested time is " + stamp(Double(requested)) + ". Take your time allows 20% extra, up to three more minutes.",
+            "Allow " + ceiling)
+        if accepted && seconds == requested { flexible = true }
+    }
+
+    func changeDuration(_ requested: Int, confirm: ((Int) -> Bool)? = nil) {
+        guard requested != seconds else { return }
+        let recheck = flexible
+        seconds = requested
+        if recheck { offerExtraTime(confirm: confirm) }
+    }
+
     @Published var isExcerpt=false
     @Published private(set) var docked = false
     @Published var progress:Double?
@@ -203,6 +233,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
     init(){
         if let d=defaults.data(forKey:"pair"){profile=try? JSONDecoder().decode(ShowProfile.self,from:d)}
         if defaults.integer(forKey:"seconds")>0{seconds=defaults.integer(forKey:"seconds")}
+        flexible = defaults.integer(forKey:"approvedFlexibleSeconds") == seconds
         library=Episode.library()
         do { shelf = try Bookshelf() }
         catch { problem = "The bookshelf could not be opened. Your saved file is unchanged. " + error.localizedDescription }
@@ -609,6 +640,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         defaultsAtResume = nil
         selectedBook = nil
         question = ""
+        flexible = false
         previousTake = nil
         items=[];priorItems=nil;removedGaps=[];priorPieces=nil;prior=nil;script=draft;section=0;page = .script
         if !shouldReview && draft.notice.isEmpty{try await produce(ep,preview:false)}
@@ -774,6 +806,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         guard let e=current else{return};deck.pause()
         start("Creating another cut…"){[self] in
             var o=e.options;o.seconds=seconds
+            o.flexible = false // A new edition needs its own approval, even at the same length.
             let data=try await Writer.draft(sources:e.pieces,options:o,after:e.follows?.heard ?? [],progress:reports())
             var copy=Episode(pieces:e.pieces,options:o,draft:data)
             copy.bookID = e.bookID
@@ -789,6 +822,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         guard let e=current,e.finished,!e.sample else{return};deck.pause()
         start("Finding what you haven’t heard…"){[self] in
             var o=e.options;o.seconds=minutes*60
+            o.flexible = false // A new edition needs its own approval, even at the same length.
             let next=e.continuation
             let data=try await Writer.draft(sources:e.pieces,options:o,after:next.heard,progress:reports())
             var copy=Episode(pieces:e.pieces,options:o,draft:data)
