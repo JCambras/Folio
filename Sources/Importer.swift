@@ -135,6 +135,20 @@ enum Importer {
 
     private static func downsample(_ url: URL) -> CGImage? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        return downsample(source)
+    }
+
+    static func readClipboardPhoto(_ bytes: Data, label: String) async throws -> [SourcePiece] {
+        guard let source = CGImageSourceCreateWithData(bytes as CFData, nil),
+              let image = downsample(source) else { throw FolioError("Couldn’t decode the pasted photo.") }
+        let pieces = try await readPhoto(image, label:label, fixPerspective:true)
+        guard pieces.contains(where: { !$0.text.isEmpty }) else {
+            throw FolioError("No reliable text or diagram could be read in the pasted photo.")
+        }
+        return pieces
+    }
+
+    private static func downsample(_ source: CGImageSource) -> CGImage? {
         let opts: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 3600,
             kCGImageSourceShouldCacheImmediately: true]
@@ -162,7 +176,15 @@ enum Importer {
             throw FolioError("Couldn’t open \(url.lastPathComponent). Use an unlocked PDF.")
         }
         var result: [SourcePiece] = []
+        let capture = UUID()
         for i in 0..<pdf.pageCount {
+            let start = result.count
+            defer {
+                for index in start..<result.count {
+                    result[index].captureID = capture
+                    result[index].pdfLocation = .init(page: i + 1, total: pdf.pageCount)
+                }
+            }
             try Task.checkCancellation()
             update("Reading page \(i + 1) of \(pdf.pageCount)")
             let label = "\(url.lastPathComponent) · p. \(i + 1)"
@@ -193,9 +215,6 @@ enum Importer {
             } catch { try Task.checkCancellation() }
             let warning = embedded.isEmpty ? "No legible text. Supply a clearer copy or remove this page." : ""
             result.append(SourcePiece(label: label, text: embedded, warning: warning))
-        }
-        guard result.contains(where: { !$0.text.isEmpty }) else {
-            throw FolioError("No readable text in this PDF. Try higher-resolution pages or paste a transcript.")
         }
         return result
     }
@@ -284,37 +303,80 @@ enum Importer {
         }
     }
 
-    private static func readPhoto(_ image: CGImage, label: String, fixPerspective: Bool) async throws -> [SourcePiece] {
-        let picture = fixPerspective ? autoreleasepool { deskew(image) } : image
+    private struct Reading {
         var lines: [Line] = []
         var rotation: CGImagePropertyOrientation = .up
-        var best = -1.0
-        var failed = true
-        var lastError = ""
-        for side in [CGImagePropertyOrientation.up, .right, .left, .down] {
-            try Task.checkCancellation()
-            let candidate: [Line]
-            do { candidate = try autoreleasepool { try recognize(picture, side) } }
-            catch {
-                try Task.checkCancellation()
-                lastError = error.localizedDescription
-                continue
-            }
-            failed = false
-            let reliability = score(candidate)
-            if reliability > best { lines = candidate; rotation = side; best = reliability }
-            if best > 65, best / Double(max(1, lines.reduce(0) { $0 + $1.text.count })) > 0.68 { break }
+        var quality = -1.0
+
+        var clear: Bool {
+            quality > 40 && quality > 0.62 * Double(lines.reduce(0) { $0 + $1.text.count })
         }
-        let landscape = rotation == .up || rotation == .down ? picture.width > picture.height : picture.width < picture.height
-        var columns = [lines]
+    }
+
+    /// Keep the original as a candidate. Only pay for perspective correction,
+    /// lighting adjustment and alternate orientations when the first read is weak.
+    private static func readFrame(_ image: CGImage, fixPerspective: Bool) throws -> Reading {
+        var best = Reading()
+        var failure: Error?
+        func attempt(_ picture: CGImage, _ orientation: CGImagePropertyOrientation) throws {
+            try Task.checkCancellation()
+            do {
+                let lines = try autoreleasepool { try recognize(picture, orientation) }
+                let quality = score(lines)
+                if quality > best.quality {
+                    best = Reading(lines: lines, rotation: orientation, quality: quality)
+                }
+            } catch {
+                try Task.checkCancellation()
+                failure = error
+            }
+        }
+        try attempt(image, .up)
+        if best.clear { return best }
+        let corrected = autoreleasepool { () -> CGImage in
+            let page = fixPerspective ? deskew(image) : image
+            let enhanced = CIImage(cgImage: page).applyingFilter("CIDocumentEnhancer", parameters: ["inputAmount": 1.0])
+            return CIContext(options: [.cacheIntermediates: false]).createCGImage(enhanced, from: enhanced.extent) ?? page
+        }
+        for side in [CGImagePropertyOrientation.up, .down, .right, .left] {
+            try attempt(corrected, side)
+            if best.clear { break }
+            if side != .up { try attempt(image, side) }
+            if best.clear { break }
+        }
+        if best.quality < 0, let failure { throw failure }
+        return best
+    }
+
+    private static func pageColumns(_ lines: [Line], image: CGImage, rotation: CGImagePropertyOrientation) -> [[Line]] {
+        let landscape = rotation == .up || rotation == .down ? image.width > image.height : image.width < image.height
         if landscape, lines.count >= 8 {
             // A genuine gutter separates independent columns. Avoid cutting through a long central line.
             let left = lines.filter { $0.box.maxX <= 0.51 }
             let right = lines.filter { $0.box.minX >= 0.49 && $0.box.maxX > 0.51 }
             if left.count + right.count == lines.count, min(left.count, right.count) >= 4 {
-                columns = [left, right]
+                return [left, right]
             }
         }
+        return [lines]
+    }
+
+    private static func pageNumber(_ ordered: [Line]) -> Int? {
+        let borders = ordered.filter { $0.box.midY > 0.9 || $0.box.midY < 0.1 }
+        let edges = Array(ordered.prefix(1)) + Array(ordered.suffix(1))
+        return (borders + edges).compactMap { Int($0.text.trimmingCharacters(in: trim)) }.first { (1...5000).contains($0) }
+    }
+
+    private static func readPhoto(_ image: CGImage, label: String, fixPerspective: Bool) async throws -> [SourcePiece] {
+        var reading = Reading()
+        var lastError = ""
+        do { reading = try readFrame(image, fixPerspective: fixPerspective) }
+        catch {
+            try Task.checkCancellation()
+            lastError = error.localizedDescription
+        }
+        let rotation = reading.rotation
+        let columns = pageColumns(reading.lines, image:image, rotation:rotation)
 
         var results: [SourcePiece] = []
         for (n, column) in columns.enumerated() {
@@ -322,9 +384,7 @@ enum Importer {
             let body = ordered.map(\.text).joined(separator: "\n")
                 .replacingOccurrences(of: #"(?<=\p{Ll})-\n(?=\p{Ll})"#, with: "", options: .regularExpression)
             let suffix = columns.count == 2 ? (n == 0 ? " · left" : " · right") : ""
-            let borders = ordered.filter { $0.box.midY > 0.9 || $0.box.midY < 0.1 }
-            let edges = Array(ordered.prefix(1))+Array(ordered.suffix(1))
-            let number = (borders+edges).compactMap { Int($0.text.trimmingCharacters(in: trim)) }.first { (1...5000).contains($0) }
+            let number = pageNumber(ordered)
             let source = label + suffix + (fixPerspective ? (number.map { " · p. \($0)" } ?? "") : "")
             let weak = column.filter { $0.confidence < 0.56 }.count
             let warning = body.count < 28 || weak * 4 > column.count ? "Low-confidence scan. Check the extracted text." : ""
@@ -332,13 +392,13 @@ enum Importer {
         }
         let text = results.map(\.text).joined(separator: "\n")
         if text.count < 120 || text.range(of: #"(?i)\b(figure|fig\.|chart|diagram|graph)\b"#, options: .regularExpression) != nil {
-            if let context = await describe(picture, rotation: rotation, video: false) {
+            if let context = await describe(image, rotation: rotation, video: false) {
                 results = results.filter { !$0.text.isEmpty }
                 results.append(SourcePiece(label: label + " · visual", text: context, warning: "Check this on-device image interpretation against the original."))
             }
         }
         try Task.checkCancellation()
-        if failed && results.allSatisfy({ $0.text.isEmpty }) {
+        if reading.quality < 0 && results.allSatisfy({ $0.text.isEmpty }) {
             throw FolioError("macOS couldn’t run text recognition for \(label). \(lastError) Try reopening Folio or paste the text.")
         }
         return results
@@ -369,6 +429,7 @@ enum Importer {
     private struct Stamp: Sendable {
         var time: Double
         var text: String
+        var side = ""
     }
 
     private static func timecode(_ seconds: Double) -> String {
@@ -522,17 +583,57 @@ enum Importer {
         return thumbnail
     }
 
+    /// Compare the layout independently of exposure. A small page number may
+    /// barely affect this measure, so always check the recognized evidence too.
+    private static func sameLayout(_ a: [UInt8], _ b: [UInt8]) -> Bool {
+        guard !a.isEmpty, a.count == b.count else { return false }
+        let meanA = Double(a.reduce(0) { $0 + Int($1) }) / Double(a.count)
+        let meanB = Double(b.reduce(0) { $0 + Int($1) }) / Double(b.count)
+        var aa = 0.0, bb = 0.0, ab = 0.0, largestChange = 0
+        for (u, v) in zip(a, b) {
+            let x = Double(u) - meanA, y = Double(v) - meanB
+            aa += x * x
+            bb += y * y
+            ab += x * y
+            largestChange = max(largestChange, abs(Int(u) - Int(v)))
+        }
+        return largestChange <= 5 || ab > 0.95 * sqrt(aa * bb)
+    }
+
+    private struct Slide {
+        let layout: [UInt8]
+        let text: String
+        let numbers: [Int?]
+        let quality: Double
+        var passages: Range<Int> = 0..<0
+
+        func repeats(_ prior: Slide) -> Bool {
+            guard numbers == prior.numbers, sameLayout(layout, prior.layout) else { return false }
+            if text == prior.text { return true }
+            guard !numbers.contains(nil) else { return false }
+            let currentWords = text.lowercased().split(separator: " ")
+            let previousWords = prior.text.lowercased().split(separator: " ")
+            // A numbered slide can change a measurement without changing its layout.
+            let values = currentWords.filter { $0.contains(where: \.isNumber) }
+            let previousValues = previousWords.filter { $0.contains(where: \.isNumber) }
+            guard values == previousValues else { return false }
+            let words = Set(currentWords)
+            let earlier = Set(previousWords)
+            let common = words.intersection(earlier).count
+            return common >= 4 && common * 5 >= min(words.count, earlier.count) * 4
+        }
+    }
+
     private static func slides(_ asset: AVURLAsset, folder: URL, seconds: Double, hasSpeech: Bool, progress: @escaping Update) async throws -> ([Stamp], [String]) {
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
         generator.maximumSize = CGSize(width: 1800, height: 1440)
-        generator.requestedTimeToleranceBefore = CMTime(seconds: 0.55, preferredTimescale: 600)
+        generator.requestedTimeToleranceBefore = CMTime(seconds: 0.15, preferredTimescale: 600)
         generator.requestedTimeToleranceAfter = generator.requestedTimeToleranceBefore
-        var prior: [UInt8] = []
-        var lastRead = -50.0, lastVisual = -50.0
+        var prior: Slide?
+        var lastVisual = -50.0
         var frames = 0, failures = 0, modelNotes = 0, unreadable = 0
         var events: [Stamp] = [], issues: [String] = []
-        var previousSlide = ""
         var visualError = ""
         var interval = max(1, seconds / 650, min(4, seconds / 100))
         var extracted = false
@@ -571,34 +672,46 @@ enum Importer {
                 time = sample.actualTime.seconds.isFinite ? max(0, sample.actualTime.seconds) : offset
             }
             frames += 1
-            let current = signature(frame)
-            let pixelDifference = zip(prior, current).reduce(0) { $0 + abs(Int($1.0) - Int($1.1)) }
-            let difference = Double(pixelDifference) / Double(current.count)
-            guard prior.isEmpty || difference > 2.2 || time - lastRead >= 16 else { continue }
-            prior = current
-            lastRead = time
-            var rows: [Line] = []
-            do { rows = try autoreleasepool { try recognize(frame) } }
+            // A changed footer can be invisible in a thumbnail. Recognize
+            // each bounded sample before deciding whether it is a repeat.
+            var reading = Reading()
+            do { reading = try readFrame(frame, fixPerspective: true) }
             catch {
                 try Task.checkCancellation()
                 unreadable += 1
                 visualError = error.localizedDescription
-                prior = []
             }
-            let text = rows.filter { $0.confidence >= 0.53 }.map(\.text).joined(separator: " ")
-            // A silent page-turn recording has no narration to bridge a gap.
-            // Retain one placeholder per unreadable interval for source review.
-            if !hasSpeech && text.count < 5 {
-                if events.last?.text.isEmpty != true { events.append(Stamp(time:time,text:"")) }
-                previousSlide = ""
+            let readable = reading.lines.filter { $0.confidence >= 0.53 }
+            let columns = pageColumns(readable, image:frame, rotation:reading.rotation)
+                .map { $0.sorted { $0.box.midY > $1.box.midY } }
+            let pages = columns.map { $0.map(\.text).joined(separator:" ") }
+            let text = pages.joined(separator:" ")
+            let layout = signature(frame)
+            // Vision often gives equally confident readings after enhancement.
+            // Favor the clearer original when recognition scores are close.
+            let contrast = Double((layout.max() ?? 0) - (layout.min() ?? 0)) / 255
+            var slide = Slide(layout: layout, text: text, numbers: columns.map(pageNumber),
+                              quality: score(readable) * (1 + 0.1 * contrast))
+            if let previous = prior, slide.repeats(previous) {
+                guard slide.quality > previous.quality else { continue }
+                // Replace only the OCR passage. An independently generated
+                // diagram description still belongs to its original timestamp.
+                events.removeSubrange(previous.passages)
             }
-            if text.count >= 5 && text != previousSlide {
-                events.append(Stamp(time: time, text: "[On screen · \(timecode(time))] " + text))
-                previousSlide = text
+            let start = events.count
+            if text.count >= 5 {
+                for (index, page) in pages.enumerated() {
+                    let side = pages.count == 1 ? "" : (index == 0 ? " · left" : " · right")
+                    events.append(Stamp(time:time, text:"[On screen · \(timecode(time))] " + page, side:side))
+                }
+            } else if !hasSpeech {
+                events.append(Stamp(time: time, text: ""))
             }
+            slide.passages = start..<events.count
+            prior = slide
             if time - lastVisual >= visualInterval && (text.count < 70 || text.localizedCaseInsensitiveContains("figure")) {
                 lastVisual = time
-                if let description = await describe(frame, video: true) {
+                if let description = await describe(frame, rotation: reading.rotation, video: true) {
                     events.append(Stamp(time: time, text: "[Visual interpretation · \(timecode(time))] " + description))
                     modelNotes += 1
                 }
@@ -691,7 +804,7 @@ enum Importer {
         var pieces: [SourcePiece]
         if silentPages {
             pieces = entries.map { event in
-                let label = url.lastPathComponent + " · " + timecode(event.time)
+                let label = url.lastPathComponent + " · " + timecode(event.time) + event.side
                 return SourcePiece(label:label, text:event.text,
                     warning:event.text.isEmpty ? "No readable text here. Replace this page, type the missing text or continue without it." : "")
             }

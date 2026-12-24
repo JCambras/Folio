@@ -132,6 +132,18 @@ struct DirectionFixtures {
         UserDefaults.standard.removeObject(forKey:"pronounce")
         check(respelled == "[excited] An EX-cited crowd filled the square.","Custom pronunciations leave notes alone",respelled)
 
+        let term = episode([[a("Euler and Eulerian paths.")]])
+        UserDefaults.standard.set("Euler = OY-ler\nler = wrong",forKey:"pronounce")
+        UserDefaults.standard.set(false,forKey:"useEleven")
+        let mac = Producer.plan(term,RenderSettings()).flatMap(\.lines).map(\.text)
+        UserDefaults.standard.set(true,forKey:"useEleven")
+        let cloud = try spoken(term).map(withoutNotes)
+        UserDefaults.standard.removeObject(forKey:"pronounce")
+        check(mac == ["OY-ler and Eulerian paths."] && cloud == mac,
+              "Both voices pronounce a whole term once, leaving longer words alone")
+        check(term.draft.sections.first?.lines.first?.text == "Euler and Eulerian paths.",
+              "The script preserves the original spelling")
+
         let local = Producer.plan(lunch,RenderSettings(sample:true)).flatMap(\.lines).map(\.text)
         check(local == lunch.draft.sections.flatMap(\.lines).map(\.text),"Mac voices read the plain script")
     }

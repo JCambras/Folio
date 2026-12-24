@@ -1,6 +1,10 @@
 // Appended to an ephemeral, offline copy of Eleven.swift by check.sh.
 
 final class VoiceFixtureURLProtocol: URLProtocol {
+    static var cancelAfterWrite = false
+    static func afterWrite() {
+        if cancelAfterWrite { withUnsafeCurrentTask { $0?.cancel() } }
+    }
     static var responseCode=200
     static var seen: [URLRequest] = []
     static var bytes=Data([255,251]+Array(repeating:1,count:126))
@@ -71,6 +75,30 @@ struct ElevenFixtures {
     let url = FolioPaths.root.appendingPathComponent("http-mock.mp3")
     try? FileManager.default.removeItem(at:url)
     try await Eleven.render(lines,voiceA:"abc",voiceB:"def",solo:false,to:url)
+    let preview = try Eleven.speechPreview(lines,voiceA:"abc",voiceB:"def",solo:false)
+    let intercepted = VoiceFixtureURLProtocol.seen.last!
+    precondition(intercepted.url == preview.destination)
+    if let stream = intercepted.httpBodyStream {
+        stream.open()
+        defer { stream.close() }
+        var bytes = Data()
+        var buffer = [UInt8](repeating:0,count:4096)
+        while true {
+            let count = stream.read(&buffer,maxLength:4096)
+            precondition(count >= 0)
+            if count == 0 { break }
+            bytes.append(contentsOf:buffer.prefix(count))
+        }
+        precondition(bytes == preview.body)
+    } else {
+        precondition(intercepted.httpBody == preview.body)
+    }
+    precondition(!preview.display.contains(key) && preview.display.contains("abc") && preview.display.contains("def"))
+    precondition(preview.display.contains("This is my question?"))
+    let narration = try Eleven.speechPreview(lines,voiceA:"abc",voiceB:"unused",solo:true)
+    precondition(narration.destination == solo.url && narration.body == solo.httpBody)
+    precondition(narration.display.contains("/text-to-speech/abc") && !narration.display.contains("unused"))
+    print("PASS credential-free narration preview matches intercepted request")
     let got=try Data(contentsOf:url)
     precondition(got==VoiceFixtureURLProtocol.bytes)
     try FileManager.default.removeItem(at:url)

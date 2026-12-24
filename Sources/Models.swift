@@ -22,6 +22,11 @@ struct BookMatch: Identifiable, Sendable {
     }
 }
 struct SourcePiece: Codable, Hashable, Sendable {
+    /// Frame timestamps identify the capture. They are never spoken evidence.
+    var withoutFrameMarkers: String {
+        text.replacingOccurrences(of: #"(?m)^\[(?:On screen|Visual interpretation) · [0-9:]+\]\s*"#, with: "", options: .regularExpression)
+    }
+
     var label: String
     var text: String
     var warning: String = ""
@@ -30,12 +35,65 @@ struct SourcePiece: Codable, Hashable, Sendable {
     var passageID: UUID? = UUID()
     var captureID: UUID? = UUID()
     var sourceOrder: Int?
+    struct PDFLocation: Codable, Hashable, Sendable {
+        let page: Int
+        let total: Int
+    }
+    var pdfLocation: PDFLocation?
+
+    // Only count fully enumerated documents. A page may have separate
+    // columns and a diagram, so a passage count is not a page count.
+    static func coverage(_ items: [SourcePiece]) -> String {
+        let unknown = "Coverage unknown."
+        guard !items.isEmpty, items.allSatisfy({ $0.captureID != nil && $0.pdfLocation != nil }) else { return unknown }
+        var total = 0, readable = 0
+        for document in Dictionary(grouping: items, by: \.captureID).values {
+            let pages = Dictionary(grouping: document, by: \.pdfLocation)
+            guard document.allSatisfy({ item in
+                guard let location = item.pdfLocation else { return false }
+                return location.total == pages.count && (1...pages.count).contains(location.page)
+            }) else { return unknown }
+            total += pages.count
+            for page in pages.values where !page.contains(where: \.isGap) {
+                guard page.allSatisfy({ $0.warning.isEmpty }) else { return unknown }
+                readable += 1
+            }
+        }
+        return "\(readable) of \(total) PDF pages readable (\(readable * 100 / total)%)"
+    }
+
     var isGap: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    var reviewStatus: String { isGap ? "Missing" : (warning.isEmpty ? "Readable" : "Uncertain") }
     var scanNumber:Int? {
         guard label.contains(" · p. ") else{return nil}
         return Int(label.components(separatedBy:" · p. ").last ?? "")
     }
 }
+enum CreationMode: String, Codable, Sendable {
+    case quick = "Quick Create"
+    case producer = "Producer Mode"
+}
+
+struct EpisodePlan: Codable, Hashable, Sendable {
+    var thesis = ""
+    var conclusion = ""
+
+    var isEmpty: Bool { thesis.isEmpty && conclusion.isEmpty }
+
+    /// These lines are listener-authored script, never source passages.
+    func apply(to draft: inout Draft, question: String, solo: Bool) {
+        guard !draft.sections.isEmpty else { return }
+        var opening = [SpokenLine]()
+        if !question.isEmpty { opening.append(.init(host:solo ? 0 : 1, text:question, studyPrompt:question)) }
+        if !thesis.isEmpty { opening.append(.init(host:0, text:thesis)) }
+        draft.sections[0].lines.insert(contentsOf:opening, at:0)
+        if !conclusion.isEmpty {
+            let last = draft.sections.count - 1
+            draft.sections[last].lines.append(.init(host:0, text:conclusion))
+        }
+    }
+}
+
 struct WriteOptions: Codable, Hashable, Sendable {
     var cast: HostCast?
     func withHosts(_ profile: ShowProfile?) -> Self {
@@ -57,6 +115,8 @@ struct WriteOptions: Codable, Hashable, Sendable {
     var hostA: String
     var hostB: String
     var persona: String
+    var episodePlan: EpisodePlan? = nil
+    var creationMode: CreationMode? = nil
     var flexible: Bool? = nil  // Older drafts default to Fit my time.
     var flexibleLimit: Int { seconds + min(seconds / 5, 180) }
     var limit: Double { Double(flexible == true ? flexibleLimit : seconds) }
@@ -99,6 +159,15 @@ struct SectionDraft: Codable, Hashable, Sendable {
 struct SpokenLine: Codable, Hashable, Sendable {
     var host: Int
     var text: String
+    var studyPrompt: String? = nil
+    struct Review: Codable, Hashable, Sendable {
+        enum Reading: String, Codable, Sendable { case paraphrase, interpretation, commentary }
+        let statement: String
+        let passageID: UUID
+        let excerpt: String
+        let reading: Reading
+    }
+    var reviews: [Review]? = nil
 }
 /// Everything heard in the earlier parts, so the next one can move on.
 /// Kept with the episode in case the listener deletes the earlier parts.

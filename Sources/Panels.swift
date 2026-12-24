@@ -49,7 +49,9 @@ struct OtherPanel:View {
                     Button("Save "+(alternate ? "listening guide":"transcript")){vm.export(alternate ? "Listening guide":"Transcript")}.buttonStyle(InkButton())
                 }
             case .explanation:
-                Text("Your place is saved at "+stamp(vm.deck.elapsed)+" · On-device voice").font(.callout).foregroundStyle(.secondary)
+                if let position = vm.explanationPosition {
+                    Text("Your place is saved at "+stamp(position)+" · On-device voice").font(.callout).foregroundStyle(.secondary)
+                }
                 if vm.explanation.isEmpty{ProgressView("Finding a fresh example…").frame(height:150)}
                 else{ScrollView{Text(vm.explanation).font(.system(size:20,design:.serif)).lineSpacing(4).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading)}.frame(maxHeight:270)}
                 HStack{

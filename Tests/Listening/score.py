@@ -1,6 +1,8 @@
 """Offline listening benchmark. Print a blank packet or score JSON from stdin."""
 import argparse
+from collections import Counter
 from decimal import Decimal
+from fractions import Fraction
 import json
 import re
 import sys
@@ -8,6 +10,7 @@ import sys
 SOURCES = ("chapter", "lecture", "scan")
 DIMENSIONS = ("accuracy", "conversation", "storytelling", "learning", "audio")
 BLOCKERS = ("factual_error", "missing_conclusion", "inaudible_speech", "hidden_gap")
+AUDIO_HASH = re.compile("[a-fA-F0-9]{64}")
 
 
 def blank():
@@ -26,22 +29,24 @@ def positive(value):
     return type(value) in (int, Decimal) and value > 0
 
 
-def assess(edition, revision):
+def assess(edition, revision, audio_counts):
     requested = edition.get("requested_seconds")
     measured = edition.get("measured_seconds")
     audio = edition.get("audio_sha256")
     checks = edition.get("checks", {})
     failures = {key for key in BLOCKERS if checks.get(key) is True}
-    if requested != 300:
+    if requested is not None and requested != 300:
         failures.add("benchmark requires a 300-second request")
     if positive(measured) and measured > 300:
         failures.add("overrun")
+    if isinstance(audio, str) and audio_counts[audio.lower()] > 1:
+        failures.add("audio hash is shared by multiple editions")
 
     lines = [f"Audio {audio or 'pending'}",
              f"Measured/requested seconds {measured}/{requested}",
              f"Evidence {edition.get('evidence')}", f"Omissions {edition.get('omissions')}"]
     ready = (re.fullmatch("[a-fA-F0-9]{40}", revision or "")
-             and re.fullmatch("[a-fA-F0-9]{64}", audio or "")
+             and AUDIO_HASH.fullmatch(audio or "")
              and positive(requested) and positive(measured)
              and filled(edition.get("evidence")) and filled(edition.get("omissions"))
              and all(type(checks.get(key)) is bool for key in BLOCKERS))
@@ -80,7 +85,7 @@ def assess(edition, revision):
 
     complete = len(listeners) == len(reviews) == 3 and len(values) == 15
     mean = f"{sum(values)/15:.5f}" if complete else "pending"
-    if complete and sum(values) < Decimal("142.5"):
+    if complete and sum(map(Fraction, values)) < Fraction(285, 2):
         failures.add("mean below 9.5")
     if failures:
         lines.append("Blocked by " + ", ".join(sorted(failures)))
@@ -91,9 +96,15 @@ def assess(edition, revision):
 def report(packet):
     revision = packet.get("revision")
     print("Candidate", revision or "pending")
+    editions = [packet["editions"].get(source, {}) for source in SOURCES]
+    audio_counts = Counter(
+        audio.lower()
+        for audio in (edition.get("audio_sha256") for edition in editions)
+        if isinstance(audio, str) and AUDIO_HASH.fullmatch(audio)
+    )
     statuses = []
-    for source in SOURCES:
-        code, score, lines = assess(packet["editions"].get(source, {}), revision)
+    for source, edition in zip(SOURCES, editions):
+        code, score, lines = assess(edition, revision, audio_counts)
         statuses.append(code)
         print(source, ("PASS", "FAIL", "PENDING")[code], score)
         for line in lines:

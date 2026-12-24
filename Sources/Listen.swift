@@ -15,9 +15,13 @@ struct SourcePage:View {
                     Button("Order by page"){vm.rememberSources();vm.pieces.sort{($0.scanNumber ?? 0)<($1.scanNumber ?? 0)};index=0}
                 }
                 Button("Undo",action:vm.undoMove).disabled(vm.priorPieces==nil)
-                Button("Write episode",action:vm.write).buttonStyle(InkButton(small:true)).disabled(vm.pieces.isEmpty)
+                let revision = vm.reviewRevision
+                Button("Write episode") { vm.write(revision:revision) }.buttonStyle(InkButton(small:true)).disabled(!vm.pieces.contains { !$0.isGap })
             }
-            Text("Correct uncertain text or replace a page. Only the text below will be used.").foregroundStyle(.secondary)
+            Text(vm.sourceCoverage + "  Correct the text below, replace a source or skip it.").foregroundStyle(.secondary)
+            if !vm.pieces.contains(where: { !$0.isGap }) {
+                Text("Add readable text or replace a source before writing.").foregroundStyle(.secondary)
+            }
             HStack(alignment:.top,spacing:22){
                 ScrollView{
                     LazyVStack(spacing:5){
@@ -25,9 +29,12 @@ struct SourcePage:View {
                             let p=vm.pieces[i]
                             Button{index=i}label:{
                                 HStack{Text("\(i+1)").monospacedDigit().foregroundStyle(.secondary)
-                                    Text(p.label).lineLimit(2).truncationMode(.middle)
+                                    VStack(alignment: .leading) {
+                                        Text(p.label).lineLimit(2).truncationMode(.middle)
+                                        Text(p.reviewStatus).font(.caption).foregroundStyle(.secondary)
+                                    }
                                     Spacer()
-                                    if !p.warning.isEmpty || p.text.isEmpty{Image(systemName:"exclamationmark.circle.fill").foregroundStyle(.orange)}
+                                    if !p.warning.isEmpty || p.isGap { Image(systemName:"exclamationmark.circle.fill").foregroundStyle(.orange) }
                                 }.padding(10).contentShape(Rectangle()).background(i == index ? Color.blueWash : Color.clear,in:RoundedRectangle(cornerRadius:8))
                             }.buttonStyle(.plain)
                         }
@@ -40,10 +47,15 @@ struct SourcePage:View {
                             Button{move(1)}label:{Image(systemName:"arrow.down")}.disabled(index+1>=vm.pieces.count).help("Move later")
                             Spacer()
                             Button("Replace"){vm.replaceSource(index)}
-                            Button("Remove",role:.destructive){vm.removeSource(index);index=max(0,min(index,vm.pieces.count-1))}
+                            Button("Skip"){vm.skipSource(index);index=max(0,min(index,vm.pieces.count-1))}
+                                .disabled(vm.pieces.count == 1).help("List this item as skipped in the episode.")
+                            if !vm.pieces[index].isGap {
+                                Button("Remove",role:.destructive){vm.removeSource(index);index=max(0,min(index,vm.pieces.count-1))}
+                                    .disabled(vm.pieces.count == 1).help("Remove a duplicate from the source list.")
+                            }
                         }
                         if !vm.pieces[index].warning.isEmpty{Text(vm.pieces[index].warning).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)}
-                        TextEditor(text:Binding(get:{vm.pieces.indices.contains(index) ? vm.pieces[index].text:""},set:{if vm.pieces.indices.contains(index){vm.pieces[index].text=$0}})).font(.system(size:15)).scrollContentBackground(.hidden).insetCard(12).id(index)
+                        TextEditor(text:Binding(get:{vm.pieces.indices.contains(index) ? vm.pieces[index].text:""},set:{vm.correctSource(index, text:$0)})).font(.system(size:15)).scrollContentBackground(.hidden).insetCard(12).id(index)
                     }
                 }else{ContentUnavailableView("Add a source in the studio",systemImage:"doc")}
             }
@@ -51,6 +63,104 @@ struct SourcePage:View {
     }
     func move(_ offset:Int){vm.rememberSources();vm.pieces.swapAt(index,index+offset);index+=offset}
 }
+private struct RepairGap: View {
+    @ObservedObject var vm: Studio
+    let episode: Episode
+    @FSState private var showing = false
+    @FSState private var index = 0
+    @FSState private var correction = ""
+
+    var body: some View {
+        let gaps = (episode.gaps ?? []).filter { $0.isGap && $0.passageID != nil }
+        if !gaps.isEmpty {
+            let edited = vm.page == .script && vm.script != episode.draft
+            Button("Repair gap…") {
+                vm.deck.pause()
+                index = 0
+                correction = ""
+                showing = true
+            }
+            .disabled(edited || vm.active)
+            .help(edited ? "Save your script before repairing a source." : "Write a separate draft with a skipped page.")
+            .sheet(isPresented:$showing) {
+                VStack(alignment:.leading, spacing:16) {
+                    Text("Repair a skipped source").folioHeading(26)
+                    Picker("Skipped source", selection:$index) {
+                        ForEach(gaps.indices, id:\.self) { i in
+                            Text("\(i + 1). \(gaps[i].label)").tag(i)
+                        }
+                    }.disabled(!correction.isEmpty)
+                    Text("Type or paste the missing text. Folio will rewrite the script from the updated sources and keep the original. You can review the new draft before recording.")
+                    TextEditor(text:$correction).font(.body).frame(height:185).insetCard(8)
+                    HStack {
+                        Spacer()
+                        Button("Cancel") { showing = false }.keyboardShortcut(.cancelAction)
+                        Button("Write new draft") {
+                            guard vm.current?.id == episode.id, gaps.indices.contains(index),
+                                  let id = gaps[index].passageID else { return }
+                            showing = false
+                            vm.repairGap(id, text:correction)
+                        }.disabled(correction.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                    }
+                }.padding(24).frame(width:460)
+            }
+        }
+    }
+}
+
+private struct RecordingPreview: View {
+    let episode: Episode
+    let script: Draft
+    let busy: Bool
+    @FSState private var review: RecordingReview?
+    @FSState private var showing = false
+
+    private struct Input: Equatable {
+        let id: UUID
+        let script: Draft
+        let settings: RenderSettings
+        let busy: Bool
+    }
+
+    var body: some View {
+        let settings = RenderSettings(sample:episode.sample, solo:episode.options.solo)
+        HStack {
+            if let review {
+                Text(review.summary).monospacedDigit()
+                Button("View parts") { showing = true }
+                    .popover(isPresented:$showing) {
+                        VStack(alignment:.leading,spacing:12) {
+                            Text("Recording plan").font(.headline)
+                            Text(settings.name + " · " + review.summary)
+                            ScrollView {
+                                LazyVStack(alignment:.leading,spacing:8) {
+                                    ForEach(review.details.indices,id:\.self) { index in
+                                        Divider()
+                                        Text(review.details[index]).textSelection(.enabled)
+                                    }
+                                }
+                            }
+                        }.padding(20).frame(width:440,height:380)
+                    }
+            } else {
+                Text("Checking saved audio…")
+            }
+        }.font(.callout)
+        .task(id:Input(id:episode.id,script:script,settings:settings,busy:busy)) {
+            review = nil
+            guard !busy else { return }
+            // Debounce typing and keep disk reads off the editor's main thread.
+            do { try await Task.sleep(for:.milliseconds(200)) } catch { return }
+            var candidate = episode
+            candidate.draft = script
+            let next = await Task.detached(priority:.userInitiated) { [candidate] in
+                Producer.review(Producer.plan(candidate,settings))
+            }.value
+            if !Task.isCancelled { review = next }
+        }
+    }
+}
+
 struct ScriptPage:View{
     @ObservedObject var vm:Studio
     @ObservedObject var deck:Deck
@@ -60,8 +170,9 @@ struct ScriptPage:View{
             HStack{
                 TextField("Episode title",text:$vm.script.title).textFieldStyle(.plain).folioTitle(30).lineLimit(1)
                 Spacer()
+                if let ep = vm.current { RepairGap(vm:vm, episode:ep).id(ep.id) }
                 Button("Save draft"){do{_ = try vm.applyEdits();vm.note="Saved on this Mac."}catch{vm.problem=error.localizedDescription}}.keyboardShortcut("s")
-                if let ep=vm.current,ep.finished{Button("Open last mix"){if vm.script==ep.draft || vm.check("Discard these unsaved edits?","The previous recording and its script will be restored.","Discard edits"){vm.pick(ep)}}}
+                if let ep=vm.current,ep.finished{Button("Open last mix"){if vm.script==ep.draft || vm.check("Discard these unsaved edits?","The previous recording and its script will be restored.","Discard edits"){vm.script=ep.draft;vm.pick(ep)}}}
             }
             if !vm.script.notice.isEmpty{Text(vm.script.notice).font(.callout).foregroundStyle(.secondary).lineLimit(4).textSelection(.enabled)}
             Divider()
@@ -103,6 +214,9 @@ struct ScriptPage:View{
             }
             Divider()
             if !vm.note.isEmpty{Text(vm.note).font(.caption).foregroundStyle(.secondary)}
+            if let episode = vm.current {
+                RecordingPreview(episode:episode, script:vm.script, busy:vm.active || vm.panel != nil)
+            }
             HStack(spacing:12){
                 Button("Undo"){vm.undoScript()}.disabled(!vm.canUndoScript)
                 Button("New take",action:vm.regenerate).help("Rewrite this chapter using its source")
@@ -114,11 +228,65 @@ struct ScriptPage:View{
         }.padding(28)
     }
 }
+private struct StatementEvidence: View {
+    let claim: ClaimReview
+    @Binding var line: SpokenLine
+
+    private func sourceName(_ piece: SourcePiece) -> String {
+        guard let id = piece.passageID else { return piece.label }
+        return piece.label + " · " + String(id.uuidString.prefix(8))
+    }
+
+    private func confirm(_ decision: SpokenLine.Review) {
+        line.reviews = (line.reviews ?? []).filter { $0.statement != decision.statement } + [decision]
+    }
+
+    var body: some View {
+        DisclosureGroup {
+            VStack(alignment:.leading,spacing:6) {
+                if let piece = claim.support {
+                    Text(sourceName(piece)).bold()
+                    Text(claim.excerpt ?? claim.statement).textSelection(.enabled)
+                    if claim.excerpt != nil {
+                        Button("Withdraw confirmation") {
+                            line.reviews?.removeAll { $0.statement == claim.statement }
+                        }
+                    }
+                } else if claim.kind == .filler {
+                    Text("Remove this stock response before recording.")
+                } else if claim.kind == .unsupported {
+                    Text("Edit or remove this statement before recording. Only confirm a passage if it supports the entire statement.")
+                    ForEach(claim.candidates.indices,id:\.self) { index in
+                        let match = claim.candidates[index]
+                        Text(sourceName(match.piece)).bold()
+                        Text(match.excerpt).textSelection(.enabled)
+                        if match.isQuestion {
+                            Button("Confirm question as commentary") { confirm(match.approval(.commentary)) }
+                                .help("Only confirm if the passage supports the premise of the question.")
+                        } else {
+                            HStack {
+                                Button("Confirm paraphrase") { confirm(match.approval(.paraphrase)) }
+                                Button("Confirm interpretation") { confirm(match.approval(.interpretation)) }
+                            }
+                        }
+                    }
+                } else {
+                    Text("Opening question or guided reading prompt")
+                }
+            }.frame(maxWidth:.infinity,alignment:.leading)
+        } label: {
+            Text(claim.kind.rawValue + " · " + claim.statement)
+                .lineLimit(1).foregroundColor(claim.blocksRecording ? .orange : .secondary)
+        }.font(.caption)
+    }
+}
+
 struct SceneForm:View{
     @ObservedObject var vm:Studio
     @Binding var s:SectionDraft
     let opt:WriteOptions
     var body:some View{
+        let checks = ClaimReview.review(s, in:vm.current?.pieces ?? [])
         VStack(spacing:10){
             TextField("Chapter title",text:$s.title).textFieldStyle(.plain).font(.system(size:19,weight:.semibold,design:.serif))
             Button{vm.aboutSource(s)}label:{HStack{Image(systemName:"text.book.closed");Text(s.source).lineLimit(1).truncationMode(.middle);Spacer();Image(systemName:"arrow.up.right")}}.buttonStyle(.plain).foregroundStyle(.secondary)
@@ -129,7 +297,23 @@ struct SceneForm:View{
                             if !opt.solo{
                                 Picker("Host",selection:$s.lines[i].host){Text(opt.hostA).tag(0);Text(opt.hostB).tag(1)}.labelsHidden().frame(width:92).controlSize(.small)
                             }
-                            TextField("Spoken dialogue",text:$s.lines[i].text,axis:.vertical).textFieldStyle(.plain).font(.system(size:15)).lineLimit(1...).fixedSize(horizontal:false,vertical:true)
+                            VStack(alignment:.leading,spacing:6) {
+                                if checks[i].contains(where: \.blocksRecording) {
+                                    Text("Exchange \(i+1) needs review").font(.caption.bold()).foregroundStyle(.orange)
+                                }
+                                TextField("Spoken dialogue",text:$s.lines[i].text,axis:.vertical).textFieldStyle(.plain).font(.system(size:15)).lineLimit(1...).fixedSize(horizontal:false,vertical:true)
+                                ForEach(checks[i].indices,id:\.self) { row in
+                                    StatementEvidence(claim:checks[i][row],line:$s.lines[i])
+                                }
+                                if let revision = ClaimReview.revision(checks[i]) {
+                                    if revision.isEmpty {
+                                        Button("Remove filler") { s.lines.remove(at:i) }.disabled(s.lines.count == 1)
+                                    } else {
+                                        Text(revision).font(.callout).textSelection(.enabled)
+                                        Button("Use revision") { s.lines[i].text = revision }
+                                    }
+                                }
+                            }
                             Menu{
                                 Button("Insert line below"){s.lines.insert(.init(host:opt.solo ? 0:1-s.lines[i].host,text:""),at:i+1)}
                                 Button("Remove line",role:.destructive){s.lines.remove(at:i)}.disabled(s.lines.count==1)
@@ -307,16 +491,14 @@ struct PlayerPage: View {
             }
             Spacer(minLength: 0)
             Button {
-                deck.pause()
-                vm.script = ep.draft
-                vm.section = current
-                vm.page = .script
+                vm.editScript(chapter:current)
             } label: { Image(systemName: "square.and.pencil").frame(width: 26, height: 28) }
             .buttonStyle(.plain)
             .font(.system(size: 16))
             .accessibilityLabel("Edit script")
             .help("Edit this chapter in the script")
             if !ep.sample {
+                RepairGap(vm:vm, episode:ep).id(ep.id)
                 Menu("New cut") {
                     Section("Go deeper") {
                         ForEach([5, 10, 15, 20], id: \.self) { n in

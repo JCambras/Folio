@@ -12,9 +12,10 @@ class Benchmark(unittest.TestCase):
     def setUp(self):
         self.packet = json.loads(subprocess.check_output(COMMAND + ["--blank"]))
 
-    def score(self, status):
-        result = subprocess.run(COMMAND, input=json.dumps(self.packet), text=True,
-                                capture_output=True)
+    def score(self, status, packet_json=None):
+        if packet_json is None:
+            packet_json = json.dumps(self.packet)
+        result = subprocess.run(COMMAND, input=packet_json, text=True, capture_output=True)
         self.assertEqual(result.returncode, status, result.stderr + result.stdout)
         return result.stdout
 
@@ -56,6 +57,20 @@ class Benchmark(unittest.TestCase):
         self.assertIn("chapter PASS 15/15  mean 9.500", self.score(0))
         ratings["learning"] = 2.499
         self.assertIn("chapter FAIL", self.score(1))
+        ratings["learning"] = "just below threshold"
+        packet_json = json.dumps(self.packet).replace(
+            '"just below threshold"', "2.499999999999999999999999999999")
+        self.assertIn("chapter FAIL", self.score(1, packet_json))
+
+    def test_a_recording_cannot_supply_two_editions(self):
+        chapter = self.complete()
+        chapter["audio_sha256"] = "a" * 64
+        self.packet["editions"]["lecture"]["audio_sha256"] = "A" * 64
+        report = self.score(1)
+        self.assertIn("chapter FAIL", report)
+        self.assertIn("lecture FAIL", report)
+        self.assertIn("scan PASS", report)
+        self.assertIn("audio hash is shared by multiple editions", report)
 
 
     def test_longer_request_cannot_relax_the_five_minute_benchmark(self):
@@ -66,6 +81,13 @@ class Benchmark(unittest.TestCase):
         self.assertIn("overrun", report)
         chapter["measured_seconds"] = 290
         self.assertIn("300-second request", self.score(1))
+
+    def test_unrecorded_requested_duration_is_pending(self):
+        chapter = self.complete()
+        chapter["requested_seconds"] = None
+        self.assertIn("chapter PENDING", self.score(2))
+        del chapter["requested_seconds"]
+        self.assertIn("chapter PENDING", self.score(2))
 
     def test_a_single_blocker_overrides_perfect_ratings(self):
         chapter = self.complete()

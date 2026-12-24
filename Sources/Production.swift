@@ -1,5 +1,6 @@
 import Foundation
 import CryptoKit
+import NaturalLanguage
 
 func stamp(_ seconds: Double) -> String {
     let n = max(0,Int(seconds.isFinite ? seconds.rounded() : 0))
@@ -22,23 +23,143 @@ struct Episode:Identifiable,Codable,Sendable {
     var duration:Double=0
     var position:Double=0
     var spent:Int=0
+    // Store the plan's content hash, never script text or authentication data.
+    // The hash includes the paid provider format, model, voices and delivery notes.
+    struct Request: Codable, Sendable {
+        let segment: String
+        let credits: Int
+    }
+    var requests: [UUID:Request]?
+    var outstanding: String?
+    // Edition manifests can be overwritten by a stale window or moved to
+    // Trash. Keep only billing metadata in a separate file per episode.
+    struct Ledger: Codable {
+        var attempts: [UUID:Request] = [:]
+        var legacy = 0
+        var uncertain = false
+        var spent: Int { legacy + attempts.values.reduce(0) { $0 + $1.credits } }
+
+        mutating func include(_ edition: Episode) {
+            let saved = edition.requests ?? [:]
+            legacy = max(legacy, edition.spent - saved.values.reduce(0) { $0 + $1.credits })
+            // Forks inherit requests. Count each attempt only once.
+            attempts.merge(saved) { existing,_ in existing }
+            if edition.outstanding != nil { uncertain = true }
+        }
+    }
+    private var ledgerFile: URL {
+        FolioPaths.root.appendingPathComponent("Credits").appendingPathComponent(episodeID.uuidString + ".json")
+    }
+    func billingHistory() throws -> Ledger {
+        var ledger: Ledger
+        do {
+            ledger = try JSONDecoder().decode(Ledger.self,from:Data(contentsOf:ledgerFile))
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            ledger = Ledger()
+        }
+        ledger.include(self)
+        for edition in Episode.library() where edition.episodeID == episodeID {
+            ledger.include(edition)
+        }
+        return ledger
+    }
+    func saveLedger(_ ledger: Ledger) throws {
+        try FileManager.default.createDirectory(at:ledgerFile.deletingLastPathComponent(),withIntermediateDirectories:true)
+        try JSONEncoder().encode(ledger).write(to:ledgerFile,options:.atomic)
+    }
+    func trashEdition() throws {
+        // Import pre-ledger charges from disk even when the shelf is stale.
+        let saved = try JSONDecoder().decode(Episode.self,from:Data(contentsOf:dir.appendingPathComponent("Episode.json")))
+        guard saved.id == id, saved.episodeID == episodeID else { throw FolioError("Reload the library before removing this edition.") }
+        var history = try saved.billingHistory()
+        history.include(self)
+        if history.spent > 0 || history.uncertain { try saveLedger(history) }
+        try FileManager.default.trashItem(at:dir,resultingItemURL:nil)
+    }
     var answers:[String:String]=[:]
     var sample:Bool=false
     var voiceNote:String=""
+    var recordedMixFingerprint: String?
     var dir:URL { FolioPaths.root.appendingPathComponent("Episodes").appendingPathComponent(id.uuidString) }
     var file:URL? { guard let n=filename,!n.contains("/"),!n.hasPrefix(".") else{return nil};return dir.appendingPathComponent(n) }
     var archive:URL {dir.appendingPathComponent("Previous.json")}
+    private var manifest: URL { dir.appendingPathComponent("Episode.json") }
+    private struct Edits: Codable {
+        let base: Draft
+        let script: Draft
+    }
+    private var recovery: URL { dir.appendingPathComponent("Working.json") }
+    var workingDraft: Draft? {
+        guard let data = try? Data(contentsOf:recovery),
+              let edits = try? JSONDecoder().decode(Edits.self,from:data),
+              edits.base == draft else { return nil }
+        return edits.script
+    }
+    func autosave(_ script: Draft) throws {
+        if script == draft {
+            if FileManager.default.fileExists(atPath:recovery.path) {
+                try FileManager.default.removeItem(at:recovery)
+            }
+        } else {
+            try JSONEncoder().encode(Edits(base:draft,script:script)).write(to:recovery,options:.atomic)
+        }
+    }
+    var revisedFrom: UUID?
     func previous()->Episode? {
+        if let parent = revisedFrom {
+            let manifest = dir.deletingLastPathComponent().appendingPathComponent(parent.uuidString).appendingPathComponent("Episode.json")
+            guard let data = try? Data(contentsOf:manifest),
+                  let prior = try? JSONDecoder().decode(Self.self,from:data),
+                  prior.id == parent, prior.episodeID == episodeID, prior.finished else { return nil }
+            return prior
+        }
+        // Earlier releases kept one undo snapshot inside the same edition.
         guard let data=try? Data(contentsOf:archive),let older=try? JSONDecoder().decode(Episode.self,from:data),older.id==id else{return nil}
         return older
     }
     func preserve()throws{try JSONEncoder().encode(self).write(to:archive,options:.atomic)}
+    func revision(_ script: Draft) throws -> Episode {
+        var copy = self
+        copy.id = UUID()
+        copy.created = Date()
+        copy.originalID = episodeID
+        copy.revisedFrom = id
+        copy.jacketID = key
+        copy.draft = script
+        copy.filename = nil
+        copy.marks = []
+        copy.position = 0
+        copy.duration = 0
+        copy.voiceNote = ""
+        copy.answers = [:]
+        // Include pending request markers. A fork must never erase billing uncertainty.
+        let fm = FileManager.default
+        let source = dir.appendingPathComponent("Segments")
+        let target = copy.dir.appendingPathComponent("Segments")
+        try fm.createDirectory(at:copy.dir,withIntermediateDirectories:true)
+        do {
+            if fm.fileExists(atPath:source.path) {
+                try fm.copyItem(at:source,to:target)
+            } else {
+                try fm.createDirectory(at:target,withIntermediateDirectories:false)
+            }
+        } catch {
+            try? fm.removeItem(at:copy.dir)
+            throw error
+        }
+        return copy
+    }
+    // id owns this edition's files and playback state. Legacy entries have
+    // no known parent, so each starts its own group without a disk migration.
+    var originalID: UUID?
+    var episodeID: UUID { originalID ?? id }
     var bookID: UUID?
     var gaps: [SourcePiece]?
+    var repairedPassageID: UUID?
     var omissions: [String]?
     var coverageNote: String? {
         let skipped = gaps?.map(\.label) ?? omissions ?? []
-        var notes = [String]()
+        var notes = [gaps == nil && !skipped.isEmpty ? "Coverage unknown." : SourcePiece.coverage(pieces + (gaps ?? []))]
         if !skipped.isEmpty {
             notes.append("Partial source. Skipped " + skipped.joined(separator: ", ") + ".")
         }
@@ -47,7 +168,7 @@ struct Episode:Identifiable,Codable,Sendable {
         if (!skipped.isEmpty && gaps == nil) || draft.sections.contains(where: { $0.hasAmbiguousReference(in: pieces) }) {
             notes.append("Ambiguous source labels in this older draft. Same-named items may be indistinguishable.")
         }
-        return notes.isEmpty ? nil : notes.joined(separator: " ")
+        return notes.joined(separator: " ")
     }
     var jacketID: String?
     var follows: Continuation?
@@ -80,7 +201,30 @@ struct Episode:Identifiable,Codable,Sendable {
     }
     func save()throws{
         try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
-        try JSONEncoder().encode(self).write(to:dir.appendingPathComponent("Episode.json"),options:.atomic)
+        try JSONEncoder().encode(self).write(to:manifest,options:.atomic)
+    }
+    func cacheExplanation(_ answer: String, for hash: String) throws -> (episode: Episode, answer: String) {
+        var saved = try requireSavedPlan()
+        guard saved.finished, saved.duration == duration, saved.marks == marks,
+              saved.recordedMixFingerprint == recordedMixFingerprint else {
+            throw FolioError("This edition changed. Reopen it from the library.")
+        }
+        if let cached = saved.answers[hash], !cached.isEmpty { return (saved, cached) }
+        saved.answers[hash] = answer
+        try JSONEncoder().encode(saved).write(to:manifest,options:.atomic)
+        return (saved, answer)
+    }
+    // Position can change during playback. The plan and recorded result cannot.
+    @discardableResult
+    func requireSavedPlan() throws -> Episode {
+        guard let data = try? Data(contentsOf:manifest),
+              let saved = try? JSONDecoder().decode(Self.self,from:data),
+              saved.id == id, saved.episodeID == episodeID, saved.draft == draft,
+              saved.filename == filename, saved.options == options,
+              saved.pieces == pieces, saved.gaps == gaps else {
+            throw FolioError("This edition changed or was removed. Reopen it in the library before continuing.")
+        }
+        return saved
     }
     static func library()->[Episode]{
         let parent=FolioPaths.root.appendingPathComponent("Episodes")
@@ -112,7 +256,7 @@ struct Episode:Identifiable,Codable,Sendable {
         return ep
     }
 }
-struct RenderSettings:Sendable {
+struct RenderSettings:Sendable, Codable, Equatable {
     let paid:Bool, a:String,b:String,pronunciation:String,name:String,cap:Int
     init(sample:Bool=false,solo:Bool=false){
         let p=UserDefaults.standard
@@ -128,12 +272,23 @@ struct RenderSettings:Sendable {
     var voices:String? { paid ? "\(Eleven.model)|\(a)|\(b)" : nil }
     var pace:Double { Pace.planned(voices) }
     func spoken(_ text:String)->String{
-        var s=text
+        // Match the original script once so a phonetic spelling can't trigger another rule.
+        var rules = [String:String]()
         for line in pronunciation.split(separator:"\n"){
             let parts=line.components(separatedBy:"=").map{$0.trimmingCharacters(in:.whitespaces)}
-            if parts.count==2,!parts[0].isEmpty,!parts[1].isEmpty {s=s.replacingOccurrences(of:parts[0],with:parts[1],options:[.caseInsensitive])}
+            if parts.count==2,!parts[0].isEmpty,!parts[1].isEmpty { rules[parts[0].lowercased()] = parts[1] }
         }
-        return s
+        guard !rules.isEmpty else { return text }
+        let terms = rules.keys.sorted { $0.count > $1.count }.map { NSRegularExpression.escapedPattern(for:$0) }
+        let pattern = #"(?<!\w)(?:"# + terms.joined(separator:"|") + #")(?!\w)"#
+        guard let expression = try? NSRegularExpression(pattern:pattern,options:.caseInsensitive) else { return text }
+        let result = NSMutableString(string:text)
+        for match in expression.matches(in:text,range:NSRange(text.startIndex...,in:text)).reversed() {
+            if let replacement = rules[result.substring(with:match.range).lowercased()] {
+                result.replaceCharacters(in:match.range,with:replacement)
+            }
+        }
+        return result as String
     }
 }
 struct Block:Sendable {
@@ -145,10 +300,23 @@ struct Block:Sendable {
     var macVoices: MacVoices?
     var words:Int { lines.reduce(0){$0+Direction.spokenWords($1.text)} }
     var marker:URL {file.appendingPathExtension("pending")}
-    var cached:Bool {
-        guard ((try? file.resourceValues(forKeys:[.fileSizeKey]).fileSize) ?? 0)>100 else{return false}
-        return ((try? FolioAudio.duration(file)) ?? 0)>0.04
+    func markPending() throws {
+        try FileManager.default.createDirectory(at:file.deletingLastPathComponent(),withIntermediateDirectories:true)
+        try Data("Verify this request in ElevenLabs before retrying.".utf8).write(to:marker,options:.atomic)
     }
+    var cachedSeconds:Double? { try? FolioAudio.checkedRecordingDuration(file) }
+    // Keep the destination and billing marker private to this edition. Other
+    // editions can supply audio for playback and mixing, never a write target.
+    var otherRecordings: [URL] = []
+    var cachedRecording: (url: URL, seconds: Double)? {
+        if let seconds = cachedSeconds { return (file,seconds) }
+        for url in otherRecordings {
+            if let seconds = try? FolioAudio.checkedRecordingDuration(url) { return (url,seconds) }
+        }
+        return nil
+    }
+    var recording: URL { otherRecordings.isEmpty ? file : (cachedRecording?.url ?? file) }
+    var cached:Bool { cachedRecording != nil }
     var uncertain:Bool { !cached && (reviewPriorRequest || FileManager.default.fileExists(atPath:marker.path) || FileManager.default.fileExists(atPath:file.path)) }
 }
 struct MixOverrun: LocalizedError {
@@ -159,7 +327,73 @@ struct MixOverrun: LocalizedError {
     }
 }
 
+struct RecordingReview: Sendable {
+    var pending = [Block]()
+    var savedSeconds = 0.0
+    var reusable = 0
+    var details = [String]()
+    var credits: Int { pending.reduce(0) { $0 + $1.estimate } }
+    var summary: String {
+        "Record \(pending.count) · Reuse \(reusable) · \(stamp(savedSeconds)) of narration saved · Est. \(credits) credits"
+    }
+}
+
 enum Producer {
+    private struct MixInputs: Encodable {
+        let draft: Draft
+        let options: WriteOptions
+        let segments: [String]
+        let pronunciation: String
+        let voiceNote: String
+        let music: Bool
+    }
+
+    private static func usesMusic(_ episode: Episode) -> Bool {
+        !episode.sample && UserDefaults.standard.bool(forKey:"music")
+    }
+
+    private static func mixFingerprint(_ episode: Episode, blocks: [Block], config: RenderSettings, music: Bool) -> String? {
+        let inputs = MixInputs(draft:episode.draft, options:episode.options,
+                               segments:blocks.map { $0.file.lastPathComponent },
+                               pronunciation:config.pronunciation, voiceNote:config.name, music:music)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let data = try? encoder.encode(inputs) else { return nil }
+        return SHA256.hash(data:data).map { String(format:"%02x",$0) }.joined()
+    }
+
+    static func matchesSavedMix(_ episode: Episode, blocks: [Block], config: RenderSettings) -> Bool {
+        guard let saved = episode.recordedMixFingerprint,
+              saved == mixFingerprint(episode,blocks:blocks,config:config,music:usesMusic(episode)),
+              let file = episode.file,
+              let duration = try? FolioAudio.encodedDuration(file) else { return false }
+        return abs(duration - episode.duration) < 0.1
+    }
+
+    /// Predict the work before forking an edition. Repeated passages only
+    /// require one recording, even when that recording is missing.
+    static func review(_ blocks: [Block]) -> RecordingReview {
+        var result = RecordingReview()
+        var first = [URL:Int]()
+        for (index,block) in blocks.enumerated() {
+            let action: String
+            if let seconds = block.cachedRecording?.seconds {
+                result.savedSeconds += seconds
+                result.reusable += 1
+                action = "Reuse · " + stamp(seconds)
+            } else if let earlier = first[block.file] {
+                action = "Repeat part \(earlier)"
+            } else {
+                first[block.file] = index + 1
+                result.pending.append(block)
+                action = "Record · \(block.estimate) credits"
+            }
+            let excerpt = block.lines.first?.text.prefix(65) ?? ""
+            result.details.append("Part \(index + 1) · Chapter \(block.section + 1) · \(action)\n\(excerpt)")
+        }
+        return result
+    }
+
     static func chunks(_ lines:[SpokenLine],limit:Int=1640)->[[SpokenLine]]{
         var groups=[[SpokenLine]](),group=[SpokenLine](),count=0
         func flush(){if !group.isEmpty{groups.append(group);group=[];count=0}}
@@ -181,9 +415,12 @@ enum Producer {
     /// Uses finished parts first, then the pace of these voices. Returns nil if there is nothing to go on.
     static func overrun(_ ep:Episode,_ blocks:[Block],_ config:RenderSettings)->Double? {
         guard config.paid, !ep.sample else { return nil }
-        let recorded = blocks.filter(\.cached)
-        let seconds = recorded.reduce(0){$0+((try? FolioAudio.duration($1.file)) ?? 0)}
-        let spoken = recorded.reduce(0){$0+$1.words}
+        var seconds = 0.0, spoken = 0
+        for block in blocks {
+            guard let recording = block.cachedRecording else { continue }
+            seconds += recording.seconds
+            spoken += block.words
+        }
         let measured = spoken < 30 || seconds <= 0 ? nil : Double(spoken)*60/seconds
         guard let pace = Pace.learned(config.voices) ?? measured else { return nil }
         let left = blocks.reduce(0){$0+$1.words}-spoken
@@ -253,10 +490,18 @@ enum Producer {
             }
             result += make(lines,i,folder,ep.options.solo,config,mood,voices)
         }
-        // Editing a line or switching voices gives the next request a new hash.
-        // Account for unresolved responses from the previous plan in this episode.
-        if config.paid && needsBillingReview(in:folder) {
-            for i in result.indices { result[i].reviewPriorRequest = true }
+        if config.paid && !ep.sample {
+            let others = Episode.library().filter {
+                !$0.sample && $0.id != ep.id && $0.episodeID == ep.episodeID
+            }.map { $0.dir.appendingPathComponent("Segments") }
+            // Even a changed script or voice must surface unresolved requests.
+            let uncertain = ([folder] + others).contains { needsBillingReview(in:$0) }
+            for i in result.indices {
+                let name = result[i].file.lastPathComponent
+                result[i].otherRecordings = others.map { $0.appendingPathComponent(name) }
+                    .filter { FileManager.default.fileExists(atPath:$0.path) }
+                result[i].reviewPriorRequest = uncertain || !result[i].otherRecordings.isEmpty
+            }
         }
         return result
     }
@@ -289,25 +534,24 @@ enum Producer {
         let temp=b.file.deletingLastPathComponent().appendingPathComponent(UUID().uuidString+"."+b.file.pathExtension)
         defer {try? FileManager.default.removeItem(at:temp)}
         if config.paid {
-            try Data("Verify this request in ElevenLabs before retrying.".utf8).write(to:b.marker,options:.atomic)
+            if !FileManager.default.fileExists(atPath:b.marker.path) { try b.markPending() }
             try await Eleven.render(b.lines,voiceA:config.a,voiceB:config.b,solo:solo,to:temp)
         }else{
             try await FolioAudio.speak(b.lines,to:temp,rate:1,voices:b.macVoices)
         }
-        guard ((try? temp.resourceValues(forKeys:[.fileSizeKey]).fileSize) ?? 0)>100, ((try? FolioAudio.duration(temp)) ?? 0)>0.04 else{throw FolioError("No audio returned. Check your voice selection.")}
-        if FileManager.default.fileExists(atPath:b.file.path){try FileManager.default.removeItem(at:b.file)}
-        try FileManager.default.moveItem(at:temp,to:b.file)
+        let seconds = try FolioAudio.publishRecording(temp,to:b.file,paid:config.paid)
         try? FileManager.default.removeItem(at:b.marker)
-        if config.paid,let seconds=try? FolioAudio.duration(b.file){Pace.hear(words:b.words,seconds:seconds,voices:config.voices)}
+        if config.paid { Pace.hear(words:b.words,seconds:seconds,voices:config.voices) }
     }
     static func master(_ ep:Episode,blocks:[Block],config:RenderSettings)async throws->Episode {
         var out=ep
-        let urls=blocks.map(\.file)
+        let urls=blocks.map(\.recording)
         let ext=config.paid ? "mp3" : FolioAudio.preferredExtension
         let audio=ep.dir.appendingPathComponent(UUID().uuidString+"."+ext)
         var accepted = false
         defer { if !accepted { try? FileManager.default.removeItem(at: audio) } }
-        let lengths=try await FolioAudio.mix(urls,to:audio,speed:1,music:!ep.sample && UserDefaults.standard.bool(forKey:"music"))
+        let music = usesMusic(ep)
+        let lengths=try await FolioAudio.mix(urls,to:audio,speed:1,music:music)
         guard lengths.count==blocks.count else{throw FolioError("Audio chapters didn’t align. Please try mixing again.")}
         let seconds=try FolioAudio.encodedDuration(audio)
         guard seconds>0 else{throw FolioError("The mixed episode was empty. Your sections are saved.")}
@@ -321,8 +565,194 @@ enum Producer {
             pos += l*scale
         }
         out.marks=marks;out.duration=seconds;out.filename=audio.lastPathComponent;out.position=0;out.voiceNote=config.name
+        out.recordedMixFingerprint = mixFingerprint(ep,blocks:blocks,config:config,music:music)
         try Task.checkCancellation()
         accepted = true
         return out
+    }
+}
+
+
+/// Match whole statements. A label, a shared number or a chapter citation
+/// alone cannot establish that someone said a particular thing.
+struct ClaimReview {
+    enum Kind: String {
+        case quotation = "Quotation"
+        case commentary = "Commentary"
+        case unsupported = "Unsupported"
+        case filler = "Remove filler"
+        case paraphrase = "Paraphrase"
+        case interpretation = "Interpretation"
+    }
+    var blocksRecording: Bool { kind == .unsupported || kind == .filler }
+    let statement: String
+    let kind: Kind
+    let support: SourcePiece?
+    var excerpt: String? = nil
+    var candidates: [Candidate] = []
+
+    private(set) var suggestion: String? = nil
+
+    // Return an editable proposal only. The revised exchange goes through
+    // the same claim and dialogue checks as any other edit.
+    static func revision(_ checks: [ClaimReview]) -> String? {
+        guard checks.contains(where: \.blocksRecording) else { return nil }
+        var result = [String]()
+        for claim in checks {
+            if claim.blocksRecording {
+                guard let suggestion = claim.suggestion else { return nil }
+                if !suggestion.isEmpty { result.append(suggestion) }
+            } else {
+                result.append(claim.statement)
+            }
+        }
+        return result.joined(separator:" ")
+    }
+
+    struct Candidate {
+        let piece: SourcePiece
+        let id: UUID
+        let excerpt: String
+        let statement: String
+        let isQuestion: Bool
+        func approval(_ reading: SpokenLine.Review.Reading) -> SpokenLine.Review {
+            .init(statement:statement, passageID:id, excerpt:excerpt, reading:reading)
+        }
+    }
+
+    // Similarity suggests passages for a human to check. It never clears a
+    // claim automatically. A figure must occur in the same sentence.
+    private static func terms(_ text: String) -> Set<String> {
+        Set(text.lowercased().split { !$0.isLetter }.filter { $0.count >= 4 }.map(String.init))
+    }
+    private static func figures(_ text: String) -> [String] {
+        let pattern = #/[+−-]?\d+(?:[.,]\d+)*%?/#
+        return text.matches(of: pattern).map { String($0.output) }
+    }
+
+    // Keep words, signs and units fixed. An earlier approval can restore a
+    // single changed figure only while the exact evidence remains selected.
+    private static func figureRevision(_ statement: String, numbers: [String], reviews: [SpokenLine.Review],
+                                       passages: [String:[SourcePiece]]) -> String? {
+        let digits = #/\d+(?:[.,]\d+)*/#
+        let wording = statement.split(separator:digits,omittingEmptySubsequences:false)
+        let approved = Set(reviews.compactMap { review -> String? in
+            guard review.statement.split(separator:digits,omittingEmptySubsequences:false) == wording,
+                  passages[review.excerpt]?.contains(where:{ $0.passageID == review.passageID }) == true,
+                  terms(review.statement).intersection(terms(review.excerpt)).count >= 2 else { return nil }
+            let confirmed = figures(review.statement)
+            guard confirmed == figures(review.excerpt), confirmed.count == numbers.count,
+                  zip(confirmed,numbers).filter({ $0.0 != $0.1 }).count == 1 else { return nil }
+            return review.statement
+        })
+        if approved.count == 1 { return approved.first }
+        guard approved.isEmpty, numbers.count == 1 else { return nil }
+        let alternatives = passages.keys.filter {
+            $0.split(separator:digits,omittingEmptySubsequences:false) == wording
+        }
+        guard let alternative = alternatives.first, alternatives.count == 1,
+              passages[alternative]?.count == 1 else { return nil }
+        return alternative
+    }
+
+    // A follow-up can share just one topic with its answer. Only suggest a
+    // passage for explicit review. Never infer support from punctuation alone.
+    private static func questionTopics(_ statement: String) -> Set<String> {
+        guard statement.hasSuffix("?"), !statement.contains(where: \.isNumber) else { return [] }
+        let words = statement.lowercased().split { !$0.isLetter }
+        guard let first = words.drop(while: { $0 == "so" || $0 == "and" }).first,
+              ["how", "why", "what", "when", "where", "which", "who"].contains(String(first)) else { return [] }
+        let quantities: Set<Substring> = ["zero","one","two","three","four","five","six","seven","eight","nine",
+            "ten","eleven","twelve","thirteen","fourteen","fifteen","sixteen","seventeen","eighteen","nineteen",
+            "twenty","thirty","forty","fifty","sixty","seventy","eighty","ninety","hundred","thousand","million","billion",
+            "trillion","half","third","quarter","double","twice","dozen"]
+        guard quantities.isDisjoint(with:words) else { return [] }
+        return terms(statement).subtracting(["what","when","where","which","much","many","does","that","this",
+            "from","with","were","will","would","should","could","have","been","about","after","before","there","they"])
+    }
+
+    private static func sentences(_ text: String) -> [String] {
+        let tokenizer = NLTokenizer(unit: .sentence)
+        tokenizer.string = text
+        return tokenizer.tokens(for: text.startIndex..<text.endIndex).map {
+            text[$0].split(whereSeparator: \.isWhitespace).joined(separator:" ")
+        }.filter { !$0.isEmpty }
+    }
+
+    static func review(_ section: SectionDraft, in pieces: [SourcePiece]) -> [[ClaimReview]] {
+        // A legacy import may have renamed the only source. Still require
+        // a full text match. Never guess when a passage ID has gone missing.
+        let evidence = section.passageIDs == nil && pieces.count == 1
+            ? pieces : section.references(in: pieces)
+        var passages = [String:[SourcePiece]]()
+        for piece in evidence where !piece.isGap {
+            var excerpts = Set(Writer.evidenceSentences(piece))
+            for sentence in Array(excerpts) {
+                let blocks = Writer.evidenceBlocks(sentence)
+                if blocks.count > 1 { excerpts.formUnion(blocks.map { $0.joined(separator:" ") }) }
+            }
+            for sentence in excerpts {
+                passages[sentence, default: []].append(piece)
+            }
+        }
+        return section.lines.map { line in
+            let questions = Set(sentences(line.studyPrompt ?? "").filter {
+                $0.hasSuffix("?") && figures($0).isEmpty
+            })
+            return sentences(line.text).map { statement in
+                if Writer.dialogueText(statement).isEmpty {
+                    return ClaimReview(statement:statement, kind:.filler, support:nil, suggestion:"")
+                }
+                if let remainder = Writer.remainderAfterRepeatedPraise(statement) {
+                    let capitalized = remainder.prefix(1).uppercased() + String(remainder.dropFirst())
+                    let wording = [remainder,capitalized]
+                    var suggestion = wording.first { passages[$0]?.count == 1 }
+                    let numbers = figures(remainder)
+                    if suggestion == nil, !numbers.isEmpty {
+                        let alternatives = Set(wording.compactMap {
+                            figureRevision($0,numbers:numbers,reviews:line.reviews ?? [],passages:passages)
+                        })
+                        if alternatives.count == 1 { suggestion = alternatives.first }
+                    }
+                    return ClaimReview(statement:statement, kind:.filler, support:nil, suggestion:suggestion)
+                }
+                if let matches = passages[statement], matches.count == 1 {
+                    return ClaimReview(statement:statement, kind:.quotation, support:matches[0])
+                }
+                if questions.contains(statement) {
+                    return ClaimReview(statement:statement, kind:.commentary, support:nil)
+                }
+                let words = terms(statement)
+                let numbers = figures(statement)
+                let topics = questionTopics(statement)
+                var pending = ClaimReview(statement:statement, kind:.unsupported, support:nil)
+                for excerpt in passages.keys.sorted() {
+                    let sourceTerms = terms(excerpt)
+                    let question = !topics.isDisjoint(with:sourceTerms)
+                    let factual = words.intersection(sourceTerms).count >= 2 &&
+                        (numbers.isEmpty || numbers == figures(excerpt))
+                    guard question || factual else { continue }
+                    for piece in passages[excerpt] ?? [] {
+                        guard let id = piece.passageID else { continue }
+                        let candidate = Candidate(piece:piece,id:id,excerpt:excerpt,statement:statement,isQuestion:question)
+                        for review in line.reviews ?? [] where review == candidate.approval(review.reading) {
+                            let kind: Kind
+                            switch review.reading {
+                            case .commentary where question: kind = .commentary
+                            case .paraphrase where factual: kind = .paraphrase
+                            case .interpretation where factual: kind = .interpretation
+                            default: continue
+                            }
+                            return ClaimReview(statement:statement, kind:kind, support:piece, excerpt:excerpt)
+                        }
+                        pending.candidates.append(candidate)
+                    }
+                }
+                if !numbers.isEmpty {
+                    pending.suggestion = figureRevision(statement,numbers:numbers,reviews:line.reviews ?? [],passages:passages)
+                }
+                return pending
+            }
+        }
     }
 }
