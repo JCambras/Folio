@@ -749,7 +749,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         let uncertain=pending.contains{$0.uncertain}
         if cfg.paid && total>0 {
             guard hasVoiceKey(),!cfg.a.isEmpty,ep.options.solo || (!cfg.b.isEmpty && cfg.b != cfg.a) else{throw FolioError("Open Voices, connect your key and choose a different voice for each host.")}
-            if uncertain || ep.spent>0 || cfg.cap==0 || ep.spent+total>cfg.cap || !ep.draft.notice.isEmpty {
+            if ep.repairedPassageID != nil || uncertain || ep.spent>0 || cfg.cap==0 || ep.spent+total>cfg.cap || !ep.draft.notice.isEmpty {
                 let context=uncertain ? "A previous request may have been billed. Check your ElevenLabs history before retrying. A retry could charge you twice.\n\n" : ""
                 let text=context+"Send the uncached script to ElevenLabs for \(cfg.name)? This step is estimated at \(total) credits. This project has already requested about \(ep.spent) credits. Your account determines the final cost. A key quota at ElevenLabs sets a firm limit."
                 guard confirmCredits?(total) ?? check(uncertain ? "Review a previous request" : "About \(total) credits",text,uncertain ? "I checked · Retry":"Generate audio",negative:"Keep script")else{return}
@@ -836,6 +836,40 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
             note="New take ready. Use Undo to compare with the previous version."
         }
     }
+    func repairGap(_ passageID: UUID, text: String) {
+        let correction = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !active, !correction.isEmpty, let e = current,
+              page != .script || e.draft == script,
+              var gaps = e.gaps, let index = gaps.firstIndex(where: { $0.passageID == passageID }),
+              gaps[index].isGap, !e.pieces.contains(where: { $0.passageID == passageID }) else { return }
+        var repaired = gaps.remove(at:index)
+        repaired.text = correction
+        repaired.warning = ""
+        // Insert the recovered page without re-sorting the listener's other sources.
+        var sources = e.pieces
+        let order = repaired.sourceOrder ?? Int.max
+        let insertion = sources.firstIndex { ($0.sourceOrder ?? Int.max) > order } ?? sources.endIndex
+        sources.insert(repaired, at:insertion)
+        deck.pause()
+        start("Writing with the repaired source…") { [self] in
+            let draft = try await Writer.draft(sources:sources, options:e.options,
+                                               after:e.follows?.heard ?? [], progress:reports())
+            try Task.checkCancellation()
+            guard current?.id == e.id else { return }
+            var copy = Episode(pieces:sources, options:e.options, draft:draft)
+            copy.originalID = e.episodeID
+            copy.bookID = e.bookID
+            copy.jacketID = e.key
+            copy.follows = e.follows
+            copy.gaps = gaps.isEmpty ? nil : gaps
+            copy.omissions = copy.gaps?.map(\.label)
+            copy.repairedPassageID = passageID
+            try retain(copy)
+            pick(copy)
+            note = "Saved a new draft with \(repaired.label). Review before recording."
+        }
+    }
+
     func recut(_ seconds:Int){
         guard let e=current else{return};deck.pause()
         start("Creating another cut…"){[self] in
@@ -845,6 +879,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
             var copy=Episode(pieces:e.pieces,options:o,draft:data)
             copy.originalID = e.episodeID
             copy.bookID = e.bookID
+            copy.repairedPassageID = e.repairedPassageID
             copy.gaps = e.gaps
             copy.omissions = e.omissions
             copy.jacketID = e.jacketID
@@ -862,6 +897,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
             let data=try await Writer.draft(sources:e.pieces,options:o,after:next.heard,progress:reports())
             var copy=Episode(pieces:e.pieces,options:o,draft:data)
             copy.bookID = e.bookID
+            copy.repairedPassageID = e.repairedPassageID
             copy.gaps = e.gaps
             copy.omissions = e.omissions
             copy.jacketID = e.key
