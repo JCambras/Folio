@@ -135,12 +135,23 @@ struct RenderSettings:Sendable, Codable, Equatable {
     var voices:String? { paid ? "\(Eleven.model)|\(a)|\(b)" : nil }
     var pace:Double { Pace.planned(voices) }
     func spoken(_ text:String)->String{
-        var s=text
+        // Match the original script once so a phonetic spelling can't trigger another rule.
+        var rules = [String:String]()
         for line in pronunciation.split(separator:"\n"){
             let parts=line.components(separatedBy:"=").map{$0.trimmingCharacters(in:.whitespaces)}
-            if parts.count==2,!parts[0].isEmpty,!parts[1].isEmpty {s=s.replacingOccurrences(of:parts[0],with:parts[1],options:[.caseInsensitive])}
+            if parts.count==2,!parts[0].isEmpty,!parts[1].isEmpty { rules[parts[0].lowercased()] = parts[1] }
         }
-        return s
+        guard !rules.isEmpty else { return text }
+        let terms = rules.keys.sorted { $0.count > $1.count }.map { NSRegularExpression.escapedPattern(for:$0) }
+        let pattern = #"(?<!\w)(?:"# + terms.joined(separator:"|") + #")(?!\w)"#
+        guard let expression = try? NSRegularExpression(pattern:pattern,options:.caseInsensitive) else { return text }
+        let result = NSMutableString(string:text)
+        for match in expression.matches(in:text,range:NSRange(text.startIndex...,in:text)).reversed() {
+            if let replacement = rules[result.substring(with:match.range).lowercased()] {
+                result.replaceCharacters(in:match.range,with:replacement)
+            }
+        }
+        return result as String
     }
 }
 struct Block:Sendable {
@@ -153,8 +164,7 @@ struct Block:Sendable {
     var words:Int { lines.reduce(0){$0+Direction.spokenWords($1.text)} }
     var marker:URL {file.appendingPathExtension("pending")}
     var cached:Bool {
-        guard ((try? file.resourceValues(forKeys:[.fileSizeKey]).fileSize) ?? 0)>100 else{return false}
-        return ((try? FolioAudio.duration(file)) ?? 0)>0.04
+        (try? FolioAudio.checkedRecordingDuration(file)) != nil
     }
     var uncertain:Bool { !cached && (reviewPriorRequest || FileManager.default.fileExists(atPath:marker.path) || FileManager.default.fileExists(atPath:file.path)) }
 }
@@ -219,9 +229,13 @@ enum Producer {
     /// Uses finished parts first, then the pace of these voices. Returns nil if there is nothing to go on.
     static func overrun(_ ep:Episode,_ blocks:[Block],_ config:RenderSettings)->Double? {
         guard config.paid, !ep.sample else { return nil }
-        let recorded = blocks.filter(\.cached)
-        let seconds = recorded.reduce(0){$0+((try? FolioAudio.duration($1.file)) ?? 0)}
-        let spoken = recorded.reduce(0){$0+$1.words}
+        var seconds = 0.0, spoken = 0
+        for block in blocks {
+            if let duration = try? FolioAudio.checkedRecordingDuration(block.file) {
+                seconds += duration
+                spoken += block.words
+            }
+        }
         let measured = spoken < 30 || seconds <= 0 ? nil : Double(spoken)*60/seconds
         guard let pace = Pace.learned(config.voices) ?? measured else { return nil }
         let left = blocks.reduce(0){$0+$1.words}-spoken
@@ -332,11 +346,9 @@ enum Producer {
         }else{
             try await FolioAudio.speak(b.lines,to:temp,rate:1,voices:b.macVoices)
         }
-        guard ((try? temp.resourceValues(forKeys:[.fileSizeKey]).fileSize) ?? 0)>100, ((try? FolioAudio.duration(temp)) ?? 0)>0.04 else{throw FolioError("No audio returned. Check your voice selection.")}
-        if FileManager.default.fileExists(atPath:b.file.path){try FileManager.default.removeItem(at:b.file)}
-        try FileManager.default.moveItem(at:temp,to:b.file)
+        let seconds = try FolioAudio.publishRecording(temp,to:b.file,paid:config.paid)
         try? FileManager.default.removeItem(at:b.marker)
-        if config.paid,let seconds=try? FolioAudio.duration(b.file){Pace.hear(words:b.words,seconds:seconds,voices:config.voices)}
+        if config.paid { Pace.hear(words:b.words,seconds:seconds,voices:config.voices) }
     }
     static func master(_ ep:Episode,blocks:[Block],config:RenderSettings)async throws->Episode {
         var out=ep

@@ -1,4 +1,5 @@
 import Foundation
+import AVFoundation
 
 struct AudioFixtures {
     // Deterministic tones test elapsed time and clip boundaries, not speech quality.
@@ -6,6 +7,44 @@ struct AudioFixtures {
         let root = FolioPaths.root
         let a = root.appendingPathComponent("voice-1.aiff")
         let b = root.appendingPathComponent("voice-2.mp3")
+        let clip = root.appendingPathComponent("change.mp3")
+        let original = try Data(contentsOf:b)
+        try original.write(to:clip)
+        let block = Block(section:0,lines:[],file:clip,estimate:0)
+        let fm = FileManager.default
+        let fixedDate = Date(timeIntervalSince1970:1_700_000_000)
+        try fm.setAttributes([.modificationDate:fixedDate],ofItemAtPath:clip.path)
+        precondition(block.cached)
+        // A cancelled task can reuse a previous check but cannot start a new scan.
+        let warm = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return block.cached
+        }
+        let reused = await warm.value
+        precondition(reused)
+        try Data(repeating:0,count:original.count).write(to:clip)
+        try fm.setAttributes([.modificationDate:fixedDate],ofItemAtPath:clip.path)
+        precondition(!block.cached)
+        try original.write(to:clip,options:.atomic)
+        precondition(block.cached)
+        try fm.removeItem(at:clip)
+        precondition(!block.cached)
+        print("PASS unchanged audio reuses validation, changed and missing files do not")
+        let fallback = root.appendingPathComponent("decoder-fallback.mp3")
+        let unavailable: (URL) throws -> AVAudioFile = { _ in throw FolioError("Native decoder unavailable") }
+        let spans = try await FolioAudio.mix([a,b],to:fallback,speed:1,openForInspection:unavailable)
+        precondition(spans.count == 2 && abs(spans.reduce(0,+) - 30) < 0.15)
+        let inspected = try Data(contentsOf:fallback)
+        let silence = root.appendingPathComponent("silent.wav")
+        do {
+            _ = try await FolioAudio.mix([a,silence],to:fallback,speed:1,openForInspection:unavailable)
+            fatalError("Fallback decoder accepted silent audio")
+        } catch let error as FolioError {
+            precondition(error.message.contains("silent"))
+        }
+        let retained = try Data(contentsOf:fallback)
+        precondition(inspected == retained)
+        print("PASS alternate decoder preserves audio checks and the previous master")
         let musical=root.appendingPathComponent("ending.mp3")
         _=try await FolioAudio.mix([a,b],to:musical,speed:1,music:true)
         let length=try FolioAudio.duration(musical)
@@ -27,6 +66,28 @@ struct AudioFixtures {
         precondition((380...386).contains(envelope.count) && envelope.allSatisfy { $0 > 0.07 && $0 <= 1 })
         print("PASS sequential MP3 waveform with \(envelope.count) measured samples")
         let before = try Data(contentsOf:master)
+        for name in ["silent.wav","clipped.wav"] {
+            let bad = root.appendingPathComponent(name)
+            do {
+                _ = try await FolioAudio.mix([a,bad],to:master,speed:1)
+                fatalError("Accepted \(name)")
+            } catch is FolioError {}
+            let retained = try Data(contentsOf:master)
+            precondition(retained == before)
+        }
+        print("PASS silent and clipped sections rejected before replacing a master")
+        for pair in [["tail.wav","head.wav"],["voice-1.aiff","quiet.wav"]] {
+            let clips = pair.map { root.appendingPathComponent($0) }
+            do {
+                _ = try await FolioAudio.mix(clips,to:master,speed:1)
+                fatalError("Accepted a bad join in \(pair)")
+            } catch let error as FolioError {
+                precondition(error.message.contains("join"))
+            }
+            let retained = try Data(contentsOf:master)
+            precondition(retained == before)
+        }
+        print("PASS gaps and abrupt level changes rejected at joins")
         let invalid = root.appendingPathComponent("invalid.mp3")
         try Data([0,1,2,3,4]).write(to:invalid)
         do { _ = try await FolioAudio.mix([invalid],to:master,speed:1); fatalError("Invalid audio accepted") }
