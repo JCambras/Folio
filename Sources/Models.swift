@@ -90,7 +90,19 @@ struct EpisodePlan: Codable, Hashable, Sendable {
 }
 
 struct WriteOptions: Codable, Hashable, Sendable {
-    var seconds: Int
+    var cast: HostCast?
+    func withHosts(_ profile: ShowProfile?) -> Self {
+        guard let profile else { return self }
+        var options = self
+        options.hostA = profile.hostA
+        options.hostB = profile.hostB
+        options.persona = profile.instructions
+        options.cast = profile.cast
+        return options
+    }
+    var seconds: Int {
+        didSet { if seconds != oldValue && flexible == true { flexible = false } }
+    }
     var focus: String
     var style: String
     var level: String
@@ -101,7 +113,8 @@ struct WriteOptions: Codable, Hashable, Sendable {
     var episodePlan: EpisodePlan? = nil
     var creationMode: CreationMode? = nil
     var flexible: Bool? = nil  // Older drafts default to Fit my time.
-    var limit: Double { Double(seconds) + (flexible == true ? min(Double(seconds) / 5, 180) : 0) }
+    var flexibleLimit: Int { seconds + min(seconds / 5, 180) }
+    var limit: Double { Double(flexible == true ? flexibleLimit : seconds) }
 }
 struct Draft: Codable, Hashable, Sendable {
     var title: String
@@ -149,12 +162,31 @@ struct Continuation: Codable, Hashable, Sendable {
     var title: String
     var heard: [SectionDraft]
 }
+enum OriginalHost: String, CaseIterable, Codable, Sendable {
+    case eleanor = "Eleanor", marcus = "Marcus", sophie = "Sophie", james = "James", maya = "Maya"
+    case jack = "Jack", olivia = "Olivia", theo = "Theo", grace = "Grace", finn = "Finn"
+}
+
+struct MacVoices: Codable, Hashable, Sendable {
+    var a: String?
+    var b: String?
+    func identifier(_ host: Int) -> String? { host == 0 ? a : b }
+}
+
+struct HostCast: Codable, Hashable, Sendable {
+    var first: OriginalHost?
+    var second: OriginalHost?
+    var voices: MacVoices?
+    func speaker(_ index: Int) -> OriginalHost? { index == 0 ? first : second }
+}
+
 struct ShowProfile: Identifiable, Codable, Hashable, Sendable {
     var id: UUID = UUID()
     var name: String
     var hostA: String
     var hostB: String
     var instructions: String
+    var cast: HostCast?
 }
 enum FolioPaths {
     static let root: URL = {
