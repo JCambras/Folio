@@ -119,7 +119,7 @@ struct ScriptPage:View{
                 Spacer()
                 if let ep = vm.current { RepairGap(vm:vm, episode:ep).id(ep.id) }
                 Button("Save draft"){do{_ = try vm.applyEdits();vm.note="Saved on this Mac."}catch{vm.problem=error.localizedDescription}}.keyboardShortcut("s")
-                if let ep=vm.current,ep.finished{Button("Open last mix"){if vm.script==ep.draft || vm.check("Discard these unsaved edits?","The previous recording and its script will be restored.","Discard edits"){vm.pick(ep)}}}
+                if let ep=vm.current,ep.finished{Button("Open last mix"){if vm.script==ep.draft || vm.check("Discard these unsaved edits?","The previous recording and its script will be restored.","Discard edits"){vm.script=ep.draft;vm.pick(ep)}}}
             }
             if !vm.script.notice.isEmpty{Text(vm.script.notice).font(.callout).foregroundStyle(.secondary).lineLimit(4).textSelection(.enabled)}
             Divider()
@@ -430,10 +430,7 @@ struct PlayerPage: View {
             }
             Spacer(minLength: 0)
             Button {
-                deck.pause()
-                vm.script = ep.draft
-                vm.section = current
-                vm.page = .script
+                vm.editScript(chapter:current)
             } label: { Image(systemName: "square.and.pencil").frame(width: 26, height: 28) }
             .buttonStyle(.plain)
             .font(.system(size: 16))
