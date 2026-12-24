@@ -929,7 +929,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         }
         try Task.checkCancellation()
         if preview{
-            try deck.load(blocks[0].file,title:"Opening preview");isExcerpt=true;deck.play();note="Opening cached for the final episode.";return
+            try deck.load(blocks[0].recording,title:"Opening preview");isExcerpt=true;deck.play();note="Opening cached for the final episode.";return
         }
         loading="Checking the final mix…";progress=nil
         do {

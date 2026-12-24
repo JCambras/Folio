@@ -108,6 +108,59 @@ private struct RepairGap: View {
     }
 }
 
+private struct RecordingPreview: View {
+    let episode: Episode
+    let script: Draft
+    let busy: Bool
+    @FSState private var review: RecordingReview?
+    @FSState private var showing = false
+
+    private struct Input: Equatable {
+        let id: UUID
+        let script: Draft
+        let settings: RenderSettings
+        let busy: Bool
+    }
+
+    var body: some View {
+        let settings = RenderSettings(sample:episode.sample, solo:episode.options.solo)
+        HStack {
+            if let review {
+                Text(review.summary).monospacedDigit()
+                Button("View parts") { showing = true }
+                    .popover(isPresented:$showing) {
+                        VStack(alignment:.leading,spacing:12) {
+                            Text("Recording plan").font(.headline)
+                            Text(settings.name + " · " + review.summary)
+                            ScrollView {
+                                LazyVStack(alignment:.leading,spacing:8) {
+                                    ForEach(review.details.indices,id:\.self) { index in
+                                        Divider()
+                                        Text(review.details[index]).textSelection(.enabled)
+                                    }
+                                }
+                            }
+                        }.padding(20).frame(width:440,height:380)
+                    }
+            } else {
+                Text("Checking saved audio…")
+            }
+        }.font(.callout)
+        .task(id:Input(id:episode.id,script:script,settings:settings,busy:busy)) {
+            review = nil
+            guard !busy else { return }
+            // Debounce typing and keep disk reads off the editor's main thread.
+            do { try await Task.sleep(for:.milliseconds(200)) } catch { return }
+            var candidate = episode
+            candidate.draft = script
+            let next = await Task.detached(priority:.userInitiated) { [candidate] in
+                Producer.review(Producer.plan(candidate,settings))
+            }.value
+            if !Task.isCancelled { review = next }
+        }
+    }
+}
+
 struct ScriptPage:View{
     @ObservedObject var vm:Studio
     @ObservedObject var deck:Deck
@@ -161,6 +214,9 @@ struct ScriptPage:View{
             }
             Divider()
             if !vm.note.isEmpty{Text(vm.note).font(.caption).foregroundStyle(.secondary)}
+            if let episode = vm.current {
+                RecordingPreview(episode:episode, script:vm.script, busy:vm.active || vm.panel != nil)
+            }
             HStack(spacing:12){
                 Button("Undo"){vm.undoScript()}.disabled(!vm.canUndoScript)
                 Button("New take",action:vm.regenerate).help("Rewrite this chapter using its source")

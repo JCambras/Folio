@@ -223,9 +223,19 @@ struct Block:Sendable {
     var macVoices: MacVoices?
     var words:Int { lines.reduce(0){$0+Direction.spokenWords($1.text)} }
     var marker:URL {file.appendingPathExtension("pending")}
-    var cached:Bool {
-        (try? FolioAudio.checkedRecordingDuration(file)) != nil
+    var cachedSeconds:Double? { try? FolioAudio.checkedRecordingDuration(file) }
+    // Keep the destination and billing marker private to this edition. Other
+    // editions can supply audio for playback and mixing, never a write target.
+    var otherRecordings: [URL] = []
+    var cachedRecording: (url: URL, seconds: Double)? {
+        if let seconds = cachedSeconds { return (file,seconds) }
+        for url in otherRecordings {
+            if let seconds = try? FolioAudio.checkedRecordingDuration(url) { return (url,seconds) }
+        }
+        return nil
     }
+    var recording: URL { otherRecordings.isEmpty ? file : (cachedRecording?.url ?? file) }
+    var cached:Bool { cachedRecording != nil }
     var uncertain:Bool { !cached && (reviewPriorRequest || FileManager.default.fileExists(atPath:marker.path) || FileManager.default.fileExists(atPath:file.path)) }
 }
 struct MixOverrun: LocalizedError {
@@ -233,6 +243,17 @@ struct MixOverrun: LocalizedError {
     let limit: Double
     var errorDescription: String? {
         "The complete mix runs " + stamp(ceil(seconds)) + " rounded up. Your limit is " + stamp(limit) + ". Your recorded parts are saved."
+    }
+}
+
+struct RecordingReview: Sendable {
+    var pending = [Block]()
+    var savedSeconds = 0.0
+    var reusable = 0
+    var details = [String]()
+    var credits: Int { pending.reduce(0) { $0 + $1.estimate } }
+    var summary: String {
+        "Record \(pending.count) · Reuse \(reusable) · \(stamp(savedSeconds)) of narration saved · Est. \(credits) credits"
     }
 }
 
@@ -268,6 +289,30 @@ enum Producer {
         return abs(duration - episode.duration) < 0.1
     }
 
+    /// Predict the work before forking an edition. Repeated passages only
+    /// require one recording, even when that recording is missing.
+    static func review(_ blocks: [Block]) -> RecordingReview {
+        var result = RecordingReview()
+        var first = [URL:Int]()
+        for (index,block) in blocks.enumerated() {
+            let action: String
+            if let seconds = block.cachedRecording?.seconds {
+                result.savedSeconds += seconds
+                result.reusable += 1
+                action = "Reuse · " + stamp(seconds)
+            } else if let earlier = first[block.file] {
+                action = "Repeat part \(earlier)"
+            } else {
+                first[block.file] = index + 1
+                result.pending.append(block)
+                action = "Record · \(block.estimate) credits"
+            }
+            let excerpt = block.lines.first?.text.prefix(65) ?? ""
+            result.details.append("Part \(index + 1) · Chapter \(block.section + 1) · \(action)\n\(excerpt)")
+        }
+        return result
+    }
+
     static func chunks(_ lines:[SpokenLine],limit:Int=1640)->[[SpokenLine]]{
         var groups=[[SpokenLine]](),group=[SpokenLine](),count=0
         func flush(){if !group.isEmpty{groups.append(group);group=[];count=0}}
@@ -291,10 +336,9 @@ enum Producer {
         guard config.paid, !ep.sample else { return nil }
         var seconds = 0.0, spoken = 0
         for block in blocks {
-            if let duration = try? FolioAudio.checkedRecordingDuration(block.file) {
-                seconds += duration
-                spoken += block.words
-            }
+            guard let recording = block.cachedRecording else { continue }
+            seconds += recording.seconds
+            spoken += block.words
         }
         let measured = spoken < 30 || seconds <= 0 ? nil : Double(spoken)*60/seconds
         guard let pace = Pace.learned(config.voices) ?? measured else { return nil }
@@ -365,10 +409,18 @@ enum Producer {
             }
             result += make(lines,i,folder,ep.options.solo,config,mood,voices)
         }
-        // Editing a line or switching voices gives the next request a new hash.
-        // Account for unresolved responses from the previous plan in this episode.
-        if config.paid && needsBillingReview(in:folder) {
-            for i in result.indices { result[i].reviewPriorRequest = true }
+        if config.paid && !ep.sample {
+            let others = Episode.library().filter {
+                !$0.sample && $0.id != ep.id && $0.episodeID == ep.episodeID
+            }.map { $0.dir.appendingPathComponent("Segments") }
+            // Even a changed script or voice must surface unresolved requests.
+            let uncertain = ([folder] + others).contains { needsBillingReview(in:$0) }
+            for i in result.indices {
+                let name = result[i].file.lastPathComponent
+                result[i].otherRecordings = others.map { $0.appendingPathComponent(name) }
+                    .filter { FileManager.default.fileExists(atPath:$0.path) }
+                result[i].reviewPriorRequest = uncertain || !result[i].otherRecordings.isEmpty
+            }
         }
         return result
     }
@@ -412,7 +464,7 @@ enum Producer {
     }
     static func master(_ ep:Episode,blocks:[Block],config:RenderSettings)async throws->Episode {
         var out=ep
-        let urls=blocks.map(\.file)
+        let urls=blocks.map(\.recording)
         let ext=config.paid ? "mp3" : FolioAudio.preferredExtension
         let audio=ep.dir.appendingPathComponent(UUID().uuidString+"."+ext)
         var accepted = false
