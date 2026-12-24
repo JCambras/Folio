@@ -22,6 +22,11 @@ struct BookMatch: Identifiable, Sendable {
     }
 }
 struct SourcePiece: Codable, Hashable, Sendable {
+    /// Frame timestamps identify the capture. They are never spoken evidence.
+    var withoutFrameMarkers: String {
+        text.replacingOccurrences(of: #"(?m)^\[(?:On screen|Visual interpretation) · [0-9:]+\]\s*"#, with: "", options: .regularExpression)
+    }
+
     var label: String
     var text: String
     var warning: String = ""
@@ -156,7 +161,7 @@ struct SpokenLine: Codable, Hashable, Sendable {
     var text: String
     var studyPrompt: String? = nil
     struct Review: Codable, Hashable, Sendable {
-        enum Reading: String, Codable, Sendable { case paraphrase, interpretation }
+        enum Reading: String, Codable, Sendable { case paraphrase, interpretation, commentary }
         let statement: String
         let passageID: UUID
         let excerpt: String

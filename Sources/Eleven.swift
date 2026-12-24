@@ -326,12 +326,12 @@ struct VoiceSettings: View {
     private var localPanel: some View {
         VStack(alignment:.leading,spacing:18) {
             Image(systemName:"waveform.circle.fill").font(.system(size:48)).foregroundStyle(vermilion).accessibilityHidden(true)
-            Text("Ready to record locally").font(.system(size:24,weight:.medium,design:.serif))
+            Text("Offline narration").font(.system(size:24,weight:.medium,design:.serif))
             Text("Use the speech voices installed on this Mac. No key or voice credits are needed. Your episode script stays here.")
                 .fixedSize(horizontal:false,vertical:true)
             Divider()
-            Text(connected ? "Your ElevenLabs key is saved in Keychain. Switch back whenever you want." :
-                    "Prefer studio voices? Connect your ElevenLabs account and pick a different voice for each host.")
+            Text(connected ? "Your ElevenLabs key is saved in Keychain. ElevenLabs requires an internet connection." :
+                    "ElevenLabs needs an internet connection and an API key.")
                 .foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
             Button(connected ? "Use ElevenLabs" : "Connect ElevenLabs") { selectProvider(true) }
                 .buttonStyle(.bordered).controlSize(.large)

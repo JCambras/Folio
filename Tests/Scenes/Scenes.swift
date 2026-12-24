@@ -64,6 +64,7 @@ enum SceneChecks {
         try await verifyProducerPlan()
         try await verifyAskImport()
         try await verifyClaimReview()
+        try await verifyOfflineEpisode()
         try await verifyLongEpisode()
         try await verifyDeeper(demo)
         try await verifyPDFCoverage()
@@ -549,6 +550,47 @@ enum SceneChecks {
         precondition(opening.hasPrefix("Exactly. "))
         draft.sections[2].lines[0].text = String(opening.dropFirst("Exactly. ".count))
         return draft
+    }
+
+    static func verifyOfflineEpisode() async throws {
+        let source = FolioPaths.root.appendingPathComponent("Delta.txt")
+        try "The delta grows because river sediment settles in calm water. Sand and clay collect near the mouth of the river. New channels carry water around the growing banks of sediment."
+            .write(to:source, atomically:true, encoding:.utf8)
+        let studio = Studio()
+        var keyChecks = 0, providerCalls = 0, localClips = 0
+        studio.hasVoiceKey = { keyChecks += 1; return false }
+        studio.recordBlock = { block, settings, _ in
+            guard !settings.paid else {
+                providerCalls += 1
+                throw FolioError("Unexpected online narration")
+            }
+            localClips += 1
+            try FileManager.default.createDirectory(at:block.file.deletingLastPathComponent(),withIntermediateDirectories:true)
+            try FileManager.default.copyItem(at:FolioPaths.root.appendingPathComponent("preview.wav"),to:block.file)
+        }
+        studio.home()
+        studio.accept([source],explicit:true)
+        studio.create()
+        await studio.task?.value
+        guard !Writer.available, studio.page == .script, studio.script.notice.contains("Guided reading"),
+              studio.script.notice.contains("Apple Intelligence is unavailable") else {
+            throw FolioError(studio.problem ?? "Explain missing writing assets before local recording")
+        }
+        studio.script.title = "Sediment at the river mouth"
+        studio.render()
+        await studio.task?.value
+        studio.deck.stop()
+        guard let episode = Studio().library.first(where:{ $0.matchesSearch("SEDIMENT AT THE") }),
+              episode.finished, episode.spent == 0, localClips > 0, keyChecks == 0, providerCalls == 0 else {
+            throw FolioError(studio.problem ?? "Local recording or offline search failed")
+        }
+        let export = FolioPaths.root.appendingPathComponent("Delta.mp3")
+        try await CoverExport.write(episode,audio:true,to:export)
+        try studio.deck.load(export,title:episode.draft.title)
+        guard studio.deck.duration > 0 else { throw FolioError("Offline export did not open") }
+        studio.deck.stop()
+        studio.home()
+        print("PASS offline import, guided reading, local fixture audio, search and playable export without key access or provider calls")
     }
 
     static func verifyClaimReview() async throws {

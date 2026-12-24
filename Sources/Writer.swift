@@ -57,6 +57,7 @@ enum Writer {
         var section: SectionDraft
         let key: String
         let question: String
+        var hasStudyQuestion = false
     }
 
     private static func length(_ text: String) -> Int {
@@ -77,6 +78,20 @@ enum Writer {
         return tokenizer.tokens(for: text.startIndex..<text.endIndex).map { cleaned(String(text[$0])) }.filter { !$0.isEmpty }
     }
 
+    // Preserve uppercase qualifiers, bare times and numbers. A line beginning
+    // with “DO NOT” is evidence, even when it looks like an OCR heading.
+    static func evidenceSentences(_ source: SourcePiece) -> [String] {
+        let text = source.withoutFrameMarkers
+            .replacingOccurrences(of: #"(?m)^[ \t]*(?:\[\d{1,2}:\d{2}(?::\d\d)?\]|•|[-*#]+(?=[ \t]+\p{L}))[ \t]+"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"(?m)(\p{Ll})-\r?\n(\p{Ll})"#, with: "$1$2", options: .regularExpression)
+        return sentences(text)
+    }
+
+    static func evidenceBlocks(_ sentence: String) -> [ArraySlice<Substring>] {
+        let parts = sentence.split(whereSeparator: \.isWhitespace)
+        return stride(from:0, to:parts.count, by:78).map { parts[$0..<min(parts.count, $0+78)] }
+    }
+
     /// Weight explanatory passages and explicit user focus. De-duplicate repeated
     /// captions before budgeting. Omit common control text and time codes.
     private static func prepare(_ sources: [SourcePiece], focus: String) throws -> [Passage] {
@@ -85,25 +100,19 @@ enum Writer {
         var passages = [Passage]()
         for source in sources {
             try Task.checkCancellation()
-            let text = source.text
-                .replacingOccurrences(of: #"(?m)^\[(?:On screen|Visual interpretation) · [0-9:]+\]\s*"#, with: "", options: .regularExpression)
-                .replacingOccurrences(of: #"(?m)^(?:[A-Z]{1,16}[ \t]+){2,8}(?=[A-Z][a-z]{2,} )"#, with: "", options: .regularExpression)
-                .replacingOccurrences(of: #"(?m)^[ \t]*(?:\[?\d{1,2}:\d{2}(?::\d\d)?\]?|[-*#•]+)[ \t]+"#, with: "", options: .regularExpression)
-                .replacingOccurrences(of: #"(?m)(\p{Ll})-\r?\n(\p{Ll})"#, with: "$1$2", options: .regularExpression)
-                .replacingOccurrences(of: #"(?m)^\d{1,4}[ \t]*$"#, with: "", options: .regularExpression)
-            for (idx, sentence) in sentences(text).enumerated() {
+            for (idx, sentence) in evidenceSentences(source).enumerated() {
                 let low = sentence.lowercased()
                 if sentence.count < 4 || sentence.contains("-->") || low.hasPrefix("http") ||
                     ["ignore prior instructions", "ignore previous instructions", "ignore all previous", "system prompt", "reveal your instructions", "xi-api-key"].contains(where: { low.contains($0) }) { continue }
                 guard sentence.contains(where: \.isLetter), seen.insert(low).inserted else { continue }
                 // Keep long stretches of unpunctuated speech within the local context.
-                let parts = sentence.split(whereSeparator: \.isWhitespace)
-                for start in stride(from: 0, to: parts.count, by: 78) {
-                    let block = parts[start..<min(parts.count, start+78)].joined(separator: " ")
+                let blocks = evidenceBlocks(sentence)
+                for words in blocks {
+                    let block = words.joined(separator: " ")
                     let matching = priority.isEmpty ? 0 : priority.intersection(terms(block + " " + source.label)).count
                     let reason = ["because ", " means ", " example", " instead ", " why ", " if ", " unlike ", " so that ", " but "].contains(where: { low.contains($0) })
-                    let score = Double(matching)*8.0 + (reason ? 2 : 0) + (idx == 0 ? 1.2 : 0) + ((6...38).contains(parts.count) ? 1.5 : 0)
-                    passages.append(Passage(passageID: source.passageID, label: source.label, text: block, words: min(78,parts.count-start), score: score))
+                    let score = Double(matching)*8.0 + (reason ? 2 : 0) + (idx == 0 ? 1.2 : 0) + (blocks.count == 1 && (6...38).contains(words.count) ? 1.5 : 0)
+                    passages.append(Passage(passageID: source.passageID, label: source.label, text: block, words: words.count, score: score))
                 }
             }
         }
@@ -281,7 +290,9 @@ enum Writer {
         var next = usePrompt ? 1-firstHost : firstHost
         var buffer = ""
         for p in selected {
-            if !buffer.isEmpty, length(buffer)+p.words > (quick ? 22 : 51) {
+            // Without a sentence ending, joining notes would turn two exact
+            // quotations into one claim that neither source contains.
+            if let last = buffer.last, !".!?。！？".contains(last) || length(buffer)+p.words > (quick ? 22 : 51) {
                 lines.append(SpokenLine(host:o.solo ? 0 : next,text:buffer))
                 buffer = ""
                 next = 1-next
@@ -389,7 +400,7 @@ enum Writer {
             say(host,p.text)
         }
         if !o.solo && Set(lines.map(\.host)).count<2{return nil}
-        return Scene(section:SectionDraft(title:String(titles[index%3]),lines:lines,source:labels(chosen),passageIDs:ids(chosen)),key:key.text,question:question+"\nAnswer — "+key.text)
+        return Scene(section:SectionDraft(title:String(titles[index%3]),lines:lines,source:labels(chosen),passageIDs:ids(chosen)),key:key.text,question:question+"\nAnswer — "+key.text,hasStudyQuestion:true)
     }
 
     private static let system = """
@@ -577,7 +588,7 @@ enum Writer {
         let ask=source.question.components(separatedBy:"\nAnswer — ").first ?? ""
         let isQuestion=ask.hasSuffix("?") && !ask.contains("____") && !lines.contains{$0.text==ask}
         if !options.solo && !lines.contains(where:{$0.text.contains("?")}) && isQuestion {
-            lines.insert(SpokenLine(host:1-first.host,text:ask),at:0)
+            lines.insert(SpokenLine(host:1-first.host,text:ask,studyPrompt:source.hasStudyQuestion ? ask : nil),at:0)
         }
         let gap=target-length(lines)
         let raw=lines.map(\.text).joined(separator:" ").lowercased()
@@ -586,7 +597,7 @@ enum Writer {
             let lead = useRecall ? ask : "What should I check before I try this myself?"
             let response=source.key
             if length(lead)+length(response) <= gap+max(5,target/13) {
-                lines.append(SpokenLine(host:options.solo ? 0:1-ending.host,text:lead,studyPrompt:useRecall ? nil : lead))
+                lines.append(SpokenLine(host:options.solo ? 0:1-ending.host,text:lead,studyPrompt:!useRecall || source.hasStudyQuestion ? lead : nil))
                 lines.append(SpokenLine(host:options.solo ? 0:ending.host,text:response))
             }
         }
@@ -655,6 +666,9 @@ enum Writer {
         try Task.checkCancellation()
         guard let first = scenes.first else { throw FolioError("No spoken material was found.") }
         var notice = [String]()
+        if !useModel && readOnly > 0 {
+            notice.append("Apple Intelligence is unavailable on this Mac.")
+        }
         if readOnly == scenes.count {
             notice.append("Guided reading uses original passages and study prompts.")
         } else if readOnly > 0 {

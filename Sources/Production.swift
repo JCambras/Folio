@@ -533,6 +533,7 @@ struct ClaimReview {
         let id: UUID
         let excerpt: String
         let statement: String
+        let isQuestion: Bool
         func approval(_ reading: SpokenLine.Review.Reading) -> SpokenLine.Review {
             .init(statement:statement, passageID:id, excerpt:excerpt, reading:reading)
         }
@@ -573,6 +574,22 @@ struct ClaimReview {
         return alternative
     }
 
+    // A follow-up can share just one topic with its answer. Only suggest a
+    // passage for explicit review. Never infer support from punctuation alone.
+    private static func questionTopics(_ statement: String) -> Set<String> {
+        guard statement.hasSuffix("?"), !statement.contains(where: \.isNumber) else { return [] }
+        let words = statement.lowercased().split { !$0.isLetter }
+        guard let first = words.drop(while: { $0 == "so" || $0 == "and" }).first,
+              ["how", "why", "what", "when", "where", "which", "who"].contains(String(first)) else { return [] }
+        let quantities: Set<Substring> = ["zero","one","two","three","four","five","six","seven","eight","nine",
+            "ten","eleven","twelve","thirteen","fourteen","fifteen","sixteen","seventeen","eighteen","nineteen",
+            "twenty","thirty","forty","fifty","sixty","seventy","eighty","ninety","hundred","thousand","million","billion",
+            "trillion","half","third","quarter","double","twice","dozen"]
+        guard quantities.isDisjoint(with:words) else { return [] }
+        return terms(statement).subtracting(["what","when","where","which","much","many","does","that","this",
+            "from","with","were","will","would","should","could","have","been","about","after","before","there","they"])
+    }
+
     private static func sentences(_ text: String) -> [String] {
         let tokenizer = NLTokenizer(unit: .sentence)
         tokenizer.string = text
@@ -588,7 +605,12 @@ struct ClaimReview {
             ? pieces : section.references(in: pieces)
         var passages = [String:[SourcePiece]]()
         for piece in evidence where !piece.isGap {
-            for sentence in Set(sentences(piece.text)) {
+            var excerpts = Set(Writer.evidenceSentences(piece))
+            for sentence in Array(excerpts) {
+                let blocks = Writer.evidenceBlocks(sentence)
+                if blocks.count > 1 { excerpts.formUnion(blocks.map { $0.joined(separator:" ") }) }
+            }
+            for sentence in excerpts {
                 passages[sentence, default: []].append(piece)
             }
         }
@@ -621,15 +643,25 @@ struct ClaimReview {
                 }
                 let words = terms(statement)
                 let numbers = figures(statement)
+                let topics = questionTopics(statement)
                 var pending = ClaimReview(statement:statement, kind:.unsupported, support:nil)
                 for excerpt in passages.keys.sorted() {
-                    guard words.intersection(terms(excerpt)).count >= 2,
-                          numbers.isEmpty || numbers == figures(excerpt) else { continue }
+                    let sourceTerms = terms(excerpt)
+                    let question = !topics.isDisjoint(with:sourceTerms)
+                    let factual = words.intersection(sourceTerms).count >= 2 &&
+                        (numbers.isEmpty || numbers == figures(excerpt))
+                    guard question || factual else { continue }
                     for piece in passages[excerpt] ?? [] {
                         guard let id = piece.passageID else { continue }
-                        let candidate = Candidate(piece:piece,id:id,excerpt:excerpt,statement:statement)
+                        let candidate = Candidate(piece:piece,id:id,excerpt:excerpt,statement:statement,isQuestion:question)
                         for review in line.reviews ?? [] where review == candidate.approval(review.reading) {
-                            let kind: Kind = review.reading == .paraphrase ? .paraphrase : .interpretation
+                            let kind: Kind
+                            switch review.reading {
+                            case .commentary where question: kind = .commentary
+                            case .paraphrase where factual: kind = .paraphrase
+                            case .interpretation where factual: kind = .interpretation
+                            default: continue
+                            }
                             return ClaimReview(statement:statement, kind:kind, support:piece, excerpt:excerpt)
                         }
                         pending.candidates.append(candidate)
