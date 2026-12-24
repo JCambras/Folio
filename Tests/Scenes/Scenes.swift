@@ -63,6 +63,7 @@ enum SceneChecks {
         try await verifyInterruptedBrief()
         try await verifyProducerPlan()
         try await verifyAskImport()
+        try await verifyClaimReview()
         try await verifyLongEpisode()
         try await verifyDeeper(demo)
         try await verifyPDFCoverage()
@@ -527,12 +528,93 @@ enum SceneChecks {
         resumed.create()
         await resumed.task?.value
         let lines = resumed.script.sections.flatMap { $0.lines.map(\.text) }
+        if let episode = resumed.current, let opening = resumed.script.sections.first {
+            let claims = ClaimReview.review(opening, in:episode.pieces)
+            guard claims.first?.first?.kind == .commentary, claims.dropFirst().first?.first?.kind == .unsupported
+            else { throw FolioError("An opening question is commentary, but a thesis needs evidence") }
+        }
         guard resumed.problem == nil, resumed.page == .script, lines.first == studio.question,
               lines.dropFirst().first == studio.episodePlan.thesis, lines.last == studio.episodePlan.conclusion else {
             throw FolioError("The edited plan did not reach the local script")
         }
         resumed.home()
         print("PASS Producer plan survives switching and interrupted import and reaches the editable script")
+    }
+
+    static func verifyClaimReview() async throws {
+        var episode = Episode.demo
+        episode.sample = false
+        let north = SourcePiece(label:"page.jpg", text:"The northern station counted 14 birds.")
+        let south = SourcePiece(label:"page.jpg", text:"The southern station counted 21 birds.")
+        episode.pieces = [north,south]
+        episode.options.persona = "The southern station counted 99 birds."
+        episode.draft.sections = [SectionDraft(title:"Survey", lines:[
+            .init(host:0,text:south.text + " " + episode.options.persona)
+        ], source:"page.jpg", passageIDs:[north.passageID!,south.passageID!])]
+        try episode.save()
+        let studio = Studio()
+        studio.pick(episode)
+        var requests = 0
+        studio.recordBlock = { _,_,_ in requests += 1; throw CancellationError() }
+        studio.render(preview:true)
+        await studio.task?.value
+        guard requests == 0, studio.problem?.contains("99 birds") == true, studio.current?.spent == 0
+        else { throw FolioError("A style-only number must block preview before a request") }
+        studio.problem = nil
+        studio.script.sections[0].lines[0].text = south.text
+        studio.render()
+        await studio.task?.value
+        guard requests == 1 else { throw FolioError("Correcting the claim should allow recording") }
+        var section = studio.script.sections[0]
+        let claims = ClaimReview.review(section, in:episode.pieces)
+        guard claims.first?.first?.support?.passageID == south.passageID else {
+            throw FolioError("A quotation should lead to the exact page, even with identical labels")
+        }
+        section.lines[0].text = "The southern station saw 21 birds."
+        let pending = ClaimReview.review(section, in:episode.pieces)[0][0]
+        guard pending.kind == .unsupported, pending.candidates.map(\.piece) == [south] else {
+            throw FolioError("Similar wording must require a passage check before narration")
+        }
+        section.lines[0].reviews = [pending.candidates[0].approval(.paraphrase)]
+        let saved = try JSONDecoder().decode(SectionDraft.self, from:JSONEncoder().encode(section))
+        guard ClaimReview.review(saved, in:episode.pieces)[0][0].kind == .paraphrase else {
+            throw FolioError("Review should survive reopening")
+        }
+        section.lines[0].text = "The southern station saw 14 birds."
+        guard ClaimReview.review(section, in:episode.pieces)[0][0].kind == .unsupported else {
+            throw FolioError("An edit must invalidate the previous review")
+        }
+        let prompt = "What would you check? Where would you start? The station closed early. Did it count 99 birds?"
+        section.lines = [SpokenLine(host:0,text:prompt,studyPrompt:prompt)]
+        guard ClaimReview.review(section, in:episode.pieces).first?.map(\.kind)
+                == [.commentary, .commentary, .unsupported, .unsupported] else {
+            throw FolioError("Review each sentence of a study prompt without exempting claims or figures")
+        }
+        let report = SourcePiece(label:"Tank report",text:"""
+            The pressure inside the tank fell during the inspection because water escaped through the damaged seal.
+            The inspector found a narrow crack along the joint after opening the outer housing.
+            A technician replaced the seal and tested the joint again while the inspector watched for leaks.
+            """)
+        var options = episode.options
+        options.seconds = 45
+        options.persona = ""
+        options.cast = nil
+        for style in ["Story", "Conversation"] {
+            options.style = style
+            let draft = try await Writer.draft(sources:[report],options:options,after:[],model:{ _,_,_,_ in "" }) { _ in }
+            guard let opening = draft.sections.first?.lines.first, opening.studyPrompt == opening.text,
+                  let chapter = draft.sections.first else {
+                throw FolioError("Expected an annotated opening question for guided reading")
+            }
+            let reviewed = ClaimReview.review(chapter, in:[report])
+            guard reviewed.first?.first?.kind == .commentary,
+                  !reviewed.flatMap({ $0 }).contains(where:{ $0.kind == .unsupported }) else {
+                throw FolioError("The guided question and original evidence must pass source review")
+            }
+        }
+        try FileManager.default.removeItem(at:episode.dir)
+        print("PASS unsupported style-only figure blocks preview until corrected")
+        print("PASS guided reading and multi-question prompts distinguish commentary from unverified claims")
     }
 
     static func verifyPreferencesAfterImport() async throws {
@@ -762,7 +844,9 @@ enum SceneChecks {
         let last = SourcePiece(label:"Item 3 · page.jpg", text:"", sourceOrder:2)
         original.pieces[0].text = "Some restaurants divide the bill equally among all the diners at a table."
         original.pieces[0].sourceOrder = 1
-        let plan = EpisodePlan(thesis:"Consider the dinner bill.", conclusion:"Read the receipt.")
+        // Keep the plan supported so the preview reaches the paid approval check.
+        let plan = EpisodePlan(thesis:"A tip is an extra payment for the server.",
+                               conclusion:original.pieces[0].text)
         original.options.episodePlan = plan
         original.options.focus = "How do we split the bill?"
         original.gaps = [first, last]
@@ -773,7 +857,7 @@ enum SceneChecks {
         studio.pick(studio.library.first { $0.id == original.id }!)
         var requests = 0
         studio.recordBlock = { _,_,_ in requests += 1; throw CancellationError() }
-        let text = "A tip is an extra payment for the server. Some restaurants add it automatically for groups of six or more."
+        let text = plan.thesis + " Some restaurants add it automatically for groups of six or more."
         studio.repairGap(first.passageID!, text:text)
         studio.stop()
         await studio.task?.value

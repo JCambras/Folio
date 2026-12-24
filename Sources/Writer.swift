@@ -266,19 +266,18 @@ enum Writer {
         }
         var question = prompts[index%prompts.count]
         let direct = selected.first.flatMap { $0.text.contains(" because ") && $0.words < 38 && $0.words > 8 ? $0 : nil }
-        if let direct, let cut = direct.text.range(of:" because "), !skeptic {
-            let claim = String(direct.text[..<cut.lowerBound])
-            if (3...17).contains(length(claim)) { question = claim + ". What explains that?" }
+        if direct != nil && !skeptic {
+            question = "What cause and effect should we listen for here?"
         }
         if !heard.isEmpty && (index == 0 || direct == nil) { question = harderQuestion(term,heard.count+index) }
-        else if story && index == 0 { question = "Picture the moment you have to explain \(term) to someone else. What comes first?" }
+        else if story && index == 0 { question = "When you picture explaining \(term) to someone else, what comes first?" }
         let firstHost = o.solo ? 0 : (bAsks ? 1 : index%2)
         if heard.isEmpty, let host = o.cast?.speaker(firstHost) {
             question = host.question(about:term)
         }
         let usePrompt = target >= 30 && length(body) > 14 && selected.first?.text.last != "?"
         var lines = [SpokenLine]()
-        if usePrompt { lines.append(SpokenLine(host:firstHost,text:question)) }
+        if usePrompt { lines.append(SpokenLine(host:firstHost,text:question,studyPrompt:question)) }
         var next = usePrompt ? 1-firstHost : firstHost
         var buffer = ""
         for p in selected {
@@ -323,7 +322,8 @@ enum Writer {
         let speakers = o.solo ? [0] : [1-role,role]
         var prompts = speakers.compactMap { speaker -> SpokenLine? in
             guard let host = o.cast?.speaker(speaker) else { return nil }
-            return SpokenLine(host:speaker,text:host.calculationQuestion)
+            let question = host.calculationQuestion
+            return SpokenLine(host:speaker,text:question,studyPrompt:question)
         }
         let evidenceBudget = flexible - length(prompts)
         let ask=percent ? ["A percentage of what, exactly?","Which amount are we taking a percentage of?","What’s the starting value this time?"][index%3] :
@@ -376,6 +376,7 @@ enum Writer {
                 let prompt = o.cast?.speaker(asking)?.question(about:subject) ?? fallback
                 if used+length(prompt)<=flexible && !p.text.hasSuffix("?") && !chosen[j-1].text.hasSuffix("?") {
                     say(1-(lines.last?.host ?? role),prompt)
+                    lines[lines.count-1].studyPrompt = prompt
                     used+=length(prompt)
                 }
                 inserted=true
@@ -573,10 +574,11 @@ enum Writer {
         let gap=target-length(lines)
         let raw=lines.map(\.text).joined(separator:" ").lowercased()
         if gap>=14 && words<target && last && !raw.contains(source.key.lowercased()) {
-            let lead=isQuestion && !raw.contains(ask.lowercased()) ? ask:"What should I check before I try this myself?"
+            let useRecall = isQuestion && !raw.contains(ask.lowercased())
+            let lead = useRecall ? ask : "What should I check before I try this myself?"
             let response=source.key
             if length(lead)+length(response) <= gap+max(5,target/13) {
-                lines.append(SpokenLine(host:options.solo ? 0:1-ending.host,text:lead))
+                lines.append(SpokenLine(host:options.solo ? 0:1-ending.host,text:lead,studyPrompt:useRecall ? nil : lead))
                 lines.append(SpokenLine(host:options.solo ? 0:ending.host,text:response))
             }
         }
@@ -632,7 +634,8 @@ enum Writer {
             var scene = generated.map{tighten($0,target:wanted,options:options,last:index+1==buckets.count)} ?? reading(bucket,target:wanted,index:index,options:options,after:heard)
             if index == 0, !heard.isEmpty, let first = scene.section.lines.first, !first.text.contains("?") {
                 let term = topics(bucket.map(\.text).joined(separator:" ")).first ?? "this"
-                scene.section.lines.insert(SpokenLine(host:options.solo ? 0 : 1-first.host,text:harderQuestion(term,heard.count)),at:0)
+                let prompt = harderQuestion(term,heard.count)
+                scene.section.lines.insert(SpokenLine(host:options.solo ? 0 : 1-first.host,text:prompt,studyPrompt:prompt),at:0)
             }
             if heard.contains(where: { $0.title==scene.section.title }) { scene.section.title += " · a closer look" }
             if scenes.contains(where: { $0.section.title==scene.section.title }) {

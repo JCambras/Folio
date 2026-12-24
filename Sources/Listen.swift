@@ -172,11 +172,58 @@ struct ScriptPage:View{
         }.padding(28)
     }
 }
+private struct StatementEvidence: View {
+    let claim: ClaimReview
+    @Binding var line: SpokenLine
+
+    private func sourceName(_ piece: SourcePiece) -> String {
+        guard let id = piece.passageID else { return piece.label }
+        return piece.label + " · " + String(id.uuidString.prefix(8))
+    }
+
+    private func confirm(_ decision: SpokenLine.Review) {
+        line.reviews = (line.reviews ?? []).filter { $0.statement != decision.statement } + [decision]
+    }
+
+    var body: some View {
+        DisclosureGroup {
+            VStack(alignment:.leading,spacing:6) {
+                if let piece = claim.support {
+                    Text(sourceName(piece)).bold()
+                    Text(claim.excerpt ?? claim.statement).textSelection(.enabled)
+                    if claim.excerpt != nil {
+                        Button("Withdraw confirmation") {
+                            line.reviews?.removeAll { $0.statement == claim.statement }
+                        }
+                    }
+                } else if claim.kind == .unsupported {
+                    Text("Edit or remove this statement before recording. Only confirm a passage if it supports the entire statement.")
+                    ForEach(claim.candidates.indices,id:\.self) { index in
+                        let match = claim.candidates[index]
+                        Text(sourceName(match.piece)).bold()
+                        Text(match.excerpt).textSelection(.enabled)
+                        HStack {
+                            Button("Confirm paraphrase") { confirm(match.approval(.paraphrase)) }
+                            Button("Confirm interpretation") { confirm(match.approval(.interpretation)) }
+                        }
+                    }
+                } else {
+                    Text("Opening question or guided reading prompt")
+                }
+            }.frame(maxWidth:.infinity,alignment:.leading)
+        } label: {
+            Text(claim.kind.rawValue + " · " + claim.statement)
+                .lineLimit(1).foregroundColor(claim.kind == .unsupported ? .orange : .secondary)
+        }.font(.caption)
+    }
+}
+
 struct SceneForm:View{
     @ObservedObject var vm:Studio
     @Binding var s:SectionDraft
     let opt:WriteOptions
     var body:some View{
+        let checks = ClaimReview.review(s, in:vm.current?.pieces ?? [])
         VStack(spacing:10){
             TextField("Chapter title",text:$s.title).textFieldStyle(.plain).font(.system(size:19,weight:.semibold,design:.serif))
             Button{vm.aboutSource(s)}label:{HStack{Image(systemName:"text.book.closed");Text(s.source).lineLimit(1).truncationMode(.middle);Spacer();Image(systemName:"arrow.up.right")}}.buttonStyle(.plain).foregroundStyle(.secondary)
@@ -187,7 +234,12 @@ struct SceneForm:View{
                             if !opt.solo{
                                 Picker("Host",selection:$s.lines[i].host){Text(opt.hostA).tag(0);Text(opt.hostB).tag(1)}.labelsHidden().frame(width:92).controlSize(.small)
                             }
-                            TextField("Spoken dialogue",text:$s.lines[i].text,axis:.vertical).textFieldStyle(.plain).font(.system(size:15)).lineLimit(1...).fixedSize(horizontal:false,vertical:true)
+                            VStack(alignment:.leading,spacing:6) {
+                                TextField("Spoken dialogue",text:$s.lines[i].text,axis:.vertical).textFieldStyle(.plain).font(.system(size:15)).lineLimit(1...).fixedSize(horizontal:false,vertical:true)
+                                ForEach(checks[i].indices,id:\.self) { row in
+                                    StatementEvidence(claim:checks[i][row],line:$s.lines[i])
+                                }
+                            }
                             Menu{
                                 Button("Insert line below"){s.lines.insert(.init(host:opt.solo ? 0:1-s.lines[i].host,text:""),at:i+1)}
                                 Button("Remove line",role:.destructive){s.lines.remove(at:i)}.disabled(s.lines.count==1)
