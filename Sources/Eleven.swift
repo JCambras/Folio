@@ -125,24 +125,39 @@ enum Eleven {
     }
 
     private static func request(_ path: String, key: String, query: [URLQueryItem]) throws -> URLRequest {
-        guard !key.isEmpty, key.utf8.count <= 1024, key.utf8.allSatisfy({ (33...126).contains($0) }) else {
-            throw FolioError("Paste the API key alone, with no quotes, spaces or line breaks.")
-        }
+        try authenticated(destination(path, query:query), key:key)
+    }
+
+    private static func destination(_ path:String, query:[URLQueryItem]) throws -> URL {
         var components = URLComponents()
         components.scheme = "https"
         components.host = "api.elevenlabs.io"
         components.path = path
         components.queryItems = query
         guard let url = components.url else { throw FolioError("Folio couldn’t prepare the request.") }
+        return url
+    }
+
+    private static func authenticated(_ url:URL, key:String) throws -> URLRequest {
+        guard !key.isEmpty, key.utf8.count <= 1024, key.utf8.allSatisfy({ (33...126).contains($0) }) else {
+            throw FolioError("Paste the API key alone, with no quotes, spaces or line breaks.")
+        }
         var req = URLRequest(url: url)
         req.setValue(key, forHTTPHeaderField: "xi-api-key")
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         return req
     }
 
-    // Kept pure for offline contract tests. The caller controls segmentation,
-    // approval, cache reuse and reconciliation of uncertain paid requests.
-    static func speechRequest(_ lines: [SpokenLine], voiceA: String, voiceB: String, solo: Bool, key: String) throws -> URLRequest {
+    // Only the outbound URL and JSON cross the disclosure boundary.
+    struct SpeechPreview {
+        let destination: URL
+        let body: Data
+        var display: String {
+            "POST " + destination.absoluteString + "\n" + String(decoding:body,as:UTF8.self)
+        }
+    }
+
+    static func speechPreview(_ lines:[SpokenLine], voiceA:String, voiceB:String, solo:Bool) throws -> SpeechPreview {
         let turns = lines.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         guard !turns.isEmpty else { throw FolioError("This section has no spoken text. Edit it before recording.") }
         guard validID(voiceA), solo || validID(voiceB) else {
@@ -152,17 +167,25 @@ enum Eleven {
         guard estimatedCredits(turns, solo: solo) <= (solo ? 10_000 : dialogueLimit) else {
             throw FolioError("This exchange is too long for one request. Split the section at a sentence break.")
         }
-        var req = try request(solo ? "/v1/text-to-speech/" + voiceA : "/v1/text-to-dialogue",
-                              key: key, query: [URLQueryItem(name:"output_format",value:"mp3_44100_128")])
+        let url = try destination(solo ? "/v1/text-to-speech/" + voiceA : "/v1/text-to-dialogue",
+                                  query:[URLQueryItem(name:"output_format",value:"mp3_44100_128")])
+        var payload: [String:Any] = ["model_id":model]
+        if solo {
+            payload["text"] = turns.map(\.text).joined(separator:"\n")
+        } else {
+            payload["inputs"] = turns.map { ["text":$0.text, "voice_id":$0.host == 0 ? voiceA : voiceB] }
+        }
+        let body = try JSONSerialization.data(withJSONObject:payload,options:[.sortedKeys,.prettyPrinted,.withoutEscapingSlashes])
+        return SpeechPreview(destination:url,body:body)
+    }
+
+    static func speechRequest(_ lines: [SpokenLine], voiceA: String, voiceB: String, solo: Bool, key: String) throws -> URLRequest {
+        let preview = try speechPreview(lines,voiceA:voiceA,voiceB:voiceB,solo:solo)
+        var req = try authenticated(preview.destination,key:key)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("audio/mpeg", forHTTPHeaderField: "Accept")
-        if solo {
-            req.httpBody = try JSONEncoder().encode(["model_id":model, "text":turns.map(\.text).joined(separator:"\n")])
-        } else {
-            let inputs = turns.map { ["text":$0.text, "voice_id":$0.host == 0 ? voiceA : voiceB] }
-            req.httpBody = try JSONSerialization.data(withJSONObject: ["model_id":model,"inputs":inputs])
-        }
+        req.httpBody = preview.body
         return req
     }
 
@@ -326,12 +349,12 @@ struct VoiceSettings: View {
     private var localPanel: some View {
         VStack(alignment:.leading,spacing:18) {
             Image(systemName:"waveform.circle.fill").font(.system(size:48)).foregroundStyle(vermilion).accessibilityHidden(true)
-            Text("Ready to record locally").font(.system(size:24,weight:.medium,design:.serif))
+            Text("Offline narration").font(.system(size:24,weight:.medium,design:.serif))
             Text("Use the speech voices installed on this Mac. No key or voice credits are needed. Your episode script stays here.")
                 .fixedSize(horizontal:false,vertical:true)
             Divider()
-            Text(connected ? "Your ElevenLabs key is saved in Keychain. Switch back whenever you want." :
-                    "Prefer studio voices? Connect your ElevenLabs account and pick a different voice for each host.")
+            Text(connected ? "Your ElevenLabs key is saved in Keychain. ElevenLabs requires an internet connection." :
+                    "ElevenLabs needs an internet connection and an API key.")
                 .foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
             Button(connected ? "Use ElevenLabs" : "Connect ElevenLabs") { selectProvider(true) }
                 .buttonStyle(.bordered).controlSize(.large)
@@ -459,7 +482,7 @@ struct VoiceSettings: View {
                     }
                 Text("credits").foregroundStyle(.secondary)
             }
-            Text(cap > 0 ? "Approve up to \(cap.formatted()) estimated credits per episode automatically. Enter 0 to ask every time." :
+            Text(cap > 0 ? "Pause if the episode would exceed \(cap.formatted()) estimated credits. Enter 0 to ask every time without a limit." :
                     "Ask before each paid recording. Enter a limit above zero to approve smaller estimates automatically.")
                 .font(.callout).fixedSize(horizontal:false,vertical:true)
             Text("We estimate one credit per character, including the short delivery notes Folio adds for expression. Your plan’s actual charge may vary. Set a hard key quota in ElevenLabs for a firm limit.")
