@@ -163,6 +163,57 @@ private struct PReference: Identifiable {
     }
 }
 
+private extension OriginalHost {
+    var direction: String {
+        switch self {
+        case .eleanor: return "Trace change over time. Set the historical context before asking what changed and why."
+        case .marcus: return "Challenge one hidden assumption. Concede the point when the evidence holds up."
+        case .sophie: return "Interview your partner. Pick up a word from the answer and ask a precise follow-up."
+        case .james: return "Use understated British humour. Let a dry observation land before explaining the catch."
+        case .maya: return "Explain the science. Predict what a test would show, then unpack the mechanism."
+        case .jack: return "Think like a business operator. Weigh the practical cost of a decision against the benefit."
+        case .olivia: return "Tell the story as a sequence of choices. Pause just before the turning point."
+        case .theo: return "Explore the philosophical question. Define a slippery term and test where its meaning breaks down."
+        case .grace: return "Teach patiently. Break the idea into small steps and give the listener time to try one."
+        case .finn: return "Notice an odd detail. Try a playful, unexpected comparison and point out its limits."
+        }
+    }
+
+    var bicycle: (question: String, explanation: String) {
+        switch self {
+        case .eleanor: return ("Which price came first?", "Trace the two dates. The new tag reads a hundred and twenty dollars.")
+        case .marcus: return ("Are we assuming the two percentages have the same base?", "Check that assumption. The discount starts at a hundred and twenty dollars.")
+        case .sophie: return ("You said twenty percent off. Off which price?", "It went up to a hundred and twenty dollars. What happens next?")
+        case .james: return ("A triumph of shopkeeping, presumably?", "The price has crept up to a very modest hundred and twenty dollars.")
+        case .maya: return ("What would we predict if the base changed?", "Change the base to a hundred and twenty dollars and the size of a fifth changes too.")
+        case .jack: return ("What do I put in the budget?", "The seller is discounting a hundred and twenty dollars. Check the margin on that.")
+        case .olivia: return ("What did the shopper see at the till?", "The cashier turns the tag over. A hundred and twenty dollars, before the discount.")
+        case .theo: return ("What does it mean to reverse a change?", "The starting point is different now. A hundred and twenty dollars replaces a hundred.")
+        case .grace: return ("Can we pause and work out the first step?", "Add twenty to a hundred. Take a moment. Now we have a hundred and twenty dollars.")
+        case .finn: return ("Did the discount grow while the bike stood still?", "That price tag ate twenty dollars. Now it weighs in at a hundred and twenty.")
+        }
+    }
+}
+
+private enum PRelationship: String, Codable, CaseIterable {
+    case mentor = "Mentor and student", skeptic = "Expert and skeptic", equals = "Equals"
+    case rivals = "Rivals", opposing = "Opposing views", story = "Storyteller and observer"
+    case comedy = "Comedian and straight man", custom = "Custom"
+
+    var direction: String {
+        switch self {
+        case .mentor: return "A offers a clue. Let B predict the next step and ask for help if needed."
+        case .skeptic: return "A explains a claim. B probes its limits and acknowledges strong evidence."
+        case .equals: return "Trade questions as peers. Each builds on a specific detail from the last answer."
+        case .rivals: return "Compete to explain the point more clearly. Credit the stronger explanation."
+        case .opposing: return "Compare two defensible readings. A and B should agree where the evidence rules one out."
+        case .story: return "A sets the scene. B interrupts at a turning point to notice a detail and revisit it later."
+        case .comedy: return "A makes a playful comparison. B gives a literal reply and brings the idea back into focus."
+        case .custom: return "Describe how A and B should respond to each other."
+        }
+    }
+}
+
 private struct PRecipe: Codable, Hashable, Identifiable {
     var id = UUID()
     var title="The Second Question", a="Ellis", b="June"
@@ -171,19 +222,44 @@ private struct PRecipe: Codable, Hashable, Identifiable {
     var teaching="Test one everyday example and explain its limits.", ending="Return to the opening puzzle"
     var direction="", evidence="", notes=""
     var chemistry:String?
+    var relationship: PRelationship?
+    var customHandoff: String?
+    var first: OriginalHost?
+    var second: OriginalHost?
+    var voiceA: String?
+    var voiceB: String?
+    var voices: MacVoices? {
+        voiceA == nil && voiceB == nil ? nil : MacVoices(a:voiceA,b:voiceB)
+    }
+    mutating func choose(_ host: OriginalHost?, first isFirst: Bool) {
+        if isFirst {
+            first = host
+            if let host { a = host.rawValue }
+        } else {
+            second = host
+            if let host { b = host.rawValue }
+        }
+    }
+
     var handoff:String {
+        if relationship == .custom, let text = customHandoff?.pTrim, !text.isEmpty {
+            return String(text.prefix(180))
+        }
+        if let relationship, relationship != .custom { return relationship.direction }
         if let chemistry = chemistry {return chemistry}
+        if first != nil || second != nil { return "Build on the last answer. Disagree only where the evidence warrants it." }
         if [r1,r2].contains(.skeptic) {return "Challenge a rule with an exception and refine it together. Switch roles after the key insight."}
         if [r1,r2].contains(.storyteller) {return "Hand over at a decision. Let the listener guess before the other host voices the consequence."}
         return "Ask one precise follow-up when something sounds vague. Have the other host work through it. Switch roles midway."
     }
     var profile:ShowProfile {
         let instructions=[
-            "A: \(r1.rawValue), B: \(r2.rawValue). Open with \(opening.rawValue.lowercased()). \(rhythm.rawValue). \(humor.rawValue).",
+            "A: \(first?.rawValue ?? r1.rawValue), B: \(second?.rawValue ?? r2.rawValue). Open with \(opening.rawValue.lowercased()). \(rhythm.rawValue). \(humor.rawValue).",
             String(direction.pTrim.prefix(220)),
-            "Host A. "+r1.brief, "Host B. "+r2.brief, handoff, teaching, ending+".", notes, evidence
+            "Host A. "+(first?.direction ?? r1.brief), "Host B. "+(second?.direction ?? r2.brief), handoff, teaching, ending+".", notes, evidence
         ].filter{!$0.isEmpty}.joined(separator:" ")
-        return ShowProfile(id:id,name:title.pTrim,hostA:a.pTrim,hostB:b.pTrim,instructions:instructions)
+        return ShowProfile(id:id,name:title.pTrim,hostA:a.pTrim,hostB:b.pTrim,instructions:instructions,
+                           cast:first == nil && second == nil && voices == nil ? nil : HostCast(first:first,second:second,voices:voices))
     }
     static let standard: PRecipe = {
         var s=PRecipe()
@@ -218,7 +294,7 @@ private struct PRecipe: Codable, Hashable, Identifiable {
             lead=alternate ? "A twenty percent increase followed by a twenty percent discount just saved you four dollars on a hundred-dollar bike."
                 : "Raise the price of a hundred-dollar bike by twenty percent, then cut it by twenty percent. You’ve just made the bike cheaper."
         }
-        let challenge:String
+        var challenge:String
         switch take.r2 {
         case .interviewer:challenge="What happens in between those two changes?"
         case .skeptic:challenge="I’d expect those to cancel out. Where’s the catch?"
@@ -227,7 +303,7 @@ private struct PRecipe: Codable, Hashable, Identifiable {
         case .investigator:challenge="What’s the price just before the discount?"
         case .pragmatist:challenge="I brought a hundred dollars. Am I leaving with change?"
         }
-        let reply:String
+        var reply:String
         switch take.r1 {
         case .interviewer:reply="They added twenty. That’s a hundred and twenty dollars. What’s a fifth of that?"
         case .skeptic:reply="Look closely. That discount comes off a hundred and twenty dollars. It’s a bigger slice."
@@ -236,6 +312,8 @@ private struct PRecipe: Codable, Hashable, Identifiable {
         case .investigator:reply="Check the new price. It’s a hundred and twenty dollars. That’s our starting point now."
         case .pragmatist:reply="Check the receipt. You’re getting the discount on a hundred and twenty dollars."
         }
+        if let first { reply = first.bicycle.explanation }
+        if let second { challenge = second.bicycle.question }
         let ending:String
         switch take.humor {
         case .dry:ending="The bike shop just bought me a coffee."
@@ -573,18 +651,21 @@ private struct PInlineTitle:View {
     private var synth:AVSpeechSynthesizer?
     private var queue:[AVSpeechUtterance]=[]
 
-    func play(_ lines:[String]) -> Bool {
+    func play(_ lines:[String], voices:MacVoices?) -> Bool {
         stop()
         let available=AVSpeechSynthesisVoice.speechVoices().filter{$0.language.hasPrefix("en")}
         guard let first=available.first(where:{$0.name=="Daniel"}) ?? available.first else {return false}
         let second=available.first(where:{$0.name=="Samantha" && $0.identifier != first.identifier})
             ?? available.first(where:{$0.identifier != first.identifier}) ?? first
+        let a = voices?.a.flatMap { id in available.first { $0.identifier == id } }
+        let b = voices?.b.flatMap { id in available.first { $0.identifier == id } }
+        if voices?.a != nil && a == nil || voices?.b != nil && b == nil { return false }
         let player=AVSpeechSynthesizer()
         synth=player
         player.delegate=self
         queue=lines.enumerated().map{ i, text in
             let u=AVSpeechUtterance(string:text)
-            u.voice=i.isMultiple(of:2) ? first:second
+            u.voice=i.isMultiple(of:2) ? (a ?? first):(b ?? second)
             u.rate=AVSpeechUtteranceDefaultSpeechRate
             u.postUtteranceDelay=0.13
             return u
@@ -651,6 +732,7 @@ struct PersonaStudio: View {
 
     @PersonaState private var ready=false
     @PersonaState private var demo=false
+    @PersonaState private var voices = [AVSpeechSynthesisVoice]()
 
     private var editing:Bool {saved.contains{$0.id==recipe.id}}
     private var isBusy:Bool {!working.isEmpty}
@@ -858,6 +940,8 @@ struct PersonaStudio: View {
             trait("Pace",symbol:"metronome",value:$recipe.rhythm)
             trait("Humor",symbol:"face.smiling",value:$recipe.humor)
         }
+        Text("Mac voices apply to auditions and local audio. ElevenLabs uses the choices in Voices.")
+            .font(.caption).foregroundStyle(Color.captionInk)
         sampleLine
         playButton
         HStack(spacing:16){
@@ -878,7 +962,18 @@ struct PersonaStudio: View {
     private var fineTune:some View {
         VStack(alignment:.leading,spacing:12){
             Text("Fine-tune the conversation").font(.system(size:22,weight:.medium,design:.serif))
-            Text(recipe.handoff).foregroundStyle(Color.captionInk).fixedSize(horizontal:false,vertical:true)
+            Picker("Relationship",selection:$recipe.relationship) {
+                Text("Automatic").tag(nil as PRelationship?)
+                ForEach(PRelationship.allCases,id:\.self){ Text($0.rawValue).tag(Optional($0)) }
+            }
+            if recipe.relationship == .custom {
+                TextField(PRelationship.custom.direction,text:Binding(
+                    get: { recipe.customHandoff ?? "" },
+                    set: { recipe.customHandoff = String($0.prefix(180)) }
+                ),axis:.vertical).lineLimit(1...3)
+            } else {
+                Text(recipe.handoff).foregroundStyle(Color.captionInk).fixedSize(horizontal:false,vertical:true)
+            }
             LabeledContent("Teaching"){TextField("How they teach",text:$recipe.teaching).accessibilityLabel("Teaching style")}
             LabeledContent("Closing"){TextField("How they close",text:$recipe.ending).accessibilityLabel("Closing")}
             if !recipe.notes.isEmpty {
@@ -906,6 +1001,10 @@ struct PersonaStudio: View {
     private func hostCard(_ n:Int,name:Binding<String>,role:Binding<PRole>)->some View {
         let tone = n==1 ? accent:teal
         let active = player.line.map{$0%2==n-1} ?? false
+        let original = Binding<OriginalHost?>(
+            get: { n == 1 ? recipe.first : recipe.second },
+            set: { recipe.choose($0, first:n == 1) }
+        )
         return VStack(alignment:.leading,spacing:12){
             HStack(spacing:15){
                 HostEmblem(name:name.wrappedValue,first:n==1).frame(width:66,height:66)
@@ -914,13 +1013,20 @@ struct PersonaStudio: View {
                     Text("HOST 0\(n)").font(.system(size:10.5,weight:.bold)).tracking(1.3).foregroundStyle(tone)
                     PInlineTitle(label:"Host \(n) name",text:name,size:25)
 
-                    Picker("Host \(n) role",selection:role){
-                        ForEach(PRole.allCases,id:\.self){r in Text(r.rawValue).tag(r)}
+                    Picker("Host \(n) personality",selection:original){
+                        Text("Custom").tag(nil as OriginalHost?)
+                        ForEach(OriginalHost.allCases,id:\.self){host in Text(host.rawValue).tag(Optional(host))}
                     }.labelsHidden().pickerStyle(.menu).buttonStyle(.borderless).fixedSize()
                         .tint(tone).font(.system(size:14,weight:.semibold))
                 }
             }
-            Text(role.wrappedValue.summary)
+            if original.wrappedValue == nil {
+                Picker("Host \(n) role",selection:role){
+                    ForEach(PRole.allCases,id:\.self){r in Text(r.rawValue).tag(r)}
+                }.labelsHidden()
+            }
+            voicePicker(n, selection:n == 1 ? $recipe.voiceA : $recipe.voiceB)
+            Text(original.wrappedValue?.direction ?? role.wrappedValue.summary)
                 .font(.system(size:14)).foregroundStyle(.primary.opacity(0.83))
                 .fixedSize(horizontal:false,vertical:true)
                 .frame(maxWidth:.infinity,minHeight:36,alignment:.topLeading)
@@ -928,6 +1034,18 @@ struct PersonaStudio: View {
             .background((n == 1 ? Color.tangerine : Color.surf).opacity(active ? 0.26 : (scheme == .dark ? 0.13 : 0.17)),in:RoundedRectangle(cornerRadius:17))
             .overlay(RoundedRectangle(cornerRadius:17).stroke(tone.opacity(active ? 1:0.38),lineWidth:active ? 1.6:1))
             .animation(reduced ? nil:.easeInOut(duration:0.2),value:active)
+    }
+
+    private func voicePicker(_ n:Int, selection:Binding<String?>) -> some View {
+        Picker("Mac voice",selection:selection) {
+            Text("Automatic").tag(nil as String?)
+            if let id = selection.wrappedValue, !voices.contains(where:{ $0.identifier == id }) {
+                Text("Unavailable").tag(Optional(id))
+            }
+            ForEach(voices,id:\.identifier) { voice in
+                Text(voice.name+" · "+voice.language).tag(Optional(voice.identifier))
+            }
+        }.accessibilityLabel("Host \(n) Mac voice")
     }
 
     private func trait<T:RawRepresentable & CaseIterable & Hashable>(_ title:String,symbol:String,value:Binding<T>) ->some View where T.RawValue==String {
@@ -1037,8 +1155,8 @@ struct PersonaStudio: View {
     }
 
     private func listen() {
-        if !player.play(auditionLines) {
-            message="No English Mac voices are available. Install a voice in System Settings or read the exchange in Compare takes."
+        if !player.play(auditionLines,voices:recipe.voices) {
+            message="A Mac voice is unavailable. Choose another English voice or install it in System Settings."
         }
     }
     private func stop(){player.stop()}
@@ -1046,6 +1164,8 @@ struct PersonaStudio: View {
     private func open(){
         guard !ready else {return}
         ready=true
+        voices = AVSpeechSynthesisVoice.speechVoices().filter { $0.language.hasPrefix("en") }
+            .sorted { $0.name < $1.name }
         do {saved=try PStore.load()} catch {allowSave=false;message="Couldn’t read stored shows. Your saved data has not been changed. "+error.localizedDescription}
         if !initialFiles.isEmpty { recipe.title=unique(recipe.title);loadFiles(initialFiles) }
         else if let record=saved.first(where:{$0.id==selected?.id}) {restore(record)}
