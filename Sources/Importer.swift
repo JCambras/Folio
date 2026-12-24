@@ -176,7 +176,15 @@ enum Importer {
             throw FolioError("Couldn’t open \(url.lastPathComponent). Use an unlocked PDF.")
         }
         var result: [SourcePiece] = []
+        let capture = UUID()
         for i in 0..<pdf.pageCount {
+            let start = result.count
+            defer {
+                for index in start..<result.count {
+                    result[index].captureID = capture
+                    result[index].pdfLocation = .init(page: i + 1, total: pdf.pageCount)
+                }
+            }
             try Task.checkCancellation()
             update("Reading page \(i + 1) of \(pdf.pageCount)")
             let label = "\(url.lastPathComponent) · p. \(i + 1)"
@@ -207,9 +215,6 @@ enum Importer {
             } catch { try Task.checkCancellation() }
             let warning = embedded.isEmpty ? "No legible text. Supply a clearer copy or remove this page." : ""
             result.append(SourcePiece(label: label, text: embedded, warning: warning))
-        }
-        guard result.contains(where: { !$0.text.isEmpty }) else {
-            throw FolioError("No readable text in this PDF. Try higher-resolution pages or paste a transcript.")
         }
         return result
     }

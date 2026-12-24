@@ -1,4 +1,5 @@
 import AppKit
+import CoreText
 import SwiftUI
 
 /// Exercise the actual views with synthetic projects, independent of the user's
@@ -63,6 +64,7 @@ enum SceneChecks {
         try await verifyAskImport()
         try await verifyLongEpisode()
         try await verifyDeeper(demo)
+        try await verifyPDFCoverage()
         try await verifyRemovedGap()
         try await verifySameNamedGaps()
         vm.current = demo
@@ -609,6 +611,58 @@ enum SceneChecks {
         print("PASS same-named captures survive correction, approval, reopening and export")
     }
 
+    static func verifyPDFCoverage() async throws {
+        let url = FolioPaths.root.appendingPathComponent("reading.pdf")
+        var box = CGRect(x: 0, y: 0, width: 850, height: 600)
+        guard let pdf = CGContext(url as CFURL, mediaBox: &box, nil) else { throw FolioError("Cannot create PDF") }
+        pdf.beginPDFPage(nil)
+        let line = NSAttributedString(string: "Water flows downhill from the mountain slopes to the rivers below. Streams carry rainwater to the ocean.",
+                                      attributes: [.font: NSFont.systemFont(ofSize: 12)])
+        pdf.textPosition = CGPoint(x: 20, y: 400)
+        CTLineDraw(CTLineCreateWithAttributedString(line), pdf)
+        pdf.endPDFPage()
+        pdf.beginPDFPage(nil)
+        pdf.endPDFPage()
+        pdf.closePDF()
+
+        let studio = Studio()
+        studio.plan(question: "Where does the water go?")
+        studio.accept([url])
+        studio.create()
+        await studio.task?.value
+        guard studio.page == .sources, studio.pieces.count == 2,
+              studio.sourceCoverage.contains("1 of 2 PDF pages readable (50%)") else {
+            throw FolioError("Show the known two-page PDF total before writing")
+        }
+        let page = studio.pieces[0]
+        studio.pieces[0].warning = "Check the extracted text."
+        guard studio.pieces.map(\.reviewStatus) == ["Uncertain", "Missing"], !studio.sourceCoverage.contains("%")
+        else { throw FolioError("An uncertain reading cannot establish a percentage") }
+        studio.correctSource(0, text: "  ")
+        do {
+            try await studio.makeScript { _ in false }
+            throw FolioError("Empty pages cannot become an episode")
+        } catch let error as FolioError where error.message.contains("No readable source") {}
+        studio.correctSource(0, text: page.text)
+        studio.correctSource(1, text: "Additional details about mountain slopes.")
+        guard studio.pieces[0].reviewStatus == "Readable", studio.sourceCoverage.contains("100%")
+        else { throw FolioError("Correcting both pages must restore the PDF total") }
+        studio.skipSource(1)
+        studio.undoMove()
+        guard Studio().sourceCoverage.contains("100%") else { throw FolioError("Undo retained a skipped page") }
+        studio.undoMove()
+        let resumed = Studio()
+        guard resumed.sourceCoverage.contains("50%") else { throw FolioError("Review lost a skipped page") }
+        try await resumed.makeScript { $0 == ["reading.pdf · p. 2"] }
+        guard let saved = resumed.current, let episode = Episode.library().first(where: { $0.id == saved.id }),
+              episode.transcript().contains("1 of 2 PDF pages readable (50%)"),
+              episode.transcript(true).contains("Partial source. Skipped reading.pdf · p. 2") else {
+            throw FolioError("Keep the skipped PDF page in the denominator after reopening")
+        }
+        try FileManager.default.removeItem(at: episode.dir)
+        print("PASS known PDF coverage survives a skip and reopening")
+    }
+
     static func verifyRemovedGap() async throws {
         guard let ffmpeg = MediaTool.url else { throw FolioError("Missing ffmpeg") }
         let root = FolioPaths.root
@@ -660,9 +714,17 @@ enum SceneChecks {
         else { throw FolioError("Missing approved draft") }
         for episode in [draft, reopened] {
             guard episode.pieces == [pages[0], pages[2]], episode.omissions == [gap],
-                  let sources = episode.coverageNote else { throw FolioError("Missing source coverage") }
+                  let sources = episode.coverageNote, !sources.contains("%") else { throw FolioError("Missing source coverage") }
+            for tab in [ReaderTab.sources, .transcript, .guide] {
+                let pane = ReaderPane(episode:episode, current:0, deck:studio.deck,
+                                      tab:.constant(tab), browsing:.constant(nil), close:{})
+                guard pane.coverageNotice == sources else {
+                    throw FolioError("Missing skipped source in " + tab.rawValue)
+                }
+            }
             for output in [sources, episode.transcript(), episode.transcript(true)] {
-                guard output.contains("Partial source"), output.components(separatedBy: gap).count == 2
+                guard output.contains("Partial source"), output.contains("Coverage unknown"),
+                      output.components(separatedBy: gap).count == 2
                 else { throw FolioError("Each output must disclose the skipped timestamp exactly once") }
             }
         }
@@ -694,7 +756,8 @@ enum SceneChecks {
                   complete.pieces.count == 3, complete.pieces[1].text.contains(restored),
                   complete.pieces[1].passageID == pages[1].passageID,
                   complete.pieces[1].captureID == pages[1].captureID,
-                  complete.omissions == nil, complete.coverageNote == nil,
+                  complete.omissions == nil, complete.coverageNote?.contains("Coverage unknown") == true,
+                  complete.transcript().contains("Coverage unknown"), complete.transcript(true).contains("Coverage unknown"),
                   !complete.transcript().contains("Partial source"),
                   !complete.transcript(true).contains("Partial source")
             else { throw FolioError("Repaired material must replace the gap without a stale omission") }
@@ -711,7 +774,7 @@ enum SceneChecks {
         try await studio.makeScript { combined = $0; return false }
         guard combined.count == 2, Set(combined) == Set([gap, blank.label])
         else { throw FolioError("Report each removed or visible gap once, excluding readable removals") }
-        print("PASS Undo and replacement or typed corrections restore full coverage")
+        print("PASS Undo, replacement and typed corrections clear gaps without claiming full video coverage")
     }
 
     static func verifyStudio(_ sample: Episode, out: URL) async throws {

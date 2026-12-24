@@ -38,7 +38,7 @@ struct Episode:Identifiable,Codable,Sendable {
     var omissions: [String]?
     var coverageNote: String? {
         let skipped = gaps?.map(\.label) ?? omissions ?? []
-        var notes = [String]()
+        var notes = [gaps == nil && !skipped.isEmpty ? "Coverage unknown." : SourcePiece.coverage(pieces + (gaps ?? []))]
         if !skipped.isEmpty {
             notes.append("Partial source. Skipped " + skipped.joined(separator: ", ") + ".")
         }
@@ -47,7 +47,7 @@ struct Episode:Identifiable,Codable,Sendable {
         if (!skipped.isEmpty && gaps == nil) || draft.sections.contains(where: { $0.hasAmbiguousReference(in: pieces) }) {
             notes.append("Ambiguous source labels in this older draft. Same-named items may be indistinguishable.")
         }
-        return notes.isEmpty ? nil : notes.joined(separator: " ")
+        return notes.joined(separator: " ")
     }
     var jacketID: String?
     var follows: Continuation?
