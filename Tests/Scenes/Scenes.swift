@@ -63,6 +63,7 @@ enum SceneChecks {
         try await verifyLongEpisode()
         try await verifyDeeper(demo)
         try await verifyRemovedGap()
+        try await verifySameNamedGaps()
         vm.current = demo
         vm.script = demo.draft
         vm.deck.duration = demo.duration
@@ -337,21 +338,48 @@ enum SceneChecks {
         answer = true
         studio.render()
         await studio.task?.value
-        guard studio.problem == nil, sent == blocks.count, asked == 2, let done = studio.current,
-              done.finished, done.duration > 30, done.duration <= done.options.limit,
-              done.spent == blocks.reduce(0,{ $0 + $1.estimate }) else {
-            throw FolioError(studio.problem ?? "Accepting the longer length must finish the episode without charging twice")
+        guard studio.problem == nil, sent == 1, asked == 2, let cut = studio.current,
+              !cut.finished, cut.options.seconds == 30, cut.draft.sections.count == 2,
+              cut.draft.sections.last == episode.draft.sections.last,
+              Episode.library().first(where:{ $0.id == cut.id })?.draft == cut.draft else {
+            throw FolioError(studio.problem ?? "Shortening must save the conclusion and stop before a paid retry")
+        }
+        var retryCost = 0
+        studio.confirmCredits = { retryCost = $0; return false }
+        var retry = cut
+        retry.options.seconds = 300
+        try studio.retain(retry)
+        studio.render()
+        await studio.task?.value
+        guard retryCost > 0, sent == 1, studio.current?.spent == cut.spent else {
+            throw FolioError("Declining the new estimate must block paid retries even below the credit cap")
+        }
+
+        // All segments are now cached. Require an actual mix, even when
+        // the duration estimate alone predicts it will be over budget.
+        for block in Producer.plan(cut,RenderSettings()) where !block.cached {
+            try FileManager.default.copyItem(at:clip,to:block.file)
+        }
+        answer = false
+        try studio.retain(cut)
+        studio.render()
+        await studio.task?.value
+        guard asked == 3, sent == 1, studio.current?.finished == false,
+              Episode.library().first(where:{ $0.id == cut.id })?.draft == cut.draft else {
+            throw FolioError("A second overrun must retain the shortened draft without another charge")
         }
         studio.closePlayer()
-        try FileManager.default.removeItem(at:done.dir)
+        try FileManager.default.removeItem(at:cut.dir)
         defaults.removeObject(forKey:"lastPlayed")
-        print("PASS accepting the longer length finishes the episode and asks only once")
+        print("PASS a shorter draft is recoverable without authorizing more narration")
     }
 
     static func verifyDeeper(_ sample: Episode) async throws {
         var heard = sample
         heard.id = UUID()
         heard.sample = false
+        heard.options.seconds = 300
+        heard.options.flexible = true
         heard.bookID = UUID()
         heard.pieces.append(SourcePiece(label:"Second visit",text:"""
             Restaurants often print a suggested tip beside the total. A table that shares dishes may argue about who pays for the wine. \
@@ -369,7 +397,8 @@ enum SceneChecks {
         await studio.task?.value
         guard studio.problem == nil, studio.page == .script, let next = studio.current, next.id != heard.id,
               next.follows?.part == 2, next.follows?.title == heard.draft.title, !next.finished, next.spent == 0,
-              next.options.seconds == 300, next.bookID == heard.bookID, next.key == heard.key else {
+              next.options.seconds == 300, next.options.limit == 300, heard.options.limit == 360,
+              next.bookID == heard.bookID, next.key == heard.key else {
             throw FolioError(studio.problem ?? "Going deeper must open a second part for review")
         }
         let script = next.draft.sections.flatMap(\.lines).map(\.text).joined(separator:" ")
@@ -379,6 +408,53 @@ enum SceneChecks {
         }
         for episode in [heard,next] { try FileManager.default.removeItem(at:episode.dir) }
         print("PASS Go deeper opens part two for review with new material, the same book and the same cover")
+    }
+
+    static func verifySameNamedGaps() async throws {
+        let root = FolioPaths.root
+        let files = try ["a", "b"].map { name -> URL in
+            let folder = root.appendingPathComponent(name)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let file = folder.appendingPathComponent("page.jpg")
+            try Data(name.utf8).write(to: file)
+            return file
+        }
+        let notes = root.appendingPathComponent("water.txt")
+        try "Rivers carry water to the ocean.".write(to: notes, atomically: true, encoding: .utf8)
+        let studio = Studio()
+        studio.plan(question: "Where does the water go?")
+        studio.accept(files + [files[0], notes], explicit: true)
+        studio.create()
+        await studio.task?.value
+        guard studio.page == .sources, studio.pieces.count == 3 else {
+            throw FolioError("A repeated file must appear only once")
+        }
+        let pages = Array(studio.pieces.prefix(2))
+        guard Set(pages.compactMap(\.captureID)).count == 2 else {
+            throw FolioError("Each imported file needs a distinct capture identity")
+        }
+        studio.pieces.append(pages[1])
+        var offered = [String]()
+        try await studio.makeScript { offered = $0; return false }
+        guard offered == pages.map(\.label), Set(offered).count == 2 else {
+            throw FolioError("Review must distinguish two unreadable page.jpg files and count a repeated view once")
+        }
+        studio.pieces[0].text = "Streams carry rainwater down the hillside."
+        studio.removeSource(1)
+        try await studio.makeScript { $0 == [pages[1].label] }
+        guard let saved = studio.current, let reopened = Episode.library().first(where: { $0.id == saved.id }),
+              reopened.pieces.first?.passageID == pages[0].passageID,
+              reopened.pieces.first?.captureID == pages[0].captureID, reopened.gaps == [pages[1]],
+              reopened.omissions == [pages[1].label], let note = reopened.coverageNote else {
+            throw FolioError("Repairing one page must leave the other gap after reopening")
+        }
+        for output in [note, reopened.transcript(), reopened.transcript(true)] {
+            guard output.components(separatedBy: pages[1].label).count == 2 else {
+                throw FolioError("Disclose the remaining page once per output")
+            }
+        }
+        try FileManager.default.removeItem(at: reopened.dir)
+        print("PASS same-named captures survive correction, approval, reopening and export")
     }
 
     static func verifyRemovedGap() async throws {
@@ -464,6 +540,8 @@ enum SceneChecks {
                   let saved = studio.current, saved.id != draft.id,
                   let complete = Episode.library().first(where: { $0.id == saved.id }),
                   complete.pieces.count == 3, complete.pieces[1].text.contains(restored),
+                  complete.pieces[1].passageID == pages[1].passageID,
+                  complete.pieces[1].captureID == pages[1].captureID,
                   complete.omissions == nil, complete.coverageNote == nil,
                   !complete.transcript().contains("Partial source"),
                   !complete.transcript(true).contains("Partial source")
@@ -521,7 +599,22 @@ enum SceneChecks {
         local.openQuestion()
         guard local.page == .ask else { throw FolioError("Ask Folio should be optional") }
         local.plan(question:"  Why do averages mislead?  ")
-        local.flexible = true
+        for (requested, maximum) in [(300,360), (1020,1200), (1800,1980), (304,364)] {
+            local.seconds = requested
+            var preview: Int?
+            local.offerExtraTime { limit in
+                preview = limit
+                return false
+            }
+            guard preview == maximum, local.target.limit == Double(requested) else {
+                throw FolioError("Cancel must preserve the strict limit after previewing the maximum")
+            }
+        }
+        local.seconds = 300
+        local.offerExtraTime { $0 == 360 }
+        guard Studio().target.limit == 360 else {
+            throw FolioError("Reopening must preserve the approved five-minute extension")
+        }
         guard local.page == .create, local.target.focus == "Why do averages mislead?",
               local.target.limit == 360, local.selectedBook == book, local.items.isEmpty, local.reviewPlan else {
             throw FolioError("Ask Folio must keep the chosen book and time without treating the question as evidence")
@@ -546,7 +639,15 @@ enum SceneChecks {
         local.items = []
         local.undoMove()
         precondition(local.jacket.key == originalKey && local.jacketTitle == "Measuring the middle")
-        local.seconds = 60
+        var revised: Int?
+        local.changeDuration(60) { limit in
+            revised = limit
+            return false
+        }
+        guard revised == 72, local.target.limit == 60, Studio().target.limit == 60 else {
+            throw FolioError("A duration edit must preview the revised maximum and discard stale approval")
+        }
+        local.offerExtraTime { $0 == 72 }
         let missing = SourcePiece(label:"pages.mp4 · 00:02",text:"",warning:"Unreadable frame")
         local.pieces = sample.pieces + [missing]
         try await local.makeScript(confirmOmission: { _ in false })
@@ -565,7 +666,7 @@ enum SceneChecks {
         }
         print("PASS approved gaps persist in the transcript and guide, outside the evidence")
         guard saved.first?.bookID == book.id, saved.first?.options.focus == "Why do averages mislead?",
-              saved.first?.options.flexible == true, local.selectedBook == nil, local.target.focus.isEmpty else {
+              saved.first?.options.limit == 72, local.target.limit == 60, local.selectedBook == nil, local.target.focus.isEmpty else {
             throw FolioError("The question and book belong to the saved episode, not the next one")
         }
         print("PASS Ask Folio and Bookshelf feed a single saved brief in Studio")
@@ -668,9 +769,13 @@ enum SceneChecks {
             try FileManager.default.copyItem(at:fixture,to:block.file)
             guard block.cached else { throw FolioError("Missing local recording fixture") }
         }
+        var declined = false
+        reopened.acceptLength = { _ in declined = true; return false }
         reopened.render()
         await reopened.task?.value
-        guard !reopened.active, reopened.problem?.contains("The mix exceeds") == true else {
+        guard declined, !reopened.active, reopened.problem == nil,
+              reopened.note.contains("The complete mix runs"),
+              reopened.script == renamed.draft, reopened.current?.draft == renamed.draft else {
             throw FolioError(reopened.problem ?? "Expected the overlong mix to be rejected")
         }
         reopened.problem = nil

@@ -73,7 +73,7 @@ struct PaceFixtures {
         check(near(expected,139.5,2.5),"The opening alone shows that the episode will run long",say(expected))
 
         let other = Producer.plan(roomy,settings)
-        check(Producer.overrun(roomy,other,settings) == nil,"No warning when the final mix can close the gap")
+        check(Producer.overrun(roomy,other,settings) != nil,"Even a small predicted overrun warns before spending")
         let next = episode(limit:120)
         check(near(Producer.overrun(next,Producer.plan(next,settings),settings),139.5,2.5),"With familiar voices the warning comes before any spending")
 
@@ -86,12 +86,8 @@ struct PaceFixtures {
         let during = Producer.lengthWarning(139.5,tight,blocks)
         check(before.title == "This episode may run 2:20" && before.detail.contains("2:00") && before.detail.contains("Nothing has been sent"),
               "Before spending, the warning says nothing was sent",before.title + " / " + before.detail)
-        check(during.detail.contains("The rest hasn’t been sent") && during.accept == "Let it run 2:20",
-              "After the opening, the warning says what is saved",during.detail + " / " + during.accept)
-        let longer = Producer.allowed(tight,Array(repeating:blocks[0],count:12))
-        check(longer.options.limit > 156 && longer.options.limit < 160,"Letting it run makes room for the whole recording",say(longer.options.limit))
-        check(Producer.allowed(tight,[blocks[0]]).options == tight.options,"A recording that fits keeps the chosen length")
-
+        check(during.detail.contains("The rest hasn’t been sent"),
+              "After the opening, the warning says what is saved",during.detail)
         var options = Episode.demo.options
         options.seconds = 300
         func words() async throws -> Int {

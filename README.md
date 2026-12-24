@@ -15,7 +15,7 @@ Drop in book pages, a lecture or your notes, choose a duration and press Return.
 
 Have an idea for Folio? Join the conversation in [Backlog ideas](https://github.com/JCambras/Folio/issues/1).
 
-## Three ways to start in the 1.4 beta
+## Three ways to start
 
 **Studio** opens first. Drop in a photo, page-turn video, PDF, recording or notes and choose a length. Direct import and shelf scanning sit beside the clock so neither route requires a setup wizard.
 
