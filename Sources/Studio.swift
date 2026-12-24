@@ -277,6 +277,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
     private var defaultsAtResume: WriteOptions?
     var writeDraft = Writer.write
     var hasVoiceKey = { Eleven.hasKey }
+    var confirmTransmission: (([Eleven.SpeechPreview]) -> Bool)?
     var acceptLength:((Double)->Bool)?
     var confirmCredits: ((Int) -> Bool)?
     var recordBlock: @MainActor (Block, RenderSettings, Bool) async throws -> Void = Producer.render
@@ -368,6 +369,22 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         let alert=NSAlert();alert.messageText=title;alert.informativeText=detail
         let go=alert.addButton(withTitle:positive);let stop=alert.addButton(withTitle:negative)
         go.keyEquivalent="";stop.keyEquivalent="\r"
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+    private func inspectTransmission(_ previews:[Eleven.SpeechPreview], review:RecordingReview) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = "Allow this script to go to ElevenLabs?"
+        alert.informativeText = review.summary + "\nReview the destinations, text, delivery notes and voice IDs below. Your spending allowance still applies. Cancel to keep the script on this Mac."
+        let scroll = NSTextView.scrollableTextView()
+        scroll.frame = NSRect(x:0,y:0,width:500,height:270)
+        guard let text = scroll.documentView as? NSTextView else { return false }
+        text.isEditable = false
+        text.font = .monospacedSystemFont(ofSize:12,weight:.regular)
+        text.string = previews.map(\.display).joined(separator:"\n\n")
+        text.scrollRangeToVisible(NSRange(location:0,length:0))
+        alert.accessoryView = scroll
+        alert.addButton(withTitle:"Allow ElevenLabs").keyEquivalent = ""
+        alert.addButton(withTitle:"Cancel").keyEquivalent = "\r"
         return alert.runModal() == .alertFirstButtonReturn
     }
     func openVoices(){deck.pause();panel = .voices}
@@ -944,9 +961,13 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
             guard cfg.cap <= 0 || (updated.spent >= 0 && updated.spent <= cfg.cap - total) else {
                 throw FolioError("This recording needs about \(total) more credits. The episode has already requested about \(updated.spent) of \(cfg.cap). Change the allowance in Voice settings or choose Mac voices.")
             }
+            let previews = try pending.map {
+                try Eleven.speechPreview($0.lines,voiceA:cfg.a,voiceB:cfg.b,solo:ep.options.solo)
+            }
+            guard confirmTransmission?(previews) ?? inspectTransmission(previews,review:review) else { return }
             if ep.repairedPassageID != nil || uncertain || updated.spent > 0 || cfg.cap<=0 || !ep.draft.notice.isEmpty {
                 let context=uncertain ? "A previous request may have been billed. Check your ElevenLabs history before retrying. A retry could charge you twice.\n\n" : ""
-                let text=context+"Send the uncached script to ElevenLabs for \(cfg.name)? This step is estimated at \(total) credits. This project has already requested about \(updated.spent) credits. Your account determines the final cost. A key quota at ElevenLabs sets a firm limit."
+                let text=context+"Approve recording with \(cfg.name)? This step is estimated at \(total) credits. This project has already requested about \(updated.spent) credits. Your account determines the final cost. A key quota at ElevenLabs sets a firm limit."
                 guard confirmCredits?(total) ?? check(uncertain ? "Review a previous request" : "About \(total) credits",text,uncertain ? "I checked · Retry":"Generate audio",negative:"Keep script")else{return}
             }
         }
