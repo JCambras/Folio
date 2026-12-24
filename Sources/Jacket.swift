@@ -3,7 +3,7 @@ import Foundation
 import SwiftUI
 
 /// Draft cover metadata contains a random print ID, never the path to a source.
-struct Jacket {
+struct Jacket: Codable, Equatable {
     var printID = UUID()
     var title = ""
     var palette = Int.random(in: 1...4)

@@ -59,6 +59,7 @@ enum SceneChecks {
         precondition(peaks.count > 300)
         try attachClip(audio,to:&demo)
         try await verifyStudio(demo, out: out)
+        try await verifyInterruptedBrief()
         try await verifyAskImport()
         try await verifyLongEpisode()
         try await verifyDeeper(demo)
@@ -236,6 +237,157 @@ enum SceneChecks {
             try dialogue.write(to: file, atomically: true, encoding: .utf8)
             return file
         }
+    }
+
+    static func verifyPendingPhoto() async throws {
+        let original = Studio()
+        let bytes = Data("clipboard image fixture".utf8)
+        original.addPhoto(bytes)
+        original.create()
+        original.stop()
+        await original.task?.value
+        original.shutdown()
+        guard case .pending(let checkpoint)? = try CreationBrief.load() else {
+            throw FolioError("Missing photo checkpoint")
+        }
+        defer { try? FileManager.default.removeItem(at: CreationBrief.file) }
+        var options = checkpoint.options
+        options.hostA = "Ada"
+        options.hostB = "Max"
+        options.persona = "Use examples"
+        options.cast = HostCast(first: .eleanor, second: .marcus,
+                                voices: MacVoices(a: "fixture-voice-a", b: "fixture-voice-b"))
+        options.style = "Close reading"
+        options.level = "Advanced"
+        options.solo.toggle()
+        var pending = CreationBrief(items:checkpoint.items, options:options, book:nil,
+                                    jacket:checkpoint.jacket, review:true, voices:checkpoint.voices)
+        try pending.save()
+        let resumed = Studio()
+        guard resumed.items.first?.clipboardPhoto == bytes, resumed.target == options else {
+            throw FolioError("Photo and host direction must survive quitting with different defaults")
+        }
+        pending.reviewing = true
+        pending.pieces = [SourcePiece(label:"unreadable", text:"")]
+        try pending.save()
+        let review = Studio()
+        review.removeSource(0)
+        guard case .pending(let skipped)? = try CreationBrief.load(),
+              skipped.pieces.isEmpty, skipped.removedGaps == pending.pieces else {
+            throw FolioError("Removing a gap must preserve its evidence")
+        }
+        review.undoMove()
+        guard case .pending(let restored)? = try CreationBrief.load(),
+              restored.pieces == pending.pieces, restored.removedGaps.isEmpty else {
+            throw FolioError("Undo must restore the gap exactly once")
+        }
+    }
+
+    static func verifyInterruptedBrief() async throws {
+        try await verifyPreferencesAfterImport()
+        try await verifyPendingPhoto()
+        let studio = Studio()
+        studio.defaults.set("secret-sentinel",forKey:"apiKey")
+        defer { studio.defaults.removeObject(forKey:"apiKey") }
+        studio.home()
+        let book = try studio.confirmBook(title:"The Sample",author:"Reader")
+        studio.plan(book:book)
+        studio.plan(question:"How do averages work?")
+        studio.seconds = 300
+        studio.flexible = true
+        studio.addText(Episode.demo.pieces[0].text)
+        studio.addText(Episode.demo.pieces[0].text) // Duplicate warning pauses at Sources.
+        studio.create()
+        studio.stop()
+        await studio.task?.value
+        let resumed = Studio()
+        guard resumed.page == .create, resumed.selectedBook == book, resumed.reviewPlan,
+              resumed.target == studio.target, resumed.items.count == 2 else {
+            throw FolioError("An interrupted import must reopen with its book, question and clock")
+        }
+        resumed.create()
+        await resumed.task?.value
+        guard resumed.page == .sources, resumed.pieces.count == 2 else {
+            throw FolioError("Resuming import must reach source review")
+        }
+        resumed.pieces[1].text = "A correction made at review."
+        let review = Studio()
+        guard review.page == .sources, review.pieces == resumed.pieces, review.reviewPlan else {
+            throw FolioError("Reopening must preserve corrected evidence")
+        }
+        let checkpoint = try Data(contentsOf:CreationBrief.file)
+        guard checkpoint.range(of:Data("secret-sentinel".utf8)) == nil else {
+            throw FolioError("The active brief included private credentials")
+        }
+        let stale = review.reviewRevision
+        review.pieces[1].text = "The final correction."
+        var writes = 0
+        var requests = 0
+        review.recordBlock = { _,_,_ in requests += 1; throw CancellationError() }
+        review.writeDraft = { _,_,_ in
+            writes += 1
+            var draft = Episode.demo.draft
+            draft.notice = ""
+            return draft
+        }
+        review.write(revision:stale)
+        await review.task?.value
+        guard writes == 0 else { throw FolioError("Stale review started a draft") }
+        let latest = review.reviewRevision
+        review.write(revision:latest)
+        review.write(revision:latest)
+        await review.task?.value
+        review.write(revision:latest)
+        await review.task?.value
+        let script = Studio()
+        guard writes == 1, requests == 0, script.page == .script,
+              script.current?.id == review.current?.id, script.current?.bookID == book.id,
+              script.current?.options == studio.target, script.current?.pieces == review.pieces else {
+            throw FolioError("One approved review must reopen exactly one draft without recording")
+        }
+        script.home()
+        print("PASS import interruption, source corrections and one current review survive reopening")
+    }
+
+    static func verifyPreferencesAfterImport() async throws {
+        let defaults = UserDefaults.standard
+        let previous = ["review", "level", "useEleven"].map { ($0, defaults.object(forKey:$0)) }
+        defer { for (key, value) in previous { defaults.set(value,forKey:key) } }
+        defaults.set(false,forKey:"review")
+        defaults.set(false,forKey:"useEleven")
+        defaults.set("Everyday",forKey:"level")
+        let studio = Studio()
+        studio.home()
+        let evidence = "Ice floats because it is less dense than liquid water."
+        studio.addText(evidence)
+        studio.addText(evidence)
+        studio.create()
+        await studio.task?.value
+        guard studio.page == .sources, case .pending(let checkpoint)? = try CreationBrief.load(),
+              !checkpoint.review else { throw FolioError("Expected an import that paused without script review enabled") }
+        defaults.set("Advanced",forKey:"level")
+        defaults.set(true,forKey:"review")
+        var requestedLevel: String?
+        var requests = 0
+        studio.writeDraft = { sources, options, _ in
+            requestedLevel = options.level
+            var draft = Episode.demo.draft
+            draft.notice = ""
+            draft.sections = [.init(title:"Ice",lines:[.init(host:0,text:evidence)],source:sources[0].label)]
+            draft.sections[0].passageIDs = sources[0].passageID.map { [$0] }
+            return draft
+        }
+        studio.recordBlock = { _,_,_ in requests += 1; throw CancellationError() }
+        studio.write(revision:studio.reviewRevision)
+        await studio.task?.value
+        guard requestedLevel == "Advanced", studio.current?.options.level == "Advanced",
+              studio.page == .script, studio.problem == nil, requests == 0 else {
+            throw FolioError("Honor writing preferences and script review changed during source review")
+        }
+        let saved = studio.current
+        studio.home()
+        if let saved { try FileManager.default.removeItem(at:saved.dir) }
+        print("PASS source review honors new writing and narration preferences")
     }
 
     static func verifyAskImport() async throws {

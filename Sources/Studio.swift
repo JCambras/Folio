@@ -8,11 +8,12 @@ import CryptoKit
 typealias FSState<T> = SwiftUI.State<T>
 enum Page {case create, bookshelf, ask, library, sources, script, play}
 enum Panel:String,Identifiable {case shelfReview, voices, shows, options, paste, time, transcript, explanation, prompt, files, source;var id:String{rawValue}}
-struct InputItem: Identifiable, Sendable {
+struct InputItem: Identifiable, Sendable, Codable, Equatable {
     var id=UUID()
     var label:String
     var url:URL?
     var body:String?
+    var clipboardPhoto: Data?
 }
 @MainActor
 final class Deck:NSObject,ObservableObject,AVAudioPlayerDelegate {
@@ -107,7 +108,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         }
     }
     var jacketTitle: String { jacket.customTitle.isEmpty ? Jacket.suggestion(items) : jacket.customTitle }
-    @Published var pieces=[SourcePiece]()
+    @Published var pieces=[SourcePiece]() { didSet { saveReview() } }
     @Published var profile:ShowProfile? {didSet{if let p=profile,let d=try? JSONEncoder().encode(p){defaults.set(d,forKey:"pair")}else{defaults.removeObject(forKey:"pair")}}}
     @Published var selections:[URL]=[]
     @Published var bookMatches = [BookMatch]()
@@ -176,7 +177,10 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
     var runner:UUID?
     var priorJacket: Jacket?
     var priorItems:[InputItem]? { willSet { priorJacket = newValue == nil ? nil : jacket } }
+    // Update both lists before the pieces observer writes their single checkpoint.
     private var removedGaps = [SourcePiece]()
+    private var brief: CreationBrief?
+    var reviewRevision: UUID? { brief?.revision }
     private(set) var priorPieces: (pieces: [SourcePiece], removedGaps: [SourcePiece])?
 
     func rememberSources() {
@@ -185,15 +189,15 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
 
     func removeSource(_ index: Int) {
         rememberSources()
-        let removed = pieces.remove(at: index)
-        if removed.isGap { removedGaps.append(removed) }
+        if pieces[index].isGap { removedGaps.append(pieces[index]) }
+        pieces.remove(at: index)
     }
     var resumeAfterExplanation=false
     var asideTask:Task<Void,Never>?
     var selectedInfo=0
     var fromStudio=true
     var wasPlaying=false
-    var tempClipboard=[URL]()
+    private var defaultsAtResume: WriteOptions?
     var writeDraft = Writer.write
     var hasVoiceKey = { Eleven.hasKey }
     var acceptLength:((Double)->Bool)?
@@ -206,6 +210,22 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
     var active:Bool{!loading.isEmpty}
     var titleTime:String{seconds%60==0 ? "\(seconds/60)-minute" : stamp(Double(seconds))}
     var target:WriteOptions{
+        var result = currentOptions
+        // Keep the brief's direction unless the user edits that setting after reopening.
+        guard let initial = defaultsAtResume, let saved = brief, saved.items == items else { return result }
+        if result.style == initial.style { result.style = saved.options.style }
+        if result.level == initial.level { result.level = saved.options.level }
+        if result.solo == initial.solo { result.solo = saved.options.solo }
+        if result.hostA == initial.hostA && result.hostB == initial.hostB &&
+            result.persona == initial.persona && result.cast == initial.cast {
+            result.hostA = saved.options.hostA
+            result.hostB = saved.options.hostB
+            result.persona = saved.options.persona
+            result.cast = saved.options.cast
+        }
+        return result
+    }
+    private var currentOptions:WriteOptions{
         let solo=defaults.bool(forKey:"solo")
         return WriteOptions(seconds:seconds,focus:question.trimmingCharacters(in:.whitespacesAndNewlines),style:defaults.string(forKey:"style") ?? "Conversation",level:defaults.string(forKey:"level") ?? "Everyday",solo:solo,hostA:"Ellis",hostB:"June",persona:"",flexible:flexible)
             .withHosts(profile)
@@ -223,6 +243,35 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
                 library[i].position = min(library[i].duration, max(0, saved))
             }
         }
+        do {
+            if let checkpoint = try CreationBrief.load() {
+                switch checkpoint {
+                case .script(let id):
+                    if let episode = library.first(where: { $0.id == id && !$0.finished }) { pick(episode) }
+                    else { try FileManager.default.removeItem(at:CreationBrief.file) }
+                case .pending(let saved):
+                    // A crash between the episode and checkpoint writes must not replay narration.
+                    if let episode = library.first(where: { $0.id == saved.id }) {
+                        try CreationBrief.Checkpoint.script(saved.id).save()
+                        pick(episode)
+                        break
+                    }
+                    items = saved.items
+                    jacket = saved.jacket
+                    selectedBook = saved.book
+                    question = saved.options.focus
+                    seconds = saved.options.seconds
+                    flexible = saved.options.flexible == true
+                    reviewPlan = saved.review
+                    pieces = saved.pieces
+                    removedGaps = saved.removedGaps
+                    page = saved.reviewing ? .sources : .create
+                    note = saved.reviewing ? "Continue reviewing your sources." : "Your import was interrupted. Create to continue."
+                    brief = saved
+                    defaultsAtResume = currentOptions
+                }
+            }
+        } catch { problem = "Could not reopen the active brief. " + error.localizedDescription }
         narration.delegate=asideReader
         asideReader.complete={ [weak self] in
             guard let self,self.panel == .explanation,self.resumeAfterExplanation else{return}
@@ -268,12 +317,14 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         let pb=NSPasteboard.general
         if let urls=pb.readObjects(forClasses:[NSURL.self],options:[.urlReadingFileURLsOnly:true]) as? [URL],!urls.isEmpty{accept(urls);return}
         if let image=NSImage(pasteboard:pb),let bytes=image.tiffRepresentation{
-            do{let u=FileManager.default.temporaryDirectory.appendingPathComponent("Folio-"+UUID().uuidString+".tiff")
-                try bytes.write(to:u);tempClipboard.append(u);priorItems=items;items.append(InputItem(label:"Pasted photo \(items.count+1)",url:u))
-            }catch{problem=error.localizedDescription}
+            addPhoto(bytes)
             return
         }
         if let text=pb.string(forType:.string),!text.isEmpty{addText(text)}else{panel = .paste}
+    }
+    func addPhoto(_ bytes: Data) {
+        priorItems = items
+        items.append(InputItem(label:"Pasted photo \(items.count+1)", clipboardPhoto:bytes))
     }
     func addText(_ text:String){
         guard !text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else{return}
@@ -282,8 +333,8 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
     func undoMove(){
         if page == .sources, let old = priorPieces {
             rememberSources()
-            pieces = old.pieces
             removedGaps = old.removedGaps
+            pieces = old.pieces
         }
         else if let old = priorItems {
             let previous = priorJacket
@@ -293,7 +344,7 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         }
         objectWillChange.send()
     }
-    func shutdown(){if page == .script && current?.draft != script{_ = try? applyEdits()};deck.pause();asideTask?.cancel();task?.cancel();for u in tempClipboard{try? FileManager.default.removeItem(at:u)}}
+    func shutdown(){if page == .script && current?.draft != script{_ = try? applyEdits()};deck.pause();asideTask?.cancel();task?.cancel()}
     func keepDraft()->Bool{
         if page == .script && current?.draft != script{
             do{_ = try applyEdits()}catch{problem=error.localizedDescription;return false}
@@ -304,6 +355,10 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
     // must stop when the editor closes or the source of the audio changes.
     private func navigate(to destination: Page) {
         guard !active, keepDraft() else { return }
+        if page == .script, brief == nil, case .script(let id)? = try? CreationBrief.load(), id == current?.id {
+            do { try FileManager.default.removeItem(at:CreationBrief.file) }
+            catch { problem = error.localizedDescription; return }
+        }
         let canDock = (page == .play || docked) && !isExcerpt && deck.showNow &&
             deck.player != nil && current?.finished == true
         if canDock { docked = true } else { closePlayer() }
@@ -420,26 +475,66 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
         let token=runner
         return { [weak self] text in Task{@MainActor in if let self,self.runner==token,self.task?.isCancelled != true{self.loading=text}}}
     }
+    private func saveReview() {
+        guard var saved = brief, saved.reviewing else { return }
+        saved.pieces = pieces
+        saved.removedGaps = removedGaps
+        saved.revision = UUID()
+        brief = saved
+        do { try saved.save() }
+        catch { problem = "Could not save your source edits. " + error.localizedDescription }
+    }
+
+    private func beginImport() throws {
+        if let saved = brief, !saved.reviewing, saved.items == items,
+           saved.options.focus == target.focus, saved.options.seconds == seconds,
+           saved.options.flexible == flexible, saved.book == selectedBook, saved.jacket == jacket {
+            return
+        }
+        let saved = CreationBrief(items:items, options:target, book:selectedBook, jacket:jacket,
+                                  review:reviewPlan || defaults.bool(forKey:"review"),
+                                  voices:RenderSettings(solo:target.solo))
+        try saved.save()
+        brief = saved
+        pieces = []
+        removedGaps = []
+        priorPieces = nil
+    }
+
     func create(){
+        guard !active else { return }
         if items.isEmpty{browse();return}
         closePlayer()
-        let batch=items
+        do { try beginImport() }
+        catch { problem = error.localizedDescription; return }
+        guard var saved = brief else { return }
+        let batch = saved.items
         start("Reading your material…"){[self] in
-            pieces=[];removedGaps=[];priorPieces=nil;var seen=Set<String>()
-            for (idx,item) in batch.enumerated(){
+            pieces = saved.pieces
+            var seen = Set(pieces.map(\.text))
+            for (idx,item) in batch.enumerated().dropFirst(saved.imported){
                 try Task.checkCancellation();progress=Double(idx)/Double(batch.count)
                 let found:[SourcePiece]
-                if let url=item.url{
+                if let bytes = item.clipboardPhoto {
+                    do { found = try await Importer.readClipboardPhoto(bytes, label:item.label) }
+                    catch is CancellationError { throw CancellationError() }
+                    catch { found = [SourcePiece(label:item.label,text:"",warning:error.localizedDescription)] }
+                }else if let url=item.url{
                     do{found=try await Importer.read(url,progress:reports())}
                     catch is CancellationError{throw CancellationError()}
                     catch{found=[SourcePiece(label:item.label,text:"",warning:error.localizedDescription)]}
                 }else{found=[SourcePiece(label:item.label,text:item.body ?? "")]}
+                try Task.checkCancellation()
                 for var part in found{
                     part.captureID = item.id
                     part.sourceOrder = pieces.count
                     if !part.text.isEmpty && !seen.insert(part.text).inserted{part.warning="This text matches another passage. Review or remove the duplicate."}
                     pieces.append(part)
                 }
+                saved.pieces = pieces
+                saved.imported = idx + 1
+                try saved.save()
+                brief = saved
             }
             try Task.checkCancellation()
             distinguishSourceLabels()
@@ -453,6 +548,10 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
                     previousScan=page
                 }
             }
+            saved.reviewing = true
+            saved.pieces = pieces
+            try saved.save()
+            brief = saved
             progress=nil;page = .sources
             if !pieces.isEmpty && !pieces.contains(where:{!$0.warning.isEmpty || $0.text.isEmpty}){try await makeScript()}
         }
@@ -488,8 +587,21 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
             distinguishSourceLabels()
         }
     }
-    func write(){start("Planning the lesson…"){[self] in try await makeScript()}}
+    func write(revision: UUID?) {
+        guard page == .sources, let revision, revision == reviewRevision else { return }
+        start("Planning the lesson…") { [self] in
+            guard revision == reviewRevision else { return }
+            try await makeScript()
+        }
+    }
     func makeScript(confirmOmission: (([String]) -> Bool)? = nil) async throws {
+        let revision = reviewRevision
+        func verifyReview() throws {
+            guard let revision else { return }
+            guard revision == reviewRevision, case .pending(let saved)? = try CreationBrief.load(),
+                  saved.revision == revision else { throw FolioError("The sources changed. Review them again.") }
+        }
+        try verifyReview()
         let valid = pieces.filter { !$0.isGap }
         guard !valid.isEmpty else{throw FolioError("No readable source yet. Replace a page or paste text.")}
         var seen = Set(valid.compactMap(\.passageID))
@@ -505,18 +617,27 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
                 "Use readable material", negative:"Review")
             guard proceed else { return }
         }
-        let options=target
+        try verifyReview()
+        // Source review preserves imported evidence. Writing uses the
+        // listener's latest preferences, including changes made at review.
+        let options = target
         loading="Planning the lesson…"
         var draft=try await writeDraft(valid,options,reports())
         try Task.checkCancellation()
+        try verifyReview()
         if !jacket.customTitle.isEmpty { draft.title = jacket.customTitle }
         var ep = Episode(pieces: valid, options: options, draft: draft)
+        if let brief { ep.id = brief.id }
         ep.bookID = selectedBook?.id
         ep.gaps = gaps.isEmpty ? nil : gaps
         ep.omissions = missing.isEmpty ? nil : missing
         ep.jacketID = jacket.key
         try retain(ep)
-        let shouldReview = reviewPlan || defaults.bool(forKey:"review")
+        if brief != nil { try CreationBrief.Checkpoint.script(ep.id).save() }
+        let shouldReview = brief?.review == true || reviewPlan || defaults.bool(forKey:"review") ||
+            (brief.map { $0.voices != RenderSettings(solo:options.solo) } ?? false)
+        brief = nil
+        defaultsAtResume = nil
         selectedBook = nil
         question = ""
         flexible = false

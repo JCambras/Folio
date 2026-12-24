@@ -135,6 +135,20 @@ enum Importer {
 
     private static func downsample(_ url: URL) -> CGImage? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        return downsample(source)
+    }
+
+    static func readClipboardPhoto(_ bytes: Data, label: String) async throws -> [SourcePiece] {
+        guard let source = CGImageSourceCreateWithData(bytes as CFData, nil),
+              let image = downsample(source) else { throw FolioError("Couldn’t decode the pasted photo.") }
+        let pieces = try await readPhoto(image, label:label, fixPerspective:true)
+        guard pieces.contains(where: { !$0.text.isEmpty }) else {
+            throw FolioError("No reliable text or diagram could be read in the pasted photo.")
+        }
+        return pieces
+    }
+
+    private static func downsample(_ source: CGImageSource) -> CGImage? {
         let opts: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 3600,
             kCGImageSourceShouldCacheImmediately: true]

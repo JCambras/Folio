@@ -112,7 +112,7 @@ struct Episode:Identifiable,Codable,Sendable {
         return ep
     }
 }
-struct RenderSettings:Sendable {
+struct RenderSettings:Sendable, Codable, Equatable {
     let paid:Bool, a:String,b:String,pronunciation:String,name:String,cap:Int
     init(sample:Bool=false,solo:Bool=false){
         let p=UserDefaults.standard
