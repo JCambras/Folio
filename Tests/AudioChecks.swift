@@ -1,4 +1,5 @@
 import Foundation
+import AVFoundation
 
 struct AudioFixtures {
     // Deterministic tones test elapsed time and clip boundaries, not speech quality.
@@ -29,6 +30,21 @@ struct AudioFixtures {
         try fm.removeItem(at:clip)
         precondition(!block.cached)
         print("PASS unchanged audio reuses validation, changed and missing files do not")
+        let fallback = root.appendingPathComponent("decoder-fallback.mp3")
+        let unavailable: (URL) throws -> AVAudioFile = { _ in throw FolioError("Native decoder unavailable") }
+        let spans = try await FolioAudio.mix([a,b],to:fallback,speed:1,openForInspection:unavailable)
+        precondition(spans.count == 2 && abs(spans.reduce(0,+) - 30) < 0.15)
+        let inspected = try Data(contentsOf:fallback)
+        let silence = root.appendingPathComponent("silent.wav")
+        do {
+            _ = try await FolioAudio.mix([a,silence],to:fallback,speed:1,openForInspection:unavailable)
+            fatalError("Fallback decoder accepted silent audio")
+        } catch let error as FolioError {
+            precondition(error.message.contains("silent"))
+        }
+        let retained = try Data(contentsOf:fallback)
+        precondition(inspected == retained)
+        print("PASS alternate decoder preserves audio checks and the previous master")
         let musical=root.appendingPathComponent("ending.mp3")
         _=try await FolioAudio.mix([a,b],to:musical,speed:1,music:true)
         let length=try FolioAudio.duration(musical)

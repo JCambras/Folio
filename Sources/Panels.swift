@@ -112,7 +112,7 @@ struct OtherPanel:View {
             Text("Enter minutes or minutes and seconds.").foregroundStyle(.secondary)
             TextField("18:30",text:$input).textFieldStyle(.roundedBorder).font(.system(size:28,weight:.medium,design:.rounded)).onAppear{input=stamp(Double(vm.seconds))}
             Text("For example, 18, 18m or 18:30.").font(.callout).foregroundStyle(.secondary)
-            Button("Set duration"){if let number=requestedSeconds(input){vm.seconds=number;vm.panel=nil}}.buttonStyle(InkButton()).disabled(requestedSeconds(input)==nil).keyboardShortcut(.defaultAction)
+            Button("Set duration"){if let number=requestedSeconds(input){vm.changeDuration(number);vm.panel=nil}}.buttonStyle(InkButton()).disabled(requestedSeconds(input)==nil).keyboardShortcut(.defaultAction)
         }
     }
 }

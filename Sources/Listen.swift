@@ -252,6 +252,8 @@ private struct StatementEvidence: View {
                             line.reviews?.removeAll { $0.statement == claim.statement }
                         }
                     }
+                } else if claim.kind == .filler {
+                    Text("Remove this stock response before recording.")
                 } else if claim.kind == .unsupported {
                     Text("Edit or remove this statement before recording. Only confirm a passage if it supports the entire statement.")
                     ForEach(claim.candidates.indices,id:\.self) { index in
@@ -269,7 +271,7 @@ private struct StatementEvidence: View {
             }.frame(maxWidth:.infinity,alignment:.leading)
         } label: {
             Text(claim.kind.rawValue + " · " + claim.statement)
-                .lineLimit(1).foregroundColor(claim.kind == .unsupported ? .orange : .secondary)
+                .lineLimit(1).foregroundColor(claim.blocksRecording ? .orange : .secondary)
         }.font(.caption)
     }
 }
@@ -291,9 +293,20 @@ struct SceneForm:View{
                                 Picker("Host",selection:$s.lines[i].host){Text(opt.hostA).tag(0);Text(opt.hostB).tag(1)}.labelsHidden().frame(width:92).controlSize(.small)
                             }
                             VStack(alignment:.leading,spacing:6) {
+                                if checks[i].contains(where: \.blocksRecording) {
+                                    Text("Exchange \(i+1) needs review").font(.caption.bold()).foregroundStyle(.orange)
+                                }
                                 TextField("Spoken dialogue",text:$s.lines[i].text,axis:.vertical).textFieldStyle(.plain).font(.system(size:15)).lineLimit(1...).fixedSize(horizontal:false,vertical:true)
                                 ForEach(checks[i].indices,id:\.self) { row in
                                     StatementEvidence(claim:checks[i][row],line:$s.lines[i])
+                                }
+                                if let revision = ClaimReview.revision(checks[i]) {
+                                    if revision.isEmpty {
+                                        Button("Remove filler") { s.lines.remove(at:i) }.disabled(s.lines.count == 1)
+                                    } else {
+                                        Text(revision).font(.callout).textSelection(.enabled)
+                                        Button("Use revision") { s.lines[i].text = revision }
+                                    }
                                 }
                             }
                             Menu{
