@@ -2,6 +2,41 @@ import Foundation
 import FoundationModels
 import NaturalLanguage
 
+// Guided reading keeps source sentences intact. Character comes from the
+// framing question, never from adding background facts to the passage.
+private extension OriginalHost {
+    // Leave room for both hosts without trading away a step of the calculation.
+    var calculationQuestion: String {
+        switch self {
+        case .eleanor: return "What came first?"
+        case .marcus: return "Which assumption matters?"
+        case .sophie: return "Meaning what, exactly?"
+        case .james: return "That simple?"
+        case .maya: return "How to check?"
+        case .jack: return "What’s at stake?"
+        case .olivia: return "What happens next?"
+        case .theo: return "What counts?"
+        case .grace: return "Which step first?"
+        case .finn: return "What’s surprising?"
+        }
+    }
+
+    func question(about term: String) -> String {
+        switch self {
+        case .eleanor: return "What came before, and how did that shape \(term)?"
+        case .marcus: return "Which assumption about \(term) should we test?"
+        case .sophie: return "When you say \(term), what do you mean?"
+        case .james: return "Is \(term) quite as straightforward as advertised?"
+        case .maya: return "How could we test what makes \(term) work?"
+        case .jack: return "What decision might turn on \(term)?"
+        case .olivia: return "Where does the story of \(term) begin?"
+        case .theo: return "What counts as \(term), and where would you draw the line?"
+        case .grace: return "What’s the first step in understanding \(term)?"
+        case .finn: return "What’s the oddest little detail about \(term)?"
+        }
+    }
+}
+
 /// All requests stay on device. Source selection never sees host directions.
 enum Writer {
     static var available: Bool {
@@ -210,7 +245,10 @@ enum Writer {
         let skeptic = context.contains("skeptic") || context.contains("challenge")
         let quick = context.contains("quick") || context.contains("short turns")
         let story = context.contains("story") || context.contains("scene")
-        let bAsks = context.contains("b: skeptic") || context.contains("b: interviewer")
+        var bAsks = context.contains("b: skeptic") || context.contains("b: interviewer")
+        if let cast = o.cast, cast.first != nil || cast.second != nil {
+            bAsks = cast.first == nil
+        }
         var prompts = [
             "What’s worth remembering about \(term)?",
             "If someone asked you to explain \(term), where would you start?",
@@ -228,13 +266,15 @@ enum Writer {
         }
         var question = prompts[index%prompts.count]
         let direct = selected.first.flatMap { $0.text.contains(" because ") && $0.words < 38 && $0.words > 8 ? $0 : nil }
-        if let direct, let cut = direct.text.range(of:" because "), !skeptic {
-            let claim = String(direct.text[..<cut.lowerBound])
-            if (3...17).contains(length(claim)) { question = claim + ". What explains that?" }
+        if direct != nil && !skeptic {
+            question = "What cause and effect should we listen for here?"
         }
         if !heard.isEmpty && (index == 0 || direct == nil) { question = harderQuestion(term,heard.count+index) }
-        else if story && index == 0 { question = "Picture the moment you have to explain \(term) to someone else. What comes first?" }
+        else if story && index == 0 { question = "When you picture explaining \(term) to someone else, what comes first?" }
         let firstHost = o.solo ? 0 : (bAsks ? 1 : index%2)
+        if heard.isEmpty, let host = o.cast?.speaker(firstHost) {
+            question = host.question(about:term)
+        }
         let usePrompt = target >= 30 && length(body) > 14 && selected.first?.text.last != "?"
         var lines = [SpokenLine]()
         if usePrompt { lines.append(SpokenLine(host:firstHost,text:question,studyPrompt:question)) }
@@ -277,18 +317,27 @@ enum Writer {
         let flexible=target+max(5,target/16)
         let quick=o.persona.localizedCaseInsensitiveContains("quick") || o.persona.localizedCaseInsensitiveContains("skeptic")
         let reverse=o.persona.localizedCaseInsensitiveContains("B: interviewer") || o.persona.localizedCaseInsensitiveContains("B: skeptic")
+        let role=reverse ? 1:0
+        // Reserve the actual spoken prompts before selecting whole observations.
+        let speakers = o.solo ? [0] : [1-role,role]
+        var prompts = speakers.compactMap { speaker -> SpokenLine? in
+            guard let host = o.cast?.speaker(speaker) else { return nil }
+            let question = host.calculationQuestion
+            return SpokenLine(host:speaker,text:question,studyPrompt:question)
+        }
+        let evidenceBudget = flexible - length(prompts)
         let ask=percent ? ["A percentage of what, exactly?","Which amount are we taking a percentage of?","What’s the starting value this time?"][index%3] :
             ["What would you predict?","What are we counting here?","How would you check that?"][index%3]
         var chosen=[Passage]()
         var used=0
         let priority=ps.indices.first(where:{ps[$0].score>=8}) ?? 0
         var start=0
-        if ps.prefix(priority+1).reduce(0,{$0+$1.words})>target {
+        if ps.prefix(priority+1).reduce(0,{$0+$1.words})>min(target,evidenceBudget) {
             start=priority
             while start>0 && ps[start-1...priority].reduce(0,{$0+$1.words})<target/2 { start-=1 }
         }
         for p in ps.dropFirst(start) {
-            if used+p.words>flexible {break}
+            if used+p.words>evidenceBudget {break}
             chosen.append(p)
             used+=p.words
         }
@@ -302,18 +351,29 @@ enum Writer {
              (averages ? ["Who is average?","What the middle tells us","What the total tells us"] : [topic,"Checking the arithmetic","What the numbers tell us"])
         let question=shift ? "Why does the starting amount matter?" : (averages ? "What does the average tell you in this example?" : "How would you explain the calculation?")
         let key=chosen.last(where:{$0.text.localizedCaseInsensitiveContains("because") || $0.text.localizedCaseInsensitiveContains("that is why")}) ?? chosen.last(where:{!$0.text.hasSuffix("?") && ($0.text.localizedCaseInsensitiveContains("mean ") || $0.text.localizedCaseInsensitiveContains("median "))}) ?? chosen.last(where:{ !$0.text.hasSuffix("?") && $0.words>=6 }) ?? chosen[0]
-        let role=reverse ? 1:0
         var lines=[SpokenLine]()
         func say(_ host:Int,_ words:String) {
             let speaker=o.solo ? 0:host
-            if lines.last?.host==speaker,let previous=lines.last, length(previous.text)<(quick ? 12:24) {
+            if let previous = lines.last, previous.host == speaker,
+               !previous.text.hasSuffix("?"), !words.hasSuffix("?"),
+               length(previous.text) < (quick ? 12:24) {
                 lines[lines.count-1].text+=" "+words
             } else {lines.append(SpokenLine(host:speaker,text:words))}
         }
-        var inserted=false
+        // Give each selected character a separate question and let the other
+        // speaker answer with the next intact observation. Keep source Q&A together.
+        var inserted = !prompts.isEmpty
         for (j,p) in chosen.enumerated() {
+            if let prompt = prompts.first, !p.text.hasSuffix("?"),
+               j == 0 || !chosen[j-1].text.hasSuffix("?") {
+                lines.append(prompts.removeFirst())
+                say(1-prompt.host,p.text)
+                continue
+            }
             if j>0 && !inserted && (chosen[j-1].text.contains("%") || chosen[j-1].text.localizedCaseInsensitiveContains("percent") || (!percent && j==1)) {
-                let prompt=shift && j<=2 && index==0 ? (quick ? "Back where we started?" : "So, back where we started?") : ask
+                let fallback=shift && j<=2 && index==0 ? (quick ? "Back where we started?" : "So, back where we started?") : ask
+                let asking = o.solo ? 0 : 1-(lines.last?.host ?? role)
+                let prompt = o.cast?.speaker(asking)?.question(about:subject) ?? fallback
                 if used+length(prompt)<=flexible && !p.text.hasSuffix("?") && !chosen[j-1].text.hasSuffix("?") {
                     say(1-(lines.last?.host ?? role),prompt)
                     lines[lines.count-1].studyPrompt = prompt
@@ -514,10 +574,11 @@ enum Writer {
         let gap=target-length(lines)
         let raw=lines.map(\.text).joined(separator:" ").lowercased()
         if gap>=14 && words<target && last && !raw.contains(source.key.lowercased()) {
-            let lead=isQuestion && !raw.contains(ask.lowercased()) ? ask:"What should I check before I try this myself?"
+            let useRecall = isQuestion && !raw.contains(ask.lowercased())
+            let lead = useRecall ? ask : "What should I check before I try this myself?"
             let response=source.key
             if length(lead)+length(response) <= gap+max(5,target/13) {
-                lines.append(SpokenLine(host:options.solo ? 0:1-ending.host,text:lead))
+                lines.append(SpokenLine(host:options.solo ? 0:1-ending.host,text:lead,studyPrompt:useRecall ? nil : lead))
                 lines.append(SpokenLine(host:options.solo ? 0:ending.host,text:response))
             }
         }
@@ -573,7 +634,8 @@ enum Writer {
             var scene = generated.map{tighten($0,target:wanted,options:options,last:index+1==buckets.count)} ?? reading(bucket,target:wanted,index:index,options:options,after:heard)
             if index == 0, !heard.isEmpty, let first = scene.section.lines.first, !first.text.contains("?") {
                 let term = topics(bucket.map(\.text).joined(separator:" ")).first ?? "this"
-                scene.section.lines.insert(SpokenLine(host:options.solo ? 0 : 1-first.host,text:harderQuestion(term,heard.count)),at:0)
+                let prompt = harderQuestion(term,heard.count)
+                scene.section.lines.insert(SpokenLine(host:options.solo ? 0 : 1-first.host,text:prompt,studyPrompt:prompt),at:0)
             }
             if heard.contains(where: { $0.title==scene.section.title }) { scene.section.title += " · a closer look" }
             if scenes.contains(where: { $0.section.title==scene.section.title }) {
