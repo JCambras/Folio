@@ -426,12 +426,20 @@ enum Writer {
         return !shared.isEmpty && shared.count >= min(3, words.count) && numbers(text).isSubset(of:numbers(evidence))
     }
 
-    // Edit model speech only, before speaker and timing checks. Require a full
-    // sentence boundary so “Exactly 12.5 liters” and quoted speech survive.
-    private static func dialogueText(_ text: String) -> String {
-        text.replacingOccurrences(
-            of: #"(?i)^(?:(?:absolutely|exactly|i agree|that's right|that’s right|great question|good question|thanks for listening|let’s dive in|let's dive in|um|uh)(?:[.!]+(?: |$)|$))+"#,
-            with: "", options: .regularExpression)
+    private static let stockPraise = #"(?:great|good) (?:question|point)"#
+    private static let stockResponse = #"(?:absolutely|exactly|i agree|that['’]s right|\#(stockPraise)|thanks for listening|let['’]s dive in|um|uh)"#
+    private static let stockResponsePrefix = #"(?i)^(?:"# + stockResponse + #"(?:,\s+"# + stockResponse + #")*(?:[.!]+(?:\s+|$)|$))+"#
+    private static let repeatedPraisePrefix = #"(?i)^\#(stockPraise)(?:,\s+\#(stockPraise))+,\s+"#
+
+    // A full sentence boundary protects substantive statements such as
+    // “Exactly 12.5 liters” and “Great point, but this depends on the count.”
+    static func dialogueText(_ text: String) -> String {
+        text.replacingOccurrences(of:stockResponsePrefix,with:"",options:.regularExpression)
+    }
+
+    static func remainderAfterRepeatedPraise(_ text: String) -> String? {
+        guard let prefix = text.range(of:repeatedPraisePrefix,options:.regularExpression) else { return nil }
+        return String(text[prefix.upperBound...])
     }
 
     private static func parse(_ raw: String, evidence: String, source: [Passage], solo: Bool) -> Scene? {
