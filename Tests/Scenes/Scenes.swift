@@ -6,7 +6,7 @@ import SwiftUI
 /// episodes and credentials. No screenshots of the Mac desktop are taken.
 @main @MainActor
 enum SceneChecks {
-    static let scenes = ["studio", "ask", "bookshelf", "loaded", "hosts", "player", "reader", "library", "options"]
+    static let scenes = ["studio", "producer", "ask", "bookshelf", "loaded", "hosts", "player", "reader", "library", "options"]
     static let tabs = ["reader":"Transcript", "guide":"Guide", "sources":"Sources", "chapters":"Chapters"]
     static let sizes = [(1110, 738), (800, 628)]
 
@@ -61,6 +61,7 @@ enum SceneChecks {
         try attachClip(audio,to:&demo)
         try await verifyStudio(demo, out: out)
         try await verifyInterruptedBrief()
+        try await verifyProducerPlan()
         try await verifyAskImport()
         try await verifyLongEpisode()
         try await verifyDeeper(demo)
@@ -109,10 +110,11 @@ enum SceneChecks {
             preferences.set(tabs[scene] ?? "Transcript",forKey:"readerTab")
             if vm.docked { vm.expandPlayer() }
             vm.items = []
+            vm.creationMode = scene == "producer" ? .producer : .quick
             vm.loading = ""
             vm.library = scene == "welcome" ? [] : shelf.reversed() + [demo]
             switch scene {
-            case "loaded", "cover", "docked", "browsing":
+            case "producer", "loaded", "cover", "docked", "browsing":
                 vm.jacket.printID = UUID(uuidString:"2EFD90E4-AE21-4062-972C-0BEC2513D0B1")!
                 vm.jacket.palette = 1
                 vm.page = .create
@@ -286,7 +288,149 @@ enum SceneChecks {
         }
     }
 
+    static func verifyAppendedReview() async throws {
+        defer { try? FileManager.default.removeItem(at: CreationBrief.file) }
+        let studio = Studio()
+        studio.home()
+        studio.addText("First note.")
+        studio.addText("First note.")
+        studio.create()
+        await studio.task?.value
+        guard studio.pieces.count == 2 else { throw FolioError("Expected duplicate review") }
+        studio.correctSource(0, text:"Corrected note.")
+        let corrected = studio.pieces[0]
+        let skipped = studio.pieces[1].passageID
+        studio.skipSource(1)
+        studio.home()
+        studio.addText("New note.")
+        studio.create()
+        studio.stop()
+        await studio.task?.value
+        let resumed = Studio()
+        var writes = 0
+        resumed.writeDraft = { _,_,_ in writes += 1; throw CancellationError() }
+        resumed.create()
+        await resumed.task?.value
+        guard resumed.page == .sources, writes == 0, resumed.pieces.count == 2,
+              resumed.pieces.first == corrected, resumed.pieces.last?.text == "New note.",
+              case .pending(let saved)? = try CreationBrief.load(), saved.imported == 3,
+              saved.removedGaps.map(\.passageID) == [skipped] else {
+            throw FolioError("Appending after Back must preserve corrections and skips and return to review")
+        }
+        resumed.home()
+        resumed.addText("Another note.")
+        resumed.create()
+        await resumed.task?.value
+        resumed.correctSource(0, text:"Correction made after adding a file.")
+        let latest = resumed.pieces
+        resumed.home()
+        resumed.undoMove()
+        guard Studio().pieces == Array(latest.dropLast()) else {
+            throw FolioError("Undo Add reverted a later correction to an existing capture")
+        }
+        resumed.undoMove()
+        guard Studio().pieces == latest else { throw FolioError("Redo Add lost a reviewed capture") }
+    }
+
+    static func verifyStaleImport() async throws {
+        defer { try? FileManager.default.removeItem(at:CreationBrief.file) }
+        let importing = Studio()
+        importing.addText("Material removed during import.")
+        importing.addText("Material removed during import.")
+        importing.create()
+        // Both windows run on MainActor. Clear the checkpoint synchronously
+        // before the pending import task gets a chance to publish its result.
+        let other = Studio()
+        other.items = []
+        guard try CreationBrief.load() == nil else { throw FolioError("Clear did not remove the pending import") }
+        await importing.task?.value
+        guard importing.problem != nil, try CreationBrief.load() == nil else {
+            throw FolioError("A stale import restored private material after Clear")
+        }
+    }
+
+    static func verifyReorderedReview() async throws {
+        defer { try? FileManager.default.removeItem(at:CreationBrief.file) }
+        let studio = Studio()
+        studio.home()
+        studio.creationMode = .producer
+        studio.addText("First evidence from a project meeting.")
+        studio.addText("Private note to remove.")
+        studio.addText("Last evidence from a project meeting.")
+        let root = FolioPaths.root
+        let first = root.appendingPathComponent("first/page.jpg")
+        let last = root.appendingPathComponent("last/page.jpg")
+        studio.accept([first], explicit:true)
+        studio.create()
+        await studio.task?.value
+        guard studio.page == .sources, studio.pieces.count == 4 else { throw FolioError("Expected source review") }
+        studio.correctSource(0, text:"First evidence with the corrected number.")
+        let originals = studio.pieces
+        studio.skipSource(3)
+        studio.home()
+        studio.priorItems = studio.items
+        studio.items.remove(at:1)
+        studio.priorItems = studio.items
+        studio.items.swapAt(0,1)
+        let reordered = Studio()
+        guard reordered.page == .sources,
+              reordered.pieces.map(\.passageID) == [originals[2].passageID, originals[0].passageID],
+              reordered.pieces.last?.text == originals[0].text,
+              !reordered.items.contains(where:{ $0.body == "Private note to remove." }) else {
+            throw FolioError("Reordering or removing a file must retain the other reviewed passages after restart")
+        }
+        reordered.home()
+        reordered.accept([last], explicit:true)
+        reordered.priorItems = reordered.items
+        reordered.items.swapAt(1,3) // New file before a previously reviewed one.
+        reordered.create()
+        reordered.stop()
+        await reordered.task?.value
+        let resumed = Studio()
+        resumed.create()
+        await resumed.task?.value
+        guard resumed.page == .sources, resumed.pieces.count == 3,
+              resumed.pieces.last?.passageID == originals[0].passageID,
+              resumed.pieces.last?.text == originals[0].text,
+              case .pending(let saved)? = try CreationBrief.load(),
+              saved.removedGaps.map(\.passageID) == [originals[3].passageID],
+              saved.pieces[1].isGap, saved.pieces[1].label != saved.removedGaps.first?.label else {
+            throw FolioError("Resume must keep the skipped namesake distinct from the new gap")
+        }
+        let review = Studio()
+        var offered = [String]()
+        try await review.makeScript { offered = $0; return false }
+        guard offered.count == 2, Set(offered).count == 2 else { throw FolioError("Ambiguous omission approval") }
+        review.home()
+        review.priorItems = review.items
+        review.items = []
+        guard try CreationBrief.load() == nil, Studio().items.isEmpty else {
+            throw FolioError("Cleared private material reappeared on restart")
+        }
+        review.undoMove()
+        guard Studio().pieces == saved.pieces else { throw FolioError("Undo Clear lost reviewed corrections") }
+        let current = Studio()
+        current.correctSource(1, text:"The newly added page confirms the revised timeline.")
+        resumed.correctSource(1, text:"An edit from the stale review.")
+        guard resumed.problem != nil, Studio().pieces == current.pieces else {
+            throw FolioError("A stale review replaced a more recent correction")
+        }
+        let skipped = saved.removedGaps[0].label
+        try await current.makeScript { $0 == [skipped] }
+        guard let episode = current.current, episode.gaps == saved.removedGaps,
+              episode.transcript().contains("Skipped " + skipped),
+              episode.transcript(true).contains("Skipped " + skipped) else {
+            throw FolioError("Repair must leave only the skipped namesake in the transcript and guide")
+        }
+        current.home()
+        try FileManager.default.removeItem(at:episode.dir)
+        print("PASS reordered, removed, skipped and cleared sources survive interruption without mixing up namesakes")
+    }
+
     static func verifyInterruptedBrief() async throws {
+        try await verifyStaleImport()
+        try await verifyReorderedReview()
+        try await verifyAppendedReview()
         try await verifyPreferencesAfterImport()
         try await verifyPendingPhoto()
         let studio = Studio()
@@ -314,6 +458,14 @@ enum SceneChecks {
             throw FolioError("Resuming import must reach source review")
         }
         resumed.pieces[1].text = "A correction made at review."
+        let correction = resumed.pieces
+        resumed.home()
+        resumed.creationMode = .producer
+        resumed.create()
+        await resumed.task?.value
+        guard resumed.page == .sources, resumed.pieces == correction else {
+            throw FolioError("Returning in Producer Mode must preserve source corrections")
+        }
         let review = Studio()
         guard review.page == .sources, review.pieces == resumed.pieces, review.reviewPlan else {
             throw FolioError("Reopening must preserve corrected evidence")
@@ -345,11 +497,42 @@ enum SceneChecks {
         let script = Studio()
         guard writes == 1, requests == 0, script.page == .script,
               script.current?.id == review.current?.id, script.current?.bookID == book.id,
-              script.current?.options == studio.target, script.current?.pieces == review.pieces else {
+              script.current?.options == resumed.target, script.current?.pieces == review.pieces else {
             throw FolioError("One approved review must reopen exactly one draft without recording")
         }
         script.home()
         print("PASS import interruption, source corrections and one current review survive reopening")
+    }
+
+    static func verifyProducerPlan() async throws {
+        let studio = Studio()
+        studio.home()
+        studio.creationMode = .producer
+        studio.question = "Which average should we use?"
+        studio.episodePlan.thesis = "A single number can disguise variation."
+        studio.episodePlan.conclusion = "Check how the values are distributed."
+        studio.addText(Episode.demo.pieces[0].text)
+        studio.creationMode = .quick
+        guard studio.requiresScriptReview else { throw FolioError("A hidden Producer plan must still require review") }
+        studio.creationMode = .producer
+        studio.create()
+        studio.stop()
+        await studio.task?.value
+        let resumed = Studio()
+        guard resumed.creationMode == .producer, resumed.question == studio.question,
+              resumed.items == studio.items, resumed.episodePlan == studio.episodePlan else {
+            throw FolioError("Producer plan or material lost across mode switch and restart")
+        }
+        resumed.recordBlock = { _,_,_ in throw FolioError("Producer recorded without approval") }
+        resumed.create()
+        await resumed.task?.value
+        let lines = resumed.script.sections.flatMap { $0.lines.map(\.text) }
+        guard resumed.problem == nil, resumed.page == .script, lines.first == studio.question,
+              lines.dropFirst().first == studio.episodePlan.thesis, lines.last == studio.episodePlan.conclusion else {
+            throw FolioError("The edited plan did not reach the local script")
+        }
+        resumed.home()
+        print("PASS Producer plan survives switching and interrupted import and reaches the editable script")
     }
 
     static func verifyPreferencesAfterImport() async throws {
@@ -405,8 +588,8 @@ enum SceneChecks {
             defaults.set(false,forKey:"useEleven")
             for key in ["voiceA","voiceB","creditCap"] { defaults.removeObject(forKey:key) }
         }
-        enum Route { case typed, prefilled, ordinary }
-        for (route,paid) in [(Route.typed,true),(.typed,false),(.prefilled,true),(.ordinary,false)] {
+        enum Route { case typed, prefilled, producer, ordinary }
+        for (route,paid) in [(Route.typed,true),(.typed,false),(.prefilled,true),(.producer,false),(.ordinary,false)] {
             defaults.set(paid,forKey:"useEleven")
             let studio = Studio()
             // Offline guided reading always adds a notice, which alone would force review.
@@ -431,6 +614,10 @@ enum SceneChecks {
                 studio.question = question
                 studio.openQuestion()
                 studio.home()
+            case .producer:
+                guard studio.creationMode == .quick else { throw FolioError("Studio must start in Quick Create") }
+                studio.creationMode = .producer
+                studio.question = question
             case .ordinary:
                 studio.question = question // A Studio focus alone is not an Ask Folio request.
             }
@@ -445,12 +632,12 @@ enum SceneChecks {
             guard studio.problem == nil, studio.page == .script,
                   studio.current?.options.focus == question, !studio.script.sections.isEmpty,
                   studio.script.notice.isEmpty, requests.isEmpty, studio.current?.spent == 0 else {
-                throw FolioError("Ask Folio → Add files must show editable chapters before narration")
+                throw FolioError("Ask Folio and Producer Mode must show editable chapters before narration")
             }
             studio.render()
             await studio.task?.value
             guard requests == [paid] else { throw FolioError("Record must start the selected voice provider") }
-            print("PASS Ask Folio (\(route)) → Add files waits for Record with \(paid ? "paid" : "local") voices")
+            print("PASS Studio (\(route)) → Add files waits for Record with \(paid ? "paid" : "local") voices")
         }
     }
 
@@ -575,6 +762,9 @@ enum SceneChecks {
         let last = SourcePiece(label:"Item 3 · page.jpg", text:"", sourceOrder:2)
         original.pieces[0].text = "Some restaurants divide the bill equally among all the diners at a table."
         original.pieces[0].sourceOrder = 1
+        let plan = EpisodePlan(thesis:"Consider the dinner bill.", conclusion:"Read the receipt.")
+        original.options.episodePlan = plan
+        original.options.focus = "How do we split the bill?"
         original.gaps = [first, last]
         original.omissions = [first.label, last.label]
         try attachClip(sample.file!, to:&original)
@@ -630,7 +820,17 @@ enum SceneChecks {
         await studio.task?.value
         guard estimates == [declinedEstimate, declinedEstimate], requests == 1
         else { throw FolioError("Approving the repaired preview must start exactly one recording request") }
-        for episode in [original,revised] { try FileManager.default.removeItem(at:episode.dir) }
+        studio.recut(60)
+        await studio.task?.value
+        guard let cut = studio.current, cut.id != revised.id else { throw FolioError("Missing repaired recut") }
+        for edition in [revised, cut] {
+            let lines = edition.draft.sections.flatMap(\.lines).map(\.text)
+            guard lines.starts(with:[original.options.focus, plan.thesis]), lines.last == plan.conclusion,
+                  lines.filter({ $0 == plan.thesis }).count == 1 else {
+                throw FolioError("Repair and recut must honor the saved Producer plan exactly once")
+            }
+        }
+        for episode in [original,revised,cut] { try FileManager.default.removeItem(at:episode.dir) }
         print("PASS cancel and retry a saved repair, review a new draft and reopen the untouched recording")
     }
 

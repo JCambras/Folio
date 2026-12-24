@@ -64,6 +64,31 @@ struct SourcePiece: Codable, Hashable, Sendable {
         return Int(label.components(separatedBy:" · p. ").last ?? "")
     }
 }
+enum CreationMode: String, Codable, Sendable {
+    case quick = "Quick Create"
+    case producer = "Producer Mode"
+}
+
+struct EpisodePlan: Codable, Hashable, Sendable {
+    var thesis = ""
+    var conclusion = ""
+
+    var isEmpty: Bool { thesis.isEmpty && conclusion.isEmpty }
+
+    /// These lines are listener-authored script, never source passages.
+    func apply(to draft: inout Draft, question: String, solo: Bool) {
+        guard !draft.sections.isEmpty else { return }
+        var opening = [SpokenLine]()
+        if !question.isEmpty { opening.append(.init(host:solo ? 0 : 1, text:question)) }
+        if !thesis.isEmpty { opening.append(.init(host:0, text:thesis)) }
+        draft.sections[0].lines.insert(contentsOf:opening, at:0)
+        if !conclusion.isEmpty {
+            let last = draft.sections.count - 1
+            draft.sections[last].lines.append(.init(host:0, text:conclusion))
+        }
+    }
+}
+
 struct WriteOptions: Codable, Hashable, Sendable {
     var cast: HostCast?
     func withHosts(_ profile: ShowProfile?) -> Self {
@@ -85,6 +110,8 @@ struct WriteOptions: Codable, Hashable, Sendable {
     var hostA: String
     var hostB: String
     var persona: String
+    var episodePlan: EpisodePlan? = nil
+    var creationMode: CreationMode? = nil
     var flexible: Bool? = nil  // Older drafts default to Fit my time.
     var flexibleLimit: Int { seconds + min(seconds / 5, 180) }
     var limit: Double { Double(flexible == true ? flexibleLimit : seconds) }
