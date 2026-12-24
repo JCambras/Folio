@@ -6,7 +6,7 @@
 
 ![Folio Studio in dark mode with the sample episode.](Design/Studio.png)
 
-Drop in book pages, a lecture or your notes, choose a duration and press Return. Folio reads the sources, drafts a conversation or solo lesson, and records it with Mac voices or your ElevenLabs account. Start with **Play sample** to hear a 92-second lesson about six lunch bills and one very expensive order of oysters.
+Drop in book pages, a lecture or your notes, choose a duration and press Return. Folio reads the sources, drafts a conversation or solo lesson, and records it with Mac voices or your ElevenLabs account. Choose **Play demo** in the first-episode guide or **Play sample** on the empty Studio cover to hear a 92-second lesson about six lunch bills and one very expensive order of oysters.
 
 - **Make the hosts your own.** Give Host Studio up to ten podcast transcripts. Choose what you like about each one and audition two original hosts. Your episode gets its facts from separate material.
 - **Go deeper.** Finish a short episode and ask for more. The next part skips what you’ve heard and starts with a harder question.
@@ -19,7 +19,7 @@ Drop in book pages, a lecture or your notes, choose a duration and press Return.
 
 Have an idea for Folio? Join the conversation in [Backlog ideas](https://github.com/JCambras/Folio/issues/1).
 
-## Three ways to start in the 1.4 beta
+## Three ways to start
 
 **Studio** opens first. Drop in a photo, page-turn video, PDF, recording or notes and choose a length. Direct import and shelf scanning sit beside the clock so neither route requires a setup wizard.
 
