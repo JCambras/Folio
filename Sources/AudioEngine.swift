@@ -34,6 +34,16 @@ enum FolioAudio {
         throw FolioError("The audio in \(url.lastPathComponent) is missing or unreadable. Recreate this section.")
     }
 
+    /// A gapless decoder may omit MP3 priming and padding. Count every audio
+    /// frame in the exported master, even on Macs that hide these samples.
+    static func encodedDuration(_ url: URL) throws -> Double {
+        let decoded = try duration(url)
+        guard url.pathExtension.lowercased() == "mp3" else { return decoded }
+        let data = try Data(contentsOf:url,options:.mappedIfSafe)
+        guard let stream = mpegInfo(data) else { throw FolioError("Unable to verify the complete MP3.") }
+        return max(decoded,stream.seconds)
+    }
+
     private struct MPEG {
         var seconds: Double = 0
         var payload = 0
@@ -182,14 +192,15 @@ enum FolioAudio {
         @MainActor private var speaker: AVSpeechSynthesizer?
         init(_ path: URL) { self.path = path }
 
-        @MainActor func begin(_ text: String, host: Int, rate: Double) {
+        @MainActor func begin(_ text: String, host: Int, rate: Double, voiceID: String?) {
             let speech = AVSpeechSynthesizer()
             speaker = speech
             let voices = AVSpeechSynthesisVoice.speechVoices()
                 .filter { $0.language.hasPrefix("en") }
                 .sorted { $0.quality.rawValue > $1.quality.rawValue }
             let request = AVSpeechUtterance(string: text)
-            request.voice = voices.first { $0.gender == (host == 0 ? .male : .female) }
+            request.voice = voiceID.flatMap { id in voices.first { $0.identifier == id } }
+                ?? voices.first { $0.gender == (host == 0 ? .male : .female) }
                 ?? AVSpeechSynthesisVoice(language: host == 0 ? "en-GB" : "en-US")
             request.rate = AVSpeechUtteranceDefaultSpeechRate * Float(min(1.3, max(0.7, rate)) * 0.95)
             speech.write(request) { [weak self] buffer in self?.consume(buffer) }
@@ -234,10 +245,10 @@ enum FolioAudio {
             finished = true
         }
 
-        func render(_ line: String, host: Int, rate: Double) async throws -> Bool {
+        func render(_ line: String, host: Int, rate: Double, voiceID: String?) async throws -> Bool {
             try Task.checkCancellation()
             let start = ProcessInfo.processInfo.systemUptime
-            await begin(line, host: host, rate: rate)
+            await begin(line, host: host, rate: rate, voiceID: voiceID)
             do {
                 while true {
                     try Task.checkCancellation()
@@ -259,7 +270,7 @@ enum FolioAudio {
 
     /// Runs the macOS speech renderer with private, short-lived input files so
     /// book passages never appear in process arguments. No speech data is sent.
-    static func speak(_ lines: [SpokenLine], to url: URL, rate: Double) async throws {
+    static func speak(_ lines: [SpokenLine], to url: URL, rate: Double, voices: MacVoices? = nil) async throws {
         try Task.checkCancellation()
         guard !lines.isEmpty, rate.isFinite, rate > 0 else { throw FolioError("Add a spoken line to this section.") }
         let dir = try scratch()
@@ -280,7 +291,12 @@ enum FolioAudio {
             let out = dir.appendingPathComponent("voice-\(index).aiff")
             let voice = line.host == 0 ? a : b
             var rendered = false
-            for candidate in [voice, nil] {
+            let selected = voices?.identifier(line.host)
+            if let selected, !available.contains(where: { $0.identifier == selected }) {
+                throw FolioError("A saved Mac voice is unavailable. Install it or choose another voice in Host Studio.")
+            }
+            // say resolves by display name. Explicit choices need the exact AVFoundation ID.
+            for candidate in [voice, nil] where selected == nil {
                 try Task.checkCancellation()
                 if fm.fileExists(atPath: out.path) { try fm.removeItem(at: out) }
                 let args = (candidate.map { ["-v", $0] } ?? []) + ["-r", wpm, "-o", out.path, "-f", input.path]
@@ -295,7 +311,7 @@ enum FolioAudio {
             if !rendered {
                 let retry = dir.appendingPathComponent("voice-\(index).caf")
                 let backup = SpeechCapture(retry)
-                if try await backup.render(text, host: line.host, rate: rate),
+                if try await backup.render(text, host: line.host, rate: rate, voiceID: selected),
                    (try? duration(retry)) ?? 0 > 0.04 {
                     pieces.append(retry)
                     continue
@@ -364,12 +380,51 @@ enum FolioAudio {
         return seconds
     }
 
+    private static func inspect(_ url: URL, spans: [Double] = [], cancellable: Bool = true,
+                                open: (URL) throws -> AVAudioFile = { try AVAudioFile(forReading:$0) }) throws {
+        if cancellable { try Task.checkCancellation() }
+        if let file = try? open(url) {
+            try inspectLevels(file, spans:spans, cancellable:cancellable)
+            return
+        }
+        let failure = "Cannot check the audio in \(url.lastPathComponent)."
+        guard let seconds = try? duration(url) else { throw FolioError(failure) }
+        guard let tool = MediaTool.url else {
+            // Preserve the frame-verified MP3 path when neither decoder is available.
+            guard url.pathExtension.lowercased() == "mp3",
+                  let bytes = try? Data(contentsOf:url,options:.mappedIfSafe), mpegInfo(bytes) != nil else {
+                throw FolioError(failure)
+            }
+            return
+        }
+        let folder = try scratch()
+        defer { try? fm.removeItem(at:folder) }
+        let decoded = folder.appendingPathComponent("inspection.caf")
+        let process = Process()
+        process.executableURL = tool
+        process.arguments = ["-nostdin", "-hide_banner", "-loglevel", "error", "-xerror",
+                             "-protocol_whitelist", "file,pipe", "-i", url.path, "-map", "0:a:0",
+                             "-c:a", "pcm_f32le", decoded.path]
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        let deadline = ProcessInfo.processInfo.systemUptime + max(45,seconds)
+        defer { if process.isRunning { process.terminate() } }
+        while process.isRunning {
+            if cancellable { try Task.checkCancellation() }
+            guard ProcessInfo.processInfo.systemUptime < deadline else { throw FolioError(failure) }
+            Thread.sleep(forTimeInterval:0.025)
+        }
+        guard process.terminationStatus == 0, let file = try? AVAudioFile(forReading:decoded) else {
+            throw FolioError(failure)
+        }
+        try inspectLevels(file, spans:spans, cancellable:cancellable)
+    }
+
     // Check speech before normalization can disguise clipped or missing input.
     // Scan in 100 ms windows to keep memory bounded even for long recordings.
-    private static func inspect(_ url: URL, spans: [Double] = [], cancellable: Bool = true) throws {
-        guard let file = try? AVAudioFile(forReading:url) else {
-            throw FolioError("Cannot check the audio in \(url.lastPathComponent).")
-        }
+    private static func inspectLevels(_ file: AVAudioFile, spans: [Double], cancellable: Bool) throws {
         let format = file.processingFormat
         let window = AVAudioFrameCount(max(1, format.sampleRate / 10))
         guard let buffer = AVAudioPCMBuffer(pcmFormat:format, frameCapacity:window) else {
@@ -426,7 +481,8 @@ enum FolioAudio {
 
     /// Returns measured segment lengths. The sum matches the delivered master,
     /// including the small amount of codec priming in some playback tools.
-    static func mix(_ urls: [URL], to url: URL, speed: Double, music: Bool = false) async throws -> [Double] {
+    static func mix(_ urls: [URL], to url: URL, speed: Double, music: Bool = false,
+                    openForInspection: (URL) throws -> AVAudioFile = { try AVAudioFile(forReading:$0) }) async throws -> [Double] {
         try Task.checkCancellation()
         guard !urls.isEmpty, speed.isFinite, (0.5...2).contains(speed) else {
             throw FolioError("Check the audio inputs and narration speed.")
@@ -438,7 +494,7 @@ enum FolioAudio {
         try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let temp = url.deletingLastPathComponent().appendingPathComponent(".folio-" + UUID().uuidString + "." + ext)
         defer { try? fm.removeItem(at: temp) }
-        for input in urls { try inspect(input) }
+        for input in urls { try inspect(input,open:openForInspection) }
         let durations: [Double]
         if let ffmpeg = MediaTool.url {
             durations = try await process(urls, to: temp, speed: speed, executable: ffmpeg, music: music)
@@ -454,7 +510,7 @@ enum FolioAudio {
             throw FolioError("The audio length failed verification. Keep your cached sections and retry.")
         }
         let spans = durations.map { $0 * measured / total }
-        try inspect(temp,spans:spans)
+        try inspect(temp,spans:spans,open:openForInspection)
         try Task.checkCancellation()
         guard rename(temp.path, url.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         return spans

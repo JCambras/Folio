@@ -2,6 +2,71 @@
 
 struct PersonaFixtures {
     static func main() async throws {
+        let names = ["Eleanor","Marcus","Sophie","James","Maya","Jack","Olivia","Theo","Grace","Finn"]
+        precondition(OriginalHost.allCases.map(\.rawValue) == names)
+        var samples = Set<[String]>()
+        var briefs = Set<String>()
+        for a in OriginalHost.allCases {
+            for b in OriginalHost.allCases where a != b {
+                var pair = PRecipe()
+                pair.choose(a, first:true)
+                pair.choose(b, first:false)
+                precondition(pair.profile.hostA == a.rawValue && pair.profile.hostB == b.rawValue)
+                precondition(samples.insert(pair.audition).inserted)
+                precondition(briefs.insert(pair.profile.instructions).inserted)
+            }
+        }
+        let passage = SourcePiece(label:"Orchard",text:"Bees transfer pollen between flowers when they gather nectar. The grains stick to hairs on their bodies. Some grains brush off on a different flower when the bee visits it for food. This transfer helps many fruit trees produce their crop.")
+        var openings = Set<String>()
+        for host in OriginalHost.allCases {
+            var pair = PRecipe()
+            pair.choose(host,first:true)
+            let options = Episode.demo.options.withHosts(pair.profile)
+            let draft = try await Writer.write(sources:[passage],options:options){_ in}
+            let lines = draft.sections.flatMap(\.lines)
+            precondition(Set(lines.map(\.host)) == [0,1])
+            precondition(!lines[0].text.contains(".") && lines[0].text.hasSuffix("?"))
+            precondition(openings.insert(lines[0].text).inserted)
+            precondition(draft.sections[0].references(in:[passage]) == [passage])
+        }
+        let calculations = [
+            "A bicycle had a starting price of 100 dollars in the store.",
+            "The manager reduced that price by 20 percent for a promotion.",
+            "The discount on this particular bicycle was therefore 20 dollars.",
+            "The customer paid the reduced price of 80 dollars at the register."
+        ]
+        let example = SourcePiece(label:"Sale",text:calculations.joined(separator:" "))
+        for speaker in 0...1 {
+            var questions = Set<String>()
+            for host in OriginalHost.allCases {
+                var options = Episode.demo.options
+                options.cast = HostCast(first:speaker == 0 ? host : .maya,
+                                        second:speaker == 1 ? host : .jack)
+                let draft = try await Writer.write(sources:[example],options:options){_ in}
+                let lines = draft.sections.flatMap(\.lines)
+                let prompts = lines.filter { $0.text.hasSuffix("?") }
+                precondition(prompts.count == 2)
+                let question = prompts.first { $0.host == speaker }!
+                precondition(questions.insert(question.text).inserted)
+                precondition(lines.filter { !$0.text.hasSuffix("?") }.map(\.text).joined(separator:" ") == example.text)
+            }
+        }
+        // At 145 wpm, 18 seconds targets 44 words (49 with the scene margin).
+        // The final observation fits alone but cannot fit with even one prompt.
+        let tight = SourcePiece(label:"Sale",text:example.text.replacingOccurrences(of:"the register.",with:"the main checkout register."))
+        for solo in [false,true] {
+            var options = Episode.demo.options
+            options.seconds = 18
+            options.solo = solo
+            options.cast = HostCast(first:.grace,second:.marcus)
+            let draft = try await Writer.write(sources:[tight],options:options){_ in}
+            let lines = draft.sections.flatMap(\.lines)
+            let questions = lines.filter { $0.text.hasSuffix("?") }
+            precondition(questions.map(\.host) == (solo ? [0] : [1,0]))
+            precondition(lines.allSatisfy { !$0.text.contains("? ") })
+            precondition(lines.filter { !$0.text.hasSuffix("?") }.map(\.text).joined(separator:" ") == calculations.prefix(3).joined(separator:" "))
+            precondition(lines.map(\.text).joined(separator:" ").split(separator:" ").count <= 49)
+        }
         let refs=try (0..<10).map{try PAnalysis.demo($0)}
         var test=PRecipe()
         let explanation=PAnalysis.summarize(refs,into:&test)
@@ -123,6 +188,40 @@ struct PersonaFixtures {
         precondition(vote.r1 == .storyteller && vote.r2 == .skeptic && vote.humor == .playful)
         if let sandbox=ProcessInfo.processInfo.environment["FOLIO_TEST_ROOT"],sandbox == FolioPaths.root.path {
             try FileManager.default.createDirectory(at:FolioPaths.root,withIntermediateDirectories:true)
+            // A pre-catalogue custom record has no host or voice identifiers.
+            let legacy = """
+            [{"recipe":{"id":"45C65E2B-B667-4EA5-87B3-EC41258256E9","title":"Local pair","a":"Maya","b":"Jules","r1":"Teacher","r2":"Skeptic","opening":"A question","rhythm":"Balanced turns","humor":"Dry wit","teaching":"Explain","ending":"Ask","direction":"","notes":"","evidence":""},"retained":[]}]
+            """
+            try Data(legacy.utf8).write(to:PStore.file)
+            var pair = try PStore.load()[0].recipe
+            precondition(pair.a == "Maya" && pair.b == "Jules" && pair.profile.cast == nil)
+            precondition(pair.r1 == .teacher && pair.r2 == .skeptic)
+            pair.choose(.maya, first:true)
+            pair.choose(.marcus, first:false)
+            var handoffs = Set<String>()
+            for relationship in PRelationship.allCases {
+                pair.relationship = relationship
+                precondition(handoffs.insert(pair.profile.instructions).inserted)
+            }
+            pair.relationship = .custom
+            pair.customHandoff = "Trade questions after each example."
+            pair.voiceA = "voice-one"
+            pair.voiceB = "voice-two"
+            let before = pair.profile
+            swap(&pair.voiceA, &pair.voiceB)
+            try PStore.save([PRecord(recipe:pair)])
+            let restored = try PStore.load()[0].recipe
+            precondition(restored.profile.instructions == before.instructions)
+            precondition(restored.profile.instructions.contains("Trade questions"))
+            precondition(restored.profile.cast?.first == .maya && restored.profile.cast?.second == .marcus)
+            let settings = RenderSettings(sample:true)
+            var episode = Episode.demo
+            episode.options = episode.options.withHosts(before)
+            let original = Producer.plan(episode,settings)[0]
+            episode.options = episode.options.withHosts(restored.profile)
+            let swapped = Producer.plan(episode,settings)[0]
+            precondition(swapped.file != original.file && swapped.lines == original.lines)
+            precondition(swapped.macVoices?.a == "voice-two" && swapped.macVoices?.b == "voice-one")
             try PStore.save([saved.portable])
             let reopened=try PStore.load()
             precondition(reopened[0].recipe.profile==same.profile)
