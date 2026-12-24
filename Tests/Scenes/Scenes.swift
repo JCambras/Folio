@@ -1050,6 +1050,7 @@ enum SceneChecks {
         var episode = Episode.demo
         episode.id = UUID()
         episode.sample = false
+        episode.draft = recordingDraft(episode.draft)
         try episode.save()
         defer { try? FileManager.default.removeItem(at:episode.dir) }
         let studio = Studio()
@@ -1060,7 +1061,8 @@ enum SceneChecks {
         studio.confirmCredits = { estimates.append($0); return true }
         studio.render(preview:true)
         await studio.task?.value
-        guard requests == 0, studio.current?.spent == 0, studio.problem != nil else {
+        guard requests == 0, estimates.isEmpty, studio.current?.spent == 0,
+              studio.problem?.contains("allowance") == true else {
             throw FolioError("Confirmation cannot override the episode limit")
         }
         studio.problem = nil
@@ -1072,7 +1074,8 @@ enum SceneChecks {
         }
         studio.render(preview:true)
         await studio.task?.value
-        guard estimates.count == 1, requests == 0, studio.current?.spent == 0 else {
+        guard estimates.count == 1, requests == 0, studio.current?.spent == 0,
+              studio.problem?.contains("voice settings changed") == true else {
             throw FolioError("Changing voice during approval must invalidate the estimate")
         }
         studio.problem = nil
@@ -1176,6 +1179,7 @@ enum SceneChecks {
         var fresh = Episode.demo
         fresh.id = UUID()
         fresh.sample = false
+        fresh.draft = recordingDraft(fresh.draft)
         try fresh.save()
         defer { try? FileManager.default.removeItem(at:fresh.dir) }
         relaunched.pick(fresh)
