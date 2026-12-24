@@ -231,7 +231,6 @@ final class AsideReader:NSObject,AVSpeechSynthesizerDelegate {
     private var defaultsAtResume: WriteOptions?
     var writeDraft = Writer.write
     var hasVoiceKey = { Eleven.hasKey }
-    var confirmCredits: ((Int) -> Bool)?
     var acceptLength:((Double)->Bool)?
     var confirmCredits: ((Int) -> Bool)?
     var recordBlock: @MainActor (Block, RenderSettings, Bool) async throws -> Void = Producer.render

@@ -624,6 +624,12 @@ enum SceneChecks {
         await studio.task?.value
         guard estimates.count == 1, estimates[0] > 0, requests == 0, studio.current?.spent == 0
         else { throw FolioError("Even a below-cap paid preview needs approval after repair") }
+        let declinedEstimate = estimates[0]
+        studio.confirmCredits = { estimates.append($0); return true }
+        studio.render(preview:true)
+        await studio.task?.value
+        guard estimates == [declinedEstimate, declinedEstimate], requests == 1
+        else { throw FolioError("Approving the repaired preview must start exactly one recording request") }
         for episode in [original,revised] { try FileManager.default.removeItem(at:episode.dir) }
         print("PASS cancel and retry a saved repair, review a new draft and reopen the untouched recording")
     }
