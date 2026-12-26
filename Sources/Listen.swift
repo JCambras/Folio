@@ -341,7 +341,8 @@ struct ScriptPage: View {
         return VStack(alignment: .leading, spacing: 14) {
             if vm.script.sections.indices.contains(vm.section),
                vm.script.sections[vm.section].lines.indices.contains(chosen), checks.indices.contains(chosen) {
-                LineEvidence(claims: checks[chosen], line: $vm.script.sections[vm.section].lines[chosen],
+                LineEvidence(claims: checks[chosen], pieces: vm.current?.pieces ?? [],
+                             line: $vm.script.sections[vm.section].lines[chosen],
                              canRemove: vm.script.sections[vm.section].lines.count > 1, remove: removeChosen)
                     .id("\(vm.section)-\(chosen)")
             } else {
@@ -371,6 +372,7 @@ struct ScriptPage: View {
 /// What supports a line, and the decision it needs when nothing in the sources matches exactly.
 private struct LineEvidence: View {
     let claims: [ClaimReview]
+    let pieces: [SourcePiece]
     @Binding var line: SpokenLine
     let canRemove: Bool
     let remove: () -> Void
@@ -408,8 +410,9 @@ private struct LineEvidence: View {
         }
     }
 
+    /// Two photos can share a file name. Only then does a passage need its ID.
     private func sourceName(_ piece: SourcePiece) -> String {
-        guard let id = piece.passageID else { return piece.label }
+        guard let id = piece.passageID, pieces.filter({ $0.label == piece.label }).count > 1 else { return piece.label }
         return piece.label + ", passage " + String(id.uuidString.prefix(8))
     }
 
@@ -420,7 +423,10 @@ private struct LineEvidence: View {
     @ViewBuilder private func claim(_ claim: ClaimReview) -> some View {
         VStack(alignment: .leading, spacing: 9) {
             Text(heading(claim)).subhead(16)
-            Text(claim.statement).font(.mona(14)).foregroundStyle(.quiet).textSelection(.enabled)
+            // A quotation is the passage itself, so there is no need to read it twice.
+            if claim.support == nil || (claim.excerpt ?? claim.statement) != claim.statement {
+                Text(claim.statement).font(.mona(14)).foregroundStyle(.quiet).textSelection(.enabled)
+            }
             if let piece = claim.support {
                 passage(claim.excerpt ?? claim.statement, from: piece)
                 if claim.excerpt != nil {
