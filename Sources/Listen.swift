@@ -329,8 +329,9 @@ struct ScriptPage: View {
                 }
                 Spacer(minLength: 0)
                 Button { vm.render() } label: {
-                    Text(eleven && vm.current?.sample == false ? (compact ? "Record" : "Record with ElevenLabs") : "Record on Mac")
-                }.buttonStyle(InkButton(small: true))
+                    let paid = eleven && vm.current?.sample == false
+                    Text(compact && (paid || vm.isExcerpt) ? "Record" : paid ? "Record with ElevenLabs" : "Record on Mac")
+                }.accessibilityLabel(eleven && vm.current?.sample == false ? "Record with ElevenLabs" : "Record on Mac").buttonStyle(InkButton(small: true))
             }.buttonStyle(InkButton(small: true, secondary: true)).lineLimit(1)
         }.padding(.horizontal, compact ? 18 : 26).padding(.vertical, 16)
     }
@@ -569,8 +570,10 @@ struct PlayerPage: View {
     }
 
     private func heading(_ ep: Episode, current: Int, width: CGFloat, compact: Bool) -> some View {
-        HStack(alignment: .bottom, spacing: 20) {
-            Headline(ep.draft.title, size: compact ? 36 : 54, fitting: width - 64 - (compact ? 290 : 310), width: 96)
+        // Leave room for the buttons beside the title. A recording with a gap has one more.
+        let repairs = !ep.sample && (ep.gaps ?? []).contains { $0.isGap && $0.passageID != nil }
+        return HStack(alignment: .bottom, spacing: 20) {
+            Headline(ep.draft.title, size: compact ? 36 : 54, fitting: width - 64 - 300 - (repairs ? 126 : 0), width: 96)
                 .help(ep.draft.title + "\n" + ep.voiceNote)
             Spacer(minLength: 0)
             HStack(spacing: 8) {
@@ -643,7 +646,7 @@ struct PlayerPage: View {
             .inkMenu()
             .accessibilityLabel("Playback speed, \(deck.speed.formatted()) times")
             .help("Playback speed")
-            nextStep(ep)
+            nextStep(ep, compact: compact)
             Button { toggleReader() } label: { Text(expanded ? "Hide reader" : "Show reader") }
                 .buttonStyle(InkButton(small: true, secondary: true))
                 .keyboardShortcut("r", modifiers: [.command, .shift])
@@ -658,10 +661,11 @@ struct PlayerPage: View {
     }
 
     /// At the end of an episode, the useful next step is more of it.
-    @ViewBuilder private func nextStep(_ ep: Episode) -> some View {
+    @ViewBuilder private func nextStep(_ ep: Episode, compact: Bool) -> some View {
         if !ep.sample, deck.duration > 0, deck.elapsed >= deck.duration - 1 {
-            Button("Go deeper for \(ep.minutesDeeper) more minutes") { vm.deepen(ep.minutesDeeper) }
-                .buttonStyle(InkButton(small: true)).help("Write the next part from material you haven’t heard")
+            Button(compact ? "Go deeper" : "Go deeper for \(ep.minutesDeeper) more minutes") { vm.deepen(ep.minutesDeeper) }
+                .buttonStyle(InkButton(small: true))
+                .help("Write the next \(ep.minutesDeeper) minutes from material you haven’t heard")
         } else {
             Button("Explain that differently", action: vm.explain)
                 .buttonStyle(InkButton(small: true, secondary: true)).help("Hear a fresh example, then return here")
