@@ -2307,7 +2307,7 @@ enum SceneChecks {
     static func inspect(_ file: URL, scene: String, dark: Bool, width: Int) throws {
         let pages: [String: Stock] = ["studio": .canary, "ask": .tomato, "library": .stone, "welcome": .stone, "bookshelf": .stone,
                                       "loaded": Stock.palette[1], "host-start": .lilac, "reader": .rose, "player": .rose,
-                                      "script": .rose, "source": .rose, "working": .rose]
+                                      "script": .rose, "sources": .rose, "guide": .rose, "chapters": .rose, "working": .rose]
         guard let stock = pages[scene] else { return }
         let shot = try Print(file, width: width)
         let face = dark ? stock.back : stock.front
