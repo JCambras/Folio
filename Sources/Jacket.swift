@@ -6,10 +6,10 @@ import SwiftUI
 struct Jacket: Codable, Equatable {
     var printID = UUID()
     var title = ""
-    var palette = Int.random(in: 1...4)
+    var palette = Int.random(in: Stock.palette.indices)
 
-    static let labels = ["Canyon", "Fir", "Night train", "Harbor", "Ochre"]
-    func key(for index: Int) -> String { "press/\(index)/\(printID.uuidString)" }
+    static let labels = Stock.palette.map(\.name)
+    func key(for index: Int) -> String { "sheet/\(index)/\(printID.uuidString)" }
     var key: String { key(for: palette) }
     var customTitle: String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -39,17 +39,13 @@ struct HostPair: View {
     let hostA: String
     let hostB: String
     let solo: Bool
-    var size: CGFloat = 33
+    /// The width of each half-sheet.
+    var size: CGFloat = 31
     var body: some View {
-        HStack(spacing: -size * 0.22) {
-            medallion(hostA, true)
-            if !solo { medallion(hostB, false) }
+        HStack(spacing: 0) {
+            HostEmblem(name: hostA, first: true).frame(width: size, height: size * Fold.ratio)
+            if !solo { HostEmblem(name: hostB, first: false).frame(width: size, height: size * Fold.ratio) }
         }.accessibilityHidden(true)
-    }
-    private func medallion(_ name: String, _ first: Bool) -> some View {
-        HostEmblem(name: name, first: first)
-            .frame(width: size, height: size)
-            .overlay(Circle().stroke(Color.cream, lineWidth: 1.35))
     }
 }
 
@@ -58,54 +54,68 @@ struct JacketEditor: View {
     let suggestion: String
     @Environment(\.dismiss) private var dismiss
     @FocusState private var editing: Bool
-    private let labels = Jacket.labels
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Your cover").folioHeading(26)
-            TextField(suggestion, text: $jacket.title)
-                .textFieldStyle(.roundedBorder).controlSize(.large).focused($editing)
-                .accessibilityLabel("Episode title")
-                .onChange(of: jacket.title) { _, title in
-                    if title.count > 100 { jacket.title = String(title.prefix(100)) }
-                }
-            Text("Leave the title blank to let Folio name the episode after reading your material.")
-                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 12) {
-                ForEach(labels.indices, id: \.self) { i in
-                    Button {
-                        jacket.palette = i
-                    } label: {
-                        VStack(spacing: 6) {
-                            Landscape(seed: jacket.key(for: i))
-                                .frame(width: 54, height: 53)
-                                .clipShape(RoundedRectangle(cornerRadius: 9))
-                                .overlay {
-                                    RoundedRectangle(cornerRadius: 11).stroke(jacket.palette == i ? Color.lapis : .clear, lineWidth: 2).padding(-3)
-                                }
-                            Text(labels[i]).font(.caption).foregroundStyle(jacket.palette == i ? Color.ink : .secondary)
-                        }
-                    }.buttonStyle(.plain).accessibilityAddTraits(jacket.palette == i ? .isSelected : [])
-                }
+        VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Episode title").font(.mona(14, 660))
+                TextField("", text: $jacket.title, prompt: Text(suggestion).foregroundStyle(.hint), axis: .vertical)
+                    .font(.mona(24, 780, width: 96)).lineLimit(1...3).sheetField().focused($editing)
+                    .accessibilityLabel("Episode title")
+                    .onChange(of: jacket.title) { _, title in
+                        if title.count > 100 { jacket.title = String(title.prefix(100)) }
+                    }
             }
+            Text("Leave the title blank to let Folio name the episode after reading your material.")
+                .font(.mona(14)).foregroundStyle(.quiet).fixedSize(horizontal: false, vertical: true)
+            CoverStrip(jacket: $jacket, compact: false)
             HStack {
-                Button("Use automatic title") { jacket.title = "" }.disabled(jacket.customTitle.isEmpty)
+                Button("Use automatic title") { jacket.title = "" }.buttonStyle(WordButton()).disabled(jacket.customTitle.isEmpty)
                 Spacer()
                 Button("Done") { dismiss() }.keyboardShortcut(.defaultAction).buttonStyle(InkButton(small: true))
             }
-        }.padding(23).frame(width: 368).foregroundStyle(Color.ink).background(Color.paper)
-          .onAppear { editing = true }
+        }
+        .padding(24).frame(width: 368).background(.ground).onSheet(.of(jacket.key))
+        .onAppear { editing = true }
     }
 }
 
-/// Share the same SwiftUI typography, landscape and host byline as the player.
+/// Choose the paper for an episode. The window behind it changes at once, and the same color is used on export.
+struct CoverStrip: View {
+    @Binding var jacket: Jacket
+    let compact: Bool
+
+    var body: some View {
+        HStack(spacing: 12) {
+            if !compact { Text("Color").font(.mona(15, 660)).fixedSize() }
+            HStack(spacing: 0) {
+                ForEach(Stock.palette.indices, id: \.self) { index in
+                    let chosen = index == jacket.palette
+                    Button { jacket.palette = index } label: {
+                        // Both sides of the paper: the front for light mode, the back for dark.
+                        HStack(spacing: 0) {
+                            Color.printInk(Stock.palette[index].front.ground)
+                            Color.printInk(Stock.palette[index].back.ground)
+                        }
+                        .frame(width: compact ? 25 : 30, height: compact ? 35 : 42)
+                        .overlay { if chosen { Rectangle().strokeBorder(.ink, lineWidth: 3).padding(-3) } }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).zIndex(chosen ? 1 : 0)
+                    .help(Stock.palette[index].name)
+                    .accessibilityLabel(Stock.palette[index].name + " cover")
+                    .accessibilityAddTraits(chosen ? .isSelected : [])
+                }
+            }
+        }.accessibilityElement(children: .contain).accessibilityLabel("Cover color")
+    }
+}
+
+/// Export the same paper, shape and type that the library shows.
 enum CoverExport {
     @MainActor static func write(_ episode: Episode, audio: Bool, to destination: URL) async throws {
         let hosts = episode.options.solo ? episode.options.hostA : episode.options.hostA + " & " + episode.options.hostB
-        guard let art = await FolioPrintShop.shared.cover(episode.key) else {
-            throw FolioError("Folio couldn’t load the artwork.")
-        }
-        try Task.checkCancellation()
-        let cover = Cover(seed: episode.key, name: episode.draft.title, subtitle: hosts, printArt: art)
+        let cover = Cover(seed: episode.key, name: episode.draft.title, subtitle: hosts)
             .frame(width: 480, height: 480).environment(\.colorScheme, .light)
         let renderer = ImageRenderer(content: cover)
         renderer.scale = 2.5
@@ -124,44 +134,5 @@ enum CoverExport {
             try Task.checkCancellation()
             try png.write(to: destination, options: .atomic)
         }
-    }
-}
-
-/// Try a print directly on the full cover. The same seed is used on export.
-struct CoverStrip: View {
-    @Binding var jacket: Jacket
-    let compact: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduced
-
-    var body: some View {
-        HStack(spacing: compact ? 9 : 12) {
-            Text("Artwork").font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(Color.captionInk)
-            Spacer(minLength: 0)
-            ForEach(Jacket.labels.indices, id: \.self) { index in
-                let selected = index == jacket.palette
-                let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
-                Button {
-                    withAnimation(reduced ? nil : .easeOut(duration: 0.16)) { jacket.palette = index }
-                } label: {
-                    Landscape(seed: jacket.key(for: index)).aspectRatio(1, contentMode: .fill)
-                        .frame(width: compact ? 40 : 53, height: compact ? 29 : 38)
-                        .clipShape(shape)
-                        .overlay {
-                            if selected {
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .stroke(Color.lapis, lineWidth: 2).padding(-3)
-                                Image(systemName: "checkmark").font(.system(size: 10, weight: .bold))
-                                    .foregroundStyle(.white).frame(width: 18, height: 18)
-                                    .background(Color.navy.opacity(0.84), in: Circle())
-                            }
-                        }
-                }
-                .buttonStyle(.plain)
-                .help(Jacket.labels[index])
-                .accessibilityLabel(Jacket.labels[index] + " cover")
-                .accessibilityAddTraits(selected ? .isSelected : [])
-            }
-        }.padding(.horizontal, 4)
     }
 }

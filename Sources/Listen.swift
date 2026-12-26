@@ -2,70 +2,114 @@ import SwiftUI
 import AVFoundation
 import AppKit
 
-struct SourcePage:View {
-    @ObservedObject var vm:Studio
-    @FSState private var index=0
-    var body:some View{
-        VStack(alignment:.leading,spacing:16){
-            HStack{
-                Text("Check your sources").folioHeading(34)
-                Spacer()
-                Button("Back",action:vm.home)
-                if vm.pieces.count>1 && vm.pieces.allSatisfy({$0.scanNumber != nil}) {
-                    Button("Order by page"){vm.rememberSources();vm.pieces.sort{($0.scanNumber ?? 0)<($1.scanNumber ?? 0)};index=0}
-                }
-                Button("Undo",action:vm.undoMove).disabled(vm.priorPieces==nil)
-                let revision = vm.reviewRevision
-                Button("Write episode") { vm.write(revision:revision) }.buttonStyle(InkButton(small:true)).disabled(!vm.pieces.contains { !$0.isGap })
-            }
-            Text(vm.sourceCoverage + "  Correct the text below, replace a source or skip it.").foregroundStyle(.secondary)
-            if !vm.pieces.contains(where: { !$0.isGap }) {
-                Text("Add readable text or replace a source before writing.").foregroundStyle(.secondary)
-            }
-            HStack(alignment:.top,spacing:22){
-                ScrollView{
-                    LazyVStack(spacing:5){
-                        ForEach(vm.pieces.indices,id:\.self){i in
-                            let p=vm.pieces[i]
-                            Button{index=i}label:{
-                                HStack{Text("\(i+1)").monospacedDigit().foregroundStyle(.secondary)
-                                    VStack(alignment: .leading) {
-                                        Text(p.label).lineLimit(2).truncationMode(.middle)
-                                        Text(p.reviewStatus).font(.caption).foregroundStyle(.secondary)
-                                    }
-                                    Spacer()
-                                    if !p.warning.isEmpty || p.isGap { Image(systemName:"exclamationmark.circle.fill").foregroundStyle(.orange) }
-                                }.padding(10).contentShape(Rectangle()).background(i == index ? Color.blueWash : Color.clear,in:RoundedRectangle(cornerRadius:8))
-                            }.buttonStyle(.plain)
-                        }
+/// Check what Folio read before it writes anything.
+struct SourcePage: View {
+    @ObservedObject var vm: Studio
+    @FSState private var index = 0
+
+    var body: some View {
+        GeometryReader { geo in
+            let side: CGFloat = geo.size.width < 945 ? 236 : 292
+            VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 9) {
+                    HStack(alignment: .bottom, spacing: 9) {
+                        Headline("Check your sources", size: geo.size.width < 945 ? 36 : 50, width: 98)
+                        Spacer(minLength: 12)
+                        let revision = vm.reviewRevision
+                        Button("Write episode") { vm.write(revision: revision) }.buttonStyle(InkButton(small: true))
+                            .disabled(!vm.pieces.contains { !$0.isGap })
                     }
-                }.frame(width:235)
-                if vm.pieces.indices.contains(index){
-                    VStack(alignment:.leading,spacing:12){
-                        HStack{
-                            Button{move(-1)}label:{Image(systemName:"arrow.up")}.disabled(index<1).help("Move earlier")
-                            Button{move(1)}label:{Image(systemName:"arrow.down")}.disabled(index+1>=vm.pieces.count).help("Move later")
-                            Spacer()
-                            Button("Replace"){vm.replaceSource(index)}
-                            Button("Skip"){vm.skipSource(index);index=max(0,min(index,vm.pieces.count-1))}
-                                .disabled(vm.pieces.count == 1).help("List this item as skipped in the episode.")
-                            if !vm.pieces[index].isGap {
-                                Button("Remove",role:.destructive){vm.removeSource(index);index=max(0,min(index,vm.pieces.count-1))}
-                                    .disabled(vm.pieces.count == 1).help("Remove a duplicate from the source list.")
+                    Text(vm.sourceCoverage + "  Correct the text below, replace a source or skip it.")
+                        .foregroundStyle(.quiet).fixedSize(horizontal: false, vertical: true)
+                    if !vm.pieces.contains(where: { !$0.isGap }) {
+                        Text("Add readable text or replace a source before writing.").font(.mona(15, 660))
+                    }
+                    HStack(spacing: 20) {
+                        Button("Back to Studio", action: vm.home)
+                        if vm.pieces.count > 1 && vm.pieces.allSatisfy({ $0.scanNumber != nil }) {
+                            Button("Order by page") {
+                                vm.rememberSources()
+                                vm.pieces.sort { ($0.scanNumber ?? 0) < ($1.scanNumber ?? 0) }
+                                index = 0
                             }
                         }
-                        if !vm.pieces[index].warning.isEmpty{Text(vm.pieces[index].warning).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)}
-                        TextEditor(text:Binding(get:{vm.pieces.indices.contains(index) ? vm.pieces[index].text:""},set:{vm.correctSource(index, text:$0)})).font(.system(size:15)).scrollContentBackground(.hidden).insetCard(12).id(index)
-                    }
-                }else{ContentUnavailableView("Add a source in the studio",systemImage:"doc")}
+                        Button("Undo", action: vm.undoMove).disabled(vm.priorPieces == nil)
+                    }.buttonStyle(WordButton())
+                }.padding(.horizontal, 32).padding(.top, 8).padding(.bottom, 14)
+                SheetLine()
+                HStack(spacing: 0) {
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            ForEach(vm.pieces.indices, id: \.self) { i in row(i) }
+                        }.padding(.vertical, 8)
+                    }.frame(width: side).background(.shade)
+                    editor.padding(.leading, 28).padding(.trailing, 32).padding(.vertical, 18)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .background { FoldedHalf(shaded: false) }
+                }
             }
-        }.padding(30)
+        }
     }
-    func move(_ offset:Int){vm.rememberSources();vm.pieces.swapAt(index,index+offset);index+=offset}
+
+    private func row(_ i: Int) -> some View {
+        let piece = vm.pieces[i]
+        let chosen = i == index
+        return Button { index = i } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Text("\(i + 1)").font(.mona(14, 660)).frame(width: 24, alignment: .trailing)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(piece.label).font(.mona(15, chosen ? 740 : 560)).lineLimit(2).truncationMode(.middle)
+                        .multilineTextAlignment(.leading)
+                    Text(piece.reviewStatus).font(.mona(13.5))
+                }
+                Spacer(minLength: 4)
+                if !piece.warning.isEmpty || piece.isGap {
+                    Image(systemName: "exclamationmark").font(.system(size: 13, weight: .heavy))
+                        .accessibilityLabel("Needs a look")
+                }
+            }
+            .foregroundStyle(chosen ? SheetStyle.ground : .ink)
+            .padding(.leading, 20).padding(.trailing, 14).padding(.vertical, 9)
+            .background { if chosen { Rectangle().fill(.ink) } }
+            .contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityAddTraits(chosen ? .isSelected : [])
+    }
+
+    @ViewBuilder private var editor: some View {
+        if vm.pieces.indices.contains(index) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 18) {
+                    Button("Move up") { move(-1) }.disabled(index < 1).help("Move earlier")
+                    Button("Move down") { move(1) }.disabled(index + 1 >= vm.pieces.count).help("Move later")
+                    Spacer(minLength: 0)
+                    Button("Replace") { vm.replaceSource(index) }
+                    Button("Skip") { vm.skipSource(index); index = max(0, min(index, vm.pieces.count - 1)) }
+                        .disabled(vm.pieces.count == 1).help("List this item as skipped in the episode.")
+                    if !vm.pieces[index].isGap {
+                        Button("Remove", role: .destructive) { vm.removeSource(index); index = max(0, min(index, vm.pieces.count - 1)) }
+                            .disabled(vm.pieces.count == 1).help("Remove a duplicate from the source list.")
+                    }
+                }.buttonStyle(WordButton()).lineLimit(1)
+                if !vm.pieces[index].warning.isEmpty {
+                    Text(vm.pieces[index].warning).font(.mona(15, 640)).textSelection(.enabled)
+                }
+                TextEditor(text: Binding(get: { vm.pieces.indices.contains(index) ? vm.pieces[index].text : "" },
+                                         set: { vm.correctSource(index, text: $0) }))
+                    .font(.mona(17)).lineSpacing(2).scrollContentBackground(.hidden).id(index)
+                    .accessibilityLabel("Text of " + vm.pieces[index].label)
+            }
+        } else {
+            ContentUnavailableView("Add a source in the studio", systemImage: "doc")
+        }
+    }
+
+    private func move(_ offset: Int) { vm.rememberSources(); vm.pieces.swapAt(index, index + offset); index += offset }
 }
+
 private struct RepairGap: View {
     @ObservedObject var vm: Studio
     let episode: Episode
+    var outlined = true
     @FSState private var showing = false
     @FSState private var index = 0
     @FSState private var correction = ""
@@ -74,36 +118,48 @@ private struct RepairGap: View {
         let gaps = (episode.gaps ?? []).filter { $0.isGap && $0.passageID != nil }
         if !gaps.isEmpty {
             let edited = vm.page == .script && vm.script != episode.draft
-            Button("Repair gap…") {
-                vm.deck.pause()
-                index = 0
-                correction = ""
-                showing = true
+            Group {
+                if outlined { opener.buttonStyle(InkButton(small: true, secondary: true)) }
+                else { opener.buttonStyle(WordButton()) }
             }
             .disabled(edited || vm.active)
             .help(edited ? "Save your script before repairing a source." : "Write a separate draft with a skipped page.")
-            .sheet(isPresented:$showing) {
-                VStack(alignment:.leading, spacing:16) {
-                    Text("Repair a skipped source").folioHeading(26)
-                    Picker("Skipped source", selection:$index) {
-                        ForEach(gaps.indices, id:\.self) { i in
+            .sheet(isPresented: $showing) {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text("Repair a skipped source").subhead(26)
+                    Picker("Skipped source", selection: $index) {
+                        ForEach(gaps.indices, id: \.self) { i in
                             Text("\(i + 1). \(gaps[i].label)").tag(i)
                         }
                     }.disabled(!correction.isEmpty)
                     Text("Type or paste the missing text. Folio will rewrite the script from the updated sources and keep the original. You can review the new draft before recording.")
-                    TextEditor(text:$correction).font(.body).frame(height:185).insetCard(8)
-                    HStack {
+                        .fixedSize(horizontal: false, vertical: true)
+                    TextEditor(text: $correction).font(.mona(15)).scrollContentBackground(.hidden).frame(height: 185).sheetWell(8)
+                        .accessibilityLabel("Missing text")
+                    HStack(spacing: 12) {
                         Spacer()
                         Button("Cancel") { showing = false }.keyboardShortcut(.cancelAction)
+                            .buttonStyle(InkButton(small: true, secondary: true))
                         Button("Write new draft") {
                             guard vm.current?.id == episode.id, gaps.indices.contains(index),
                                   let id = gaps[index].passageID else { return }
                             showing = false
-                            vm.repairGap(id, text:correction)
-                        }.disabled(correction.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                            vm.repairGap(id, text: correction)
+                        }
+                        .buttonStyle(InkButton(small: true))
+                        .disabled(correction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
-                }.padding(24).frame(width:460)
+                }.padding(26).frame(width: 480).background(.ground).onSheet(.of(episode.key))
             }
+        }
+    }
+
+    private var opener: some View {
+        Button("Repair gap…") {
+            vm.deck.pause()
+            index = 0
+            correction = ""
+            showing = true
         }
     }
 }
@@ -126,26 +182,26 @@ private struct RecordingPreview: View {
         let settings = RenderSettings(sample:episode.sample, solo:episode.options.solo)
         HStack {
             if let review {
-                Text(review.summary).monospacedDigit()
-                Button("View parts") { showing = true }
+                Text(review.summary).lineLimit(1)
+                Button("View parts") { showing = true }.buttonStyle(WordButton(size: 13.5))
                     .popover(isPresented:$showing) {
                         VStack(alignment:.leading,spacing:12) {
-                            Text("Recording plan").font(.headline)
-                            Text(settings.name + " · " + review.summary)
+                            Text("Recording plan").subhead(18)
+                            Text(settings.name + ". " + review.summary)
                             ScrollView {
                                 LazyVStack(alignment:.leading,spacing:8) {
                                     ForEach(review.details.indices,id:\.self) { index in
-                                        Divider()
+                                        SheetLine()
                                         Text(review.details[index]).textSelection(.enabled)
                                     }
                                 }
                             }
-                        }.padding(20).frame(width:440,height:380)
+                        }.padding(20).frame(width:440,height:380).background(.ground).onSheet(.of(episode.key))
                     }
             } else {
                 Text("Checking saved audio…")
             }
-        }.font(.callout)
+        }.font(.mona(13.5))
         .task(id:Input(id:episode.id,script:script,settings:settings,busy:busy)) {
             review = nil
             guard !busy else { return }
@@ -161,169 +217,307 @@ private struct RecordingPreview: View {
     }
 }
 
-struct ScriptPage:View{
-    @ObservedObject var vm:Studio
-    @ObservedObject var deck:Deck
-    @AppStorage("useEleven") var eleven=false
-    var body:some View{
-        VStack(alignment:.leading,spacing:14){
-            HStack{
-                TextField("Episode title",text:$vm.script.title).textFieldStyle(.plain).folioTitle(30).lineLimit(1)
-                Spacer()
-                if let ep = vm.current { RepairGap(vm:vm, episode:ep).id(ep.id) }
-                Button("Save draft"){do{_ = try vm.applyEdits();vm.note="Saved on this Mac."}catch{vm.problem=error.localizedDescription}}.keyboardShortcut("s")
-                if let ep=vm.current,ep.finished{Button("Open last mix"){if vm.script==ep.draft || vm.check("Discard these unsaved edits?","The previous recording and its script will be restored.","Discard edits"){vm.script=ep.draft;vm.pick(ep)}}}
-            }
-            if !vm.script.notice.isEmpty{Text(vm.script.notice).font(.callout).foregroundStyle(.secondary).lineLimit(4).textSelection(.enabled)}
-            Divider()
-            HStack(alignment:.top,spacing:24){
-                VStack(alignment:.leading,spacing:12){
-                    Text("Chapters").eyebrow()
-                    ScrollView{
-                        VStack(alignment:.leading,spacing:5){
-                            ForEach(vm.script.sections.indices,id:\.self){i in
-                                Button{vm.section=i}label:{
-                                    HStack(alignment:.firstTextBaseline){
-                                        Text(String(format:"%02d",i+1)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                                        Text(vm.script.sections[i].title).lineLimit(2).multilineTextAlignment(.leading)
-                                        Spacer()
-                                    }.padding(11).contentShape(Rectangle()).background(i == vm.section ? Color.blueWash : Color.clear,in:RoundedRectangle(cornerRadius:10))
-                                }.buttonStyle(.plain)
-                            }
-                        }
-                    }
-                    if vm.script.sections.count > 1 {
-                        Button(action:vm.removeChapter) {
-                            Label("Remove chapter",systemImage:"minus.circle")
-                        }.buttonStyle(.plain).font(.callout).foregroundStyle(Color.captionInk)
-                    }
-                    if let ep=vm.current {
-                        Text(ep.options.solo ? ep.options.hostA : ep.options.hostA+" & "+ep.options.hostB).font(.headline)
-                        if let follows = ep.follows {
-                            Text("Part \(follows.part). Skips what you heard in “\(follows.title)”.")
-                                .font(.callout).fixedSize(horizontal:false,vertical:true)
-                        }
-                        Text(ep.options.style+" · "+stamp(Double(ep.options.seconds))+" target").font(.caption).foregroundStyle(.secondary)
-                        let pace = RenderSettings(sample:ep.sample,solo:ep.options.solo).pace
-                        Text("Around "+stamp(Double(vm.script.sections.flatMap(\.lines).reduce(0){$0+$1.text.split(separator:" ").count})*60/pace)+" at \(Int(pace.rounded())) words/min").font(.caption).foregroundStyle(.secondary)
-                    }
-                }.frame(width:211)
-                if vm.script.sections.indices.contains(vm.section),let e=vm.current{
-                    SceneForm(vm:vm,s:$vm.script.sections[vm.section],opt:e.options).id(vm.section)
+struct ScriptPage: View {
+    @ObservedObject var vm: Studio
+    @ObservedObject var deck: Deck
+    @AppStorage("useEleven") private var eleven = false
+    @FSState private var chosen = 0
+
+    private var checks: [[ClaimReview]] {
+        guard vm.script.sections.indices.contains(vm.section) else { return [] }
+        return ClaimReview.review(vm.script.sections[vm.section], in: vm.current?.pieces ?? [])
+    }
+
+    var body: some View {
+        let checks = self.checks
+        GeometryReader { geo in
+            let compact = geo.size.width < 945
+            VStack(spacing: 0) {
+                SheetLine()
+                HStack(spacing: 0) {
+                    chapters.frame(width: compact ? 176 : 226).background(.shade)
+                    editor(checks, compact: compact).frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background { FoldedHalf(shaded: false) }
+                    evidence(checks).frame(width: compact ? 232 : 304)
+                        .background { FoldedHalf() }
                 }
             }
-            Divider()
-            if !vm.note.isEmpty{Text(vm.note).font(.caption).foregroundStyle(.secondary)}
+        }
+        .onChange(of: vm.section, initial: true) { chosen = firstQuestion(self.checks) }
+        .onChange(of: vm.script.sections.count) { chosen = firstQuestion(self.checks) }
+    }
+
+    /// Open on the first line that needs a decision.
+    private func firstQuestion(_ checks: [[ClaimReview]]) -> Int {
+        checks.firstIndex { $0.contains(where: \.blocksRecording) } ?? 0
+    }
+
+    private var chapters: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Chapters").subhead(16).padding(.bottom, 9)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(vm.script.sections.indices, id: \.self) { i in
+                        SheetLine()
+                        Button { vm.section = i } label: {
+                            Text(vm.script.sections[i].title).font(.mona(15, i == vm.section ? 780 : 520))
+                                .lineLimit(3).multilineTextAlignment(.leading)
+                                .padding(.vertical, 10).frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }.buttonStyle(.plain).accessibilityAddTraits(i == vm.section ? .isSelected : [])
+                    }
+                    if vm.script.sections.count > 1 {
+                        SheetLine()
+                        Button("Remove chapter", action: vm.removeChapter).buttonStyle(WordButton(size: 14)).padding(.top, 6)
+                            .help("Remove the selected chapter")
+                    }
+                }
+            }
+            if let ep = vm.current {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(ep.options.solo ? ep.options.hostA : ep.options.hostA + " & " + ep.options.hostB).font(.mona(14, 700))
+                    if let follows = ep.follows {
+                        Text("Part \(follows.part). Skips what you heard in “\(follows.title)”.")
+                    }
+                    Text(ep.options.style + ", " + stamp(Double(ep.options.seconds)) + " target")
+                    let pace = RenderSettings(sample: ep.sample, solo: ep.options.solo).pace
+                    let words = vm.script.sections.flatMap(\.lines).reduce(0) { $0 + $1.text.split(separator: " ").count }
+                    Text("Around " + stamp(Double(words) * 60 / pace) + " at \(Int(pace.rounded())) words a minute")
+                }.font(.mona(13)).fixedSize(horizontal: false, vertical: true).padding(.top, 10)
+            }
+        }.padding(.leading, 28).padding(.trailing, 14).padding(.top, 18).padding(.bottom, 18)
+    }
+
+    private func editor(_ checks: [[ClaimReview]], compact: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            TextField("Episode title", text: $vm.script.title, axis: .vertical).textFieldStyle(.plain)
+                .font(.mona(compact ? 27 : 38, 840, width: 96)).tracking(compact ? -0.8 : -1.1).lineLimit(1...2)
+                .accessibilityLabel("Episode title")
+            HStack(spacing: compact ? 13 : 20) {
+                Button("Save draft") {
+                    do { _ = try vm.applyEdits(); vm.note = "Saved on this Mac." }
+                    catch { vm.problem = error.localizedDescription }
+                }.keyboardShortcut("s")
+                Button("Undo") { vm.undoScript() }.disabled(!vm.canUndoScript)
+                if let ep = vm.current, ep.finished {
+                    Button("Open last mix") {
+                        if vm.script == ep.draft || vm.check("Discard these unsaved edits?", "The previous recording and its script will be restored.", "Discard edits") {
+                            vm.script = ep.draft
+                            vm.pick(ep)
+                        }
+                    }
+                }
+                if let ep = vm.current { RepairGap(vm: vm, episode: ep, outlined: false).id(ep.id) }
+            }.buttonStyle(WordButton(size: 14)).lineLimit(1)
+            if !vm.script.notice.isEmpty {
+                Text(vm.script.notice).font(.mona(14)).foregroundStyle(.quiet).lineLimit(4).textSelection(.enabled)
+            }
+            if vm.script.sections.indices.contains(vm.section), let ep = vm.current {
+                SceneForm(s: $vm.script.sections[vm.section], opt: ep.options, checks: checks, chosen: $chosen).id(vm.section)
+            } else { Spacer() }
+            if !vm.note.isEmpty { Text(vm.note).font(.mona(14)).foregroundStyle(.quiet) }
             if let episode = vm.current {
-                RecordingPreview(episode:episode, script:vm.script, busy:vm.active || vm.panel != nil)
+                RecordingPreview(episode: episode, script: vm.script, busy: vm.active || vm.panel != nil)
             }
-            HStack(spacing:12){
-                Button("Undo"){vm.undoScript()}.disabled(!vm.canUndoScript)
-                Button("New take",action:vm.regenerate).help("Rewrite this chapter using its source")
-                Button("Preview opening"){vm.render(preview:true)}
-                if vm.isExcerpt{Button{deck.toggle()}label:{Image(systemName:deck.playing ? "pause.fill":"play.fill")}}
-                Spacer()
-                Button{vm.render()}label:{Label(eleven && vm.current?.sample==false ? "Record with ElevenLabs":"Record on Mac",systemImage:"waveform")}.buttonStyle(InkButton(small:true))
+            HStack(spacing: 8) {
+                Button("New take", action: vm.regenerate).help("Rewrite this chapter using its source")
+                Button(compact ? "Preview" : "Preview opening") { vm.render(preview: true) }
+                    .help("Record the opening and play it").accessibilityLabel("Preview opening")
+                if vm.isExcerpt {
+                    Button { deck.toggle() } label: { Image(systemName: deck.playing ? "pause.fill" : "play.fill") }
+                        .accessibilityLabel(deck.playing ? "Pause" : "Play")
+                }
+                Spacer(minLength: 0)
+                Button { vm.render() } label: {
+                    Text(eleven && vm.current?.sample == false ? (compact ? "Record" : "Record with ElevenLabs") : "Record on Mac")
+                }.buttonStyle(InkButton(small: true))
+            }.buttonStyle(InkButton(small: true, secondary: true)).lineLimit(1)
+        }.padding(.horizontal, compact ? 18 : 26).padding(.vertical, 16)
+    }
+
+    private func evidence(_ checks: [[ClaimReview]]) -> some View {
+        let waiting = checks.filter { $0.contains(where: \.blocksRecording) }.count
+        return VStack(alignment: .leading, spacing: 14) {
+            if vm.script.sections.indices.contains(vm.section),
+               vm.script.sections[vm.section].lines.indices.contains(chosen), checks.indices.contains(chosen) {
+                LineEvidence(claims: checks[chosen], line: $vm.script.sections[vm.section].lines[chosen],
+                             canRemove: vm.script.sections[vm.section].lines.count > 1, remove: removeChosen)
+                    .id("\(vm.section)-\(chosen)")
+            } else {
+                Text("Choose a line to see what supports it.").font(.mona(16, 640))
+                Spacer(minLength: 0)
             }
-        }.padding(28)
+            SheetLine()
+            Text(waiting == 0 ? "Every line in this chapter is ready to record."
+                 : waiting == 1 ? "One line to check before recording." : "\(waiting) lines to check before recording.")
+                .font(.mona(15, 660)).fixedSize(horizontal: false, vertical: true)
+            if vm.script.sections.indices.contains(vm.section) {
+                let section = vm.script.sections[vm.section]
+                Button("Read the chapter’s source") { vm.aboutSource(section) }.buttonStyle(WordButton()).help(section.source)
+            }
+        }.padding(.leading, 24).padding(.trailing, 20).padding(.vertical, 18)
+            .frame(maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private func removeChosen() {
+        guard vm.script.sections.indices.contains(vm.section),
+              vm.script.sections[vm.section].lines.indices.contains(chosen) else { return }
+        vm.script.sections[vm.section].lines.remove(at: chosen)
+        chosen = firstQuestion(checks)
     }
 }
-private struct StatementEvidence: View {
-    let claim: ClaimReview
+
+/// What supports a line, and the decision it needs when nothing in the sources matches exactly.
+private struct LineEvidence: View {
+    let claims: [ClaimReview]
     @Binding var line: SpokenLine
+    let canRemove: Bool
+    let remove: () -> Void
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                ForEach(claims.indices, id: \.self) { index in
+                    if index > 0 { SheetLine() }
+                    claim(claims[index])
+                }
+                if claims.isEmpty { Text("This line makes no claim to check.").font(.mona(16, 640)) }
+                if let revision = ClaimReview.revision(claims) {
+                    SheetLine()
+                    if revision.isEmpty {
+                        Button("Remove filler", action: remove).buttonStyle(InkButton(small: true)).disabled(!canRemove)
+                    } else {
+                        Text("Suggested wording").subhead(16)
+                        Text(revision).font(.mona(17, 600)).textSelection(.enabled)
+                        Button("Use revision") { line.text = revision }.buttonStyle(InkButton(small: true, secondary: true))
+                    }
+                }
+            }.fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func heading(_ claim: ClaimReview) -> String {
+        switch claim.kind {
+        case .quotation: return "From your source"
+        case .commentary: return claim.excerpt == nil ? "Question or prompt" : "Commentary confirmed"
+        case .unsupported: return "Needs your check"
+        case .filler: return "Stock phrase"
+        case .paraphrase: return "Paraphrase confirmed"
+        case .interpretation: return "Interpretation confirmed"
+        }
+    }
 
     private func sourceName(_ piece: SourcePiece) -> String {
         guard let id = piece.passageID else { return piece.label }
-        return piece.label + " · " + String(id.uuidString.prefix(8))
+        return piece.label + ", passage " + String(id.uuidString.prefix(8))
     }
 
     private func confirm(_ decision: SpokenLine.Review) {
         line.reviews = (line.reviews ?? []).filter { $0.statement != decision.statement } + [decision]
     }
 
-    var body: some View {
-        DisclosureGroup {
-            VStack(alignment:.leading,spacing:6) {
-                if let piece = claim.support {
-                    Text(sourceName(piece)).bold()
-                    Text(claim.excerpt ?? claim.statement).textSelection(.enabled)
-                    if claim.excerpt != nil {
-                        Button("Withdraw confirmation") {
-                            line.reviews?.removeAll { $0.statement == claim.statement }
-                        }
-                    }
-                } else if claim.kind == .filler {
-                    Text("Remove this stock response before recording.")
-                } else if claim.kind == .unsupported {
-                    Text("Edit or remove this statement before recording. Only confirm a passage if it supports the entire statement.")
-                    ForEach(claim.candidates.indices,id:\.self) { index in
-                        let match = claim.candidates[index]
-                        Text(sourceName(match.piece)).bold()
-                        Text(match.excerpt).textSelection(.enabled)
-                        if match.isQuestion {
-                            Button("Confirm question as commentary") { confirm(match.approval(.commentary)) }
-                                .help("Only confirm if the passage supports the premise of the question.")
-                        } else {
-                            HStack {
-                                Button("Confirm paraphrase") { confirm(match.approval(.paraphrase)) }
-                                Button("Confirm interpretation") { confirm(match.approval(.interpretation)) }
-                            }
-                        }
-                    }
-                } else {
-                    Text("Opening question or guided reading prompt")
+    @ViewBuilder private func claim(_ claim: ClaimReview) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Text(heading(claim)).subhead(16)
+            Text(claim.statement).font(.mona(14)).foregroundStyle(.quiet).textSelection(.enabled)
+            if let piece = claim.support {
+                passage(claim.excerpt ?? claim.statement, from: piece)
+                if claim.excerpt != nil {
+                    Button("Withdraw confirmation") {
+                        line.reviews?.removeAll { $0.statement == claim.statement }
+                    }.buttonStyle(WordButton())
                 }
-            }.frame(maxWidth:.infinity,alignment:.leading)
-        } label: {
-            Text(claim.kind.rawValue + " · " + claim.statement)
-                .lineLimit(1).foregroundColor(claim.blocksRecording ? .orange : .secondary)
-        }.font(.caption)
+            } else if claim.kind == .filler {
+                Text("Remove this stock response before recording.")
+            } else if claim.kind == .unsupported {
+                Text("Edit or remove this statement before recording. Only confirm a passage if it supports the entire statement.")
+                    .font(.mona(14))
+                ForEach(claim.candidates.indices, id: \.self) { index in
+                    let match = claim.candidates[index]
+                    passage(match.excerpt, from: match.piece).padding(.top, 4)
+                    if match.isQuestion {
+                        Button("Confirm question as commentary") { confirm(match.approval(.commentary)) }
+                            .buttonStyle(InkButton(small: true))
+                            .help("Only confirm if the passage supports the premise of the question.")
+                    } else {
+                        Button("Confirm paraphrase") { confirm(match.approval(.paraphrase)) }
+                            .buttonStyle(InkButton(small: true))
+                        Button("Confirm interpretation") { confirm(match.approval(.interpretation)) }
+                            .buttonStyle(InkButton(small: true, secondary: true))
+                    }
+                }
+            } else {
+                Text("It makes no claim, so there’s nothing to check.")
+            }
+        }
+    }
+
+    private func passage(_ text: String, from piece: SourcePiece) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(text).font(.mona(18, 640)).tracking(-0.15).textSelection(.enabled)
+            Text(sourceName(piece)).font(.mona(13.5)).foregroundStyle(.quiet)
+        }
     }
 }
 
-struct SceneForm:View{
-    @ObservedObject var vm:Studio
-    @Binding var s:SectionDraft
-    let opt:WriteOptions
-    var body:some View{
-        let checks = ClaimReview.review(s, in:vm.current?.pieces ?? [])
-        VStack(spacing:10){
-            TextField("Chapter title",text:$s.title).textFieldStyle(.plain).font(.system(size:19,weight:.semibold,design:.serif))
-            Button{vm.aboutSource(s)}label:{HStack{Image(systemName:"text.book.closed");Text(s.source).lineLimit(1).truncationMode(.middle);Spacer();Image(systemName:"arrow.up.right")}}.buttonStyle(.plain).foregroundStyle(.secondary)
-            ScrollView{
-                VStack(spacing:9){
-                    ForEach(s.lines.indices,id:\.self){i in
-                        HStack(alignment:.top,spacing:10){
-                            if !opt.solo{
-                                Picker("Host",selection:$s.lines[i].host){Text(opt.hostA).tag(0);Text(opt.hostB).tag(1)}.labelsHidden().frame(width:92).controlSize(.small)
-                            }
-                            VStack(alignment:.leading,spacing:6) {
-                                if checks[i].contains(where: \.blocksRecording) {
-                                    Text("Exchange \(i+1) needs review").font(.caption.bold()).foregroundStyle(.orange)
-                                }
-                                TextField("Spoken dialogue",text:$s.lines[i].text,axis:.vertical).textFieldStyle(.plain).font(.system(size:15)).lineLimit(1...).fixedSize(horizontal:false,vertical:true)
-                                ForEach(checks[i].indices,id:\.self) { row in
-                                    StatementEvidence(claim:checks[i][row],line:$s.lines[i])
-                                }
-                                if let revision = ClaimReview.revision(checks[i]) {
-                                    if revision.isEmpty {
-                                        Button("Remove filler") { s.lines.remove(at:i) }.disabled(s.lines.count == 1)
-                                    } else {
-                                        Text(revision).font(.callout).textSelection(.enabled)
-                                        Button("Use revision") { s.lines[i].text = revision }
-                                    }
-                                }
-                            }
-                            Menu{
-                                Button("Insert line below"){s.lines.insert(.init(host:opt.solo ? 0:1-s.lines[i].host,text:""),at:i+1)}
-                                Button("Remove line",role:.destructive){s.lines.remove(at:i)}.disabled(s.lines.count==1)
-                            }label:{Image(systemName:"ellipsis")}.fixedSize().menuStyle(.borderlessButton).accessibilityLabel("Line actions")
-                        }.insetCard(11)
-                    }
-                    Button("Add line"){s.lines.append(.init(host:opt.solo ? 0:1-(s.lines.last?.host ?? 1),text:""))}
-                }.padding(.horizontal,3)
+/// The spoken lines of one chapter. A line that can't be recorded yet is turned over.
+struct SceneForm: View {
+    @Binding var s: SectionDraft
+    let opt: WriteOptions
+    let checks: [[ClaimReview]]
+    @Binding var chosen: Int
+    @FocusState private var editing: Int?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            TextField("Chapter title", text: $s.title).textFieldStyle(.plain).font(.mona(19, 740)).tracking(-0.2)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(s.lines.indices, id: \.self) { i in row(i) }
+                    Button("Add line") { s.lines.append(.init(host: opt.solo ? 0 : 1 - (s.lines.last?.host ?? 1), text: "")) }
+                        .buttonStyle(WordButton()).padding(.leading, 12).padding(.top, 6)
+                }.padding(.bottom, 10)
             }
         }
+        .onChange(of: editing) { _, line in if let line { chosen = line } }
+    }
+
+    private func row(_ i: Int) -> some View {
+        let flagged = checks.indices.contains(i) && checks[i].contains(where: \.blocksRecording)
+        return line(i, flagged: flagged)
+            .background { Rectangle().fill(flagged ? SheetStyle.ground : .shade).opacity(flagged || chosen == i ? 1 : 0) }
+            .turnedOver(flagged)
+            .overlay {
+                Rectangle().strokeBorder(.ink, lineWidth: 2).padding(-3).opacity(flagged && chosen == i ? 1 : 0)
+                    .allowsHitTesting(false)
+            }
+    }
+
+    private func line(_ i: Int, flagged: Bool) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            if !opt.solo {
+                let name = s.lines[i].host == 1 ? opt.hostB : opt.hostA
+                Button { s.lines[i].host = 1 - s.lines[i].host } label: {
+                    Text(name).font(.mona(14, 760)).lineLimit(1).frame(width: 52, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).help("Give this line to the other host")
+                .accessibilityLabel("Speaker, \(name)").accessibilityHint("Gives the line to the other host")
+            }
+            TextField("Spoken dialogue", text: $s.lines[i].text, axis: .vertical).textFieldStyle(.plain)
+                .font(.mona(17, 540)).lineLimit(1...).fixedSize(horizontal: false, vertical: true)
+                .focused($editing, equals: i)
+                .accessibilityLabel(flagged ? "Spoken dialogue, needs review" : "Spoken dialogue")
+            Menu {
+                Button("Insert line below") { s.lines.insert(.init(host: opt.solo ? 0 : 1 - s.lines[i].host, text: ""), at: i + 1) }
+                Button("Remove line", role: .destructive) { s.lines.remove(at: i) }.disabled(s.lines.count == 1)
+            } label: {
+                Image(systemName: "ellipsis").font(.system(size: 14, weight: .bold)).foregroundStyle(.ink)
+                    .frame(width: 24, height: 20).contentShape(Rectangle())
+            }.inkMenu().accessibilityLabel("Line actions")
+        }
+        .padding(.leading, 12).padding(.trailing, 6).padding(.vertical, 8)
+        .contentShape(Rectangle()).onTapGesture { chosen = i }
     }
 }
 
@@ -339,7 +533,9 @@ struct PlayerPage: View {
     @ObservedObject var deck: Deck
     @AppStorage("readerOpen") private var expanded = true
     @AppStorage("readerTab") private var tab = ReaderTab.transcript
-    @AppStorage("readerPlayerShare") private var share = 0.46
+    /// How much of the lower half belongs to the transcript. The rest shows its source.
+    @AppStorage("readerTextShare") private var share = 0.64
+    @AppStorage("readerSize") private var textSize = 20.0
     @FSState private var dragging: CGFloat?
     @FSState private var hovering = false
     @FSState private var showTiming = false
@@ -350,156 +546,37 @@ struct PlayerPage: View {
         if let ep = vm.current {
             let current = ReaderIndex.chapter(at: deck.elapsed, marks: ep.marks, count: ep.draft.sections.count)
             GeometryReader { geo in
-                if expanded {
-                    let usable = geo.size.width - 18
-                    let bounds: ClosedRange<CGFloat> = 350...max(350, usable - 368)
-                    let width = min(bounds.upperBound, max(bounds.lowerBound, dragging ?? usable * share))
-                    HStack(spacing: 0) {
-                        VStack(spacing: 0) {
-                            controls(ep, current: current, height: geo.size.height, width: width)
-                        }
-                        .frame(width: width, height: geo.size.height)
-                        divider(usable, bounds: bounds, width: width)
-                        ReaderPane(episode: ep, current: current, deck: deck, tab: $tab, browsing: $browsing,
-                                   close: { toggleReader() })
-                            .frame(width: usable - width)
-                            .background(Color.panelInk)
+                let compact = geo.size.height < 590 || geo.size.width < 945
+                VStack(spacing: 0) {
+                    heading(ep, current: current, width: geo.size.width, compact: compact)
+                    EpisodeWaveform(episode: ep, deck: deck, large: !expanded)
+                        .frame(height: expanded ? (compact ? 118 : 176) : nil)
+                        .frame(maxHeight: expanded ? nil : .infinity)
+                    transport(ep, compact: compact)
+                    if expanded {
+                        SheetLine()
+                        reader(ep, current: current, width: geo.size.width)
                     }
-                    .coordinateSpace(name: "folio.player")
-                } else {
-                    closed(ep, current: current, size: geo.size)
                 }
             }
-            .frame(maxWidth: 1450)
             .onChange(of: ep.id) { browsing = nil }
         }
     }
 
-    private func toggleReader(_ target: ReaderTab? = nil) {
+    private func toggleReader() {
         browsing = nil
-        if let target { tab = target }
-        withAnimation(reducedMotion ? nil : .easeInOut(duration: 0.20)) { expanded.toggle() }
+        withAnimation(reducedMotion ? nil : .timingCurve(0.3, 0.7, 0.2, 1, duration: 0.3)) { expanded.toggle() }
     }
 
-    private func divider(_ usable: CGFloat, bounds: ClosedRange<CGFloat>, width: CGFloat) -> some View {
-        let active = hovering || dragging != nil
-        return ZStack {
-            Rectangle().fill(Color.border).frame(width: 1)
-            Capsule().fill(active ? Color.ember : Color.secondary.opacity(0.55))
-                .frame(width: 4, height: 38)
-        }
-        .frame(width: 18)
-        .contentShape(Rectangle())
-        .onHover { hovering = $0 }
-        .overlay {
-            ReaderHandle(width: width, resize: { value, final in
-                let adjusted = min(bounds.upperBound, max(bounds.lowerBound, value))
-                if final {
-                    share = adjusted / max(1, usable)
-                    dragging = nil
-                } else {
-                    dragging = adjusted
-                }
-            }, reset: { share = 0.46; dragging = nil })
-            .accessibilityHidden(true)
-        }
-        .help("Drag to resize the reader. Double-click to reset.")
-        .accessibilityElement()
-        .accessibilityLabel("Player width")
-        .accessibilityValue(Double(width / usable).formatted(.percent.precision(.fractionLength(0))))
-        .accessibilityAdjustableAction { action in
-            share = min(bounds.upperBound, max(bounds.lowerBound, width + (action == .increment ? 28 : -28))) / usable
-        }
-    }
-
-    private func controls(_ ep: Episode, current: Int, height: CGFloat, width: CGFloat) -> some View {
-        let compact = height < 610
-        let gap: CGFloat = compact ? 9 : 13
-        let margin: CGFloat = width < 420 ? 20 : 30
-        let side = max(135, min(454, width - 2 * margin, height - (compact ? 268 : 302)))
-        return VStack(spacing: gap) {
-            actions(ep, current: current)
-            cover(ep, side: side)
-            timeline(ep, current: current)
-            transport
-            nextStep(ep)
-        }
-        .padding(.horizontal, margin)
-        .frame(maxWidth: 610)
-    }
-
-    private func closed(_ ep: Episode, current: Int, size: CGSize) -> some View {
-        let side = min(475, size.height - 90, (size.width - 105) * 0.455)
-        return HStack(spacing: size.width < 950 ? 32 : 55) {
-            cover(ep, side: side)
-            VStack(spacing: 14) {
-                actions(ep, current: current)
-                timeline(ep, current: current)
-                transport
-                nextStep(ep)
-                HStack {
-                    Text("Chapters").eyebrow().foregroundStyle(.secondary)
-                    Spacer()
-                    Button { toggleReader(.transcript) } label: {
-                        Label("Transcript", systemImage: "sidebar.right")
-                    }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 14, weight: .semibold))
-                    .help("Show transcript, sources and guide")
-                }.padding(.top, 6)
-                ChapterList(episode: ep, current: current, deck: deck) { chapter in
-                    toggleReader(.sources)
-                    if chapter != current { browsing = chapter }
-                }
-                .frame(maxHeight: 250)
-            }
-            .frame(maxWidth: 530)
-        }
-        .padding(.horizontal, 30)
-        .padding(.vertical, 24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private func cover(_ ep: Episode, side: CGFloat) -> some View {
-        let hosts = ep.options.solo ? ep.options.hostA : ep.options.hostA + " & " + ep.options.hostB
-        return Cover(seed: ep.key, name: ep.draft.title, subtitle: hosts)
-            .frame(width: side, height: side)
-            .help(ep.draft.title + "\n" + hosts + " · " + ep.voiceNote)
-    }
-
-    private func actions(_ ep: Episode, current: Int) -> some View {
-        HStack(spacing: 12) {
-            if let note = ep.timeNote {
-                Button { showTiming.toggle() } label: {
-                    ViewThatFits(in: .horizontal) {
-                        Label("Timing", systemImage: "info.circle").font(.callout)
-                        Image(systemName: "info.circle")
-                    }
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Episode timing")
-                .help(note)
-                .popover(isPresented: $showTiming) {
-                    Text(note).frame(width: 230).fixedSize(horizontal: false, vertical: true).padding(15)
-                }
-            } else {
-                ViewThatFits(in: .horizontal) {
-                    Text("Now playing").eyebrow()
-                    Image(systemName: "waveform")
-                }
-                .foregroundStyle(.secondary)
-            }
+    private func heading(_ ep: Episode, current: Int, width: CGFloat, compact: Bool) -> some View {
+        HStack(alignment: .bottom, spacing: 20) {
+            Headline(ep.draft.title, size: compact ? 36 : 54, fitting: width - 64 - (compact ? 290 : 310), width: 96)
+                .help(ep.draft.title + "\n" + ep.voiceNote)
             Spacer(minLength: 0)
-            Button {
-                vm.editScript(chapter:current)
-            } label: { Image(systemName: "square.and.pencil").frame(width: 26, height: 28) }
-            .buttonStyle(.plain)
-            .font(.system(size: 16))
-            .accessibilityLabel("Edit script")
-            .help("Edit this chapter in the script")
-            if !ep.sample {
-                RepairGap(vm:vm, episode:ep).id(ep.id)
-                Menu("New cut") {
+            HStack(spacing: 8) {
+                if !ep.sample {
+                RepairGap(vm: vm, episode: ep).id(ep.id)
+                Menu {
                     Section("Go deeper") {
                         ForEach([5, 10, 15, 20], id: \.self) { n in
                             Button("\(n) more minutes") { vm.deepen(n) }
@@ -510,129 +587,128 @@ struct PlayerPage: View {
                             Button("\(n) minutes") { vm.recut(n * 60) }
                         }
                     }
-                }.fixedSize()
-            }
-            Menu {
-                Button("Save " + (ep.file?.pathExtension.uppercased() ?? "audio")) { vm.export("Audio") }
-                Button("AirDrop audio") { vm.airDrop() }
-                Divider()
-                Button("Save cover image") { vm.export("Cover") }
-                Button("Save transcript") { vm.export("Transcript") }
-                Button("Save listening guide") { vm.export("Listening guide") }
-                Divider()
-                Button("Show in Finder") {
-                    if let url = ep.file { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                } label: { Text("New cut").modifier(InkFrame(small: true, secondary: true)) }.inkMenu()
                 }
-            } label: { Label("Export", systemImage: "square.and.arrow.up") }
-            .fixedSize()
-        }
-        .frame(height: 29)
-    }
-
-    private func timeline(_ ep: Episode, current: Int) -> some View {
-        VStack(spacing: 5) {
-            EpisodeWaveform(episode: ep, deck: deck).frame(height: 58)
-            HStack {
-                Text(stamp(deck.elapsed)).fixedSize()
-                Spacer(minLength: 9)
-                if ep.draft.sections.indices.contains(current) {
-                    let name = ep.draft.sections[current].title
-                    Menu {
-                        ForEach(ep.draft.sections.indices, id: \.self) { i in
-                            if ep.marks.indices.contains(i) {
-                                Button {
-                                    browsing = nil
-                                    deck.seek(ep.marks[i])
-                                    deck.play()
-                                } label: {
-                                    Text(stamp(ep.marks[i]) + "   " + ep.draft.sections[i].title)
-                                }
-                            }
-                        }
-                    } label: {
-                        Text(name.count > 23 ? "Chapter \(current + 1) of \(ep.draft.sections.count)" : name)
-                            .lineLimit(1)
-                            .font(.system(size: 13, weight: .semibold))
+                Button("Edit script") { vm.editScript(chapter: current) }
+                    .buttonStyle(InkButton(small: true, secondary: true)).help("Edit this chapter in the script")
+                Menu {
+                    Button("Save " + (ep.file?.pathExtension.uppercased() ?? "audio")) { vm.export("Audio") }
+                    Button("AirDrop audio") { vm.airDrop() }
+                    Divider()
+                    Button("Save cover image") { vm.export("Cover") }
+                    Button("Save transcript") { vm.export("Transcript") }
+                    Button("Save listening guide") { vm.export("Listening guide") }
+                    Divider()
+                    Button("Show in Finder") {
+                        if let url = ep.file { NSWorkspace.shared.activateFileViewerSelecting([url]) }
                     }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .foregroundStyle(Color.ink)
-                    .help(name + "\nJump to a chapter")
-                }
-                Spacer(minLength: 9)
-                Text(stamp(deck.duration)).fixedSize()
-            }
-            .font(.system(size: 12).monospacedDigit())
-            .foregroundStyle(.secondary)
-            .lineLimit(1)
+                } label: { Text("Export").modifier(InkFrame(small: true, secondary: true)) }.inkMenu()
+            }.lineLimit(1).fixedSize()
         }
+        .padding(.horizontal, 32).padding(.top, compact ? 4 : 10).padding(.bottom, compact ? 12 : 18)
     }
 
-    private var transport: some View {
-        HStack(spacing: 0) {
+    private func transport(_ ep: Episode, compact: Bool) -> some View {
+        HStack(spacing: compact ? 6 : 12) {
+            Button { deck.skip(-15) } label: { jump("−15") }
+                .accessibilityLabel("Back 15 seconds").help("Back 15 seconds")
+            Button(action: deck.toggle) {
+                Image(systemName: deck.playing ? "pause.fill" : "play.fill").font(.system(size: 21, weight: .bold))
+                    .offset(x: deck.playing ? 0 : 1).foregroundStyle(.ground)
+                    .frame(width: 58, height: 58).background(.ink, in: Circle())
+            }
+            .keyboardShortcut(.space, modifiers: [])
+            .accessibilityLabel(deck.playing ? "Pause" : "Play")
+            .help(deck.playing ? "Pause (Space)" : "Play (Space)")
+            Button { deck.skip(15) } label: { jump("+15") }
+                .accessibilityLabel("Forward 15 seconds").help("Forward 15 seconds")
+            HStack(alignment: .firstTextBaseline, spacing: 7) {
+                Text(stamp(deck.elapsed)).font(.mona(compact ? 22 : 26, 760)).tracking(-0.4)
+                Text("of " + stamp(deck.duration)).font(.mona(compact ? 18 : 22)).foregroundStyle(.quiet)
+            }.fixedSize().frame(minWidth: compact ? 122 : 160, alignment: .leading).padding(.leading, 4)
+            if let note = ep.timeNote {
+                Button("Timing") { showTiming.toggle() }.buttonStyle(WordButton())
+                    .accessibilityLabel("Episode timing").help(note)
+                    .popover(isPresented: $showTiming) {
+                        Text(note).frame(width: 230).fixedSize(horizontal: false, vertical: true).padding(16)
+                            .background(.ground).onSheet(.of(ep.key))
+                    }
+            }
+            Spacer(minLength: 0)
             Menu {
                 ForEach([0.8, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0], id: \.self) { s in
                     Button("\(s.formatted())×") { deck.setSpeed(Float(s)) }
                 }
-            } label: { Text("\(deck.speed.formatted())×").font(.system(size: 14, weight: .semibold)) }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .frame(width: 52)
+            } label: { Text("\(deck.speed.formatted())×").modifier(InkFrame(small: true, secondary: true)) }
+            .inkMenu()
             .accessibilityLabel("Playback speed, \(deck.speed.formatted()) times")
             .help("Playback speed")
-            Spacer(minLength: 2)
-            Button { deck.skip(-15) } label: { Image(systemName: "gobackward.15").frame(width: 45, height: 43) }
-                .accessibilityLabel("Back 15 seconds").help("Back 15 seconds")
-            Button(action: deck.toggle) {
-                Image(systemName: deck.playing ? "pause.fill" : "play.fill")
-                    .offset(x: deck.playing ? 0 : 1)
-                    .foregroundStyle(Color.navy)
-                    .frame(width: 56, height: 56)
-                    .background(Color.tangerine, in: Circle())
-            }
-            .padding(.horizontal, 14)
-            .keyboardShortcut(.space, modifiers: [])
-            .accessibilityLabel(deck.playing ? "Pause" : "Play")
-            .help(deck.playing ? "Pause (Space)" : "Play (Space)")
-            Button { deck.skip(15) } label: { Image(systemName: "goforward.15").frame(width: 45, height: 43) }
-                .accessibilityLabel("Forward 15 seconds").help("Forward 15 seconds")
-            Spacer(minLength: 2)
-            Button { toggleReader() } label: {
-                Image(systemName: "sidebar.right")
-                    .symbolVariant(expanded ? .fill : .none)
-                    .font(.system(size: 17))
-                    .frame(width: 52, height: 42)
-            }
-            .keyboardShortcut("r", modifiers: [.command, .shift])
-            .accessibilityLabel(expanded ? "Hide reader" : "Show reader")
-            .help(expanded ? "Hide reader (⇧⌘R)" : "Show reader (⇧⌘R)")
+            nextStep(ep)
+            Button { toggleReader() } label: { Text(expanded ? "Hide reader" : "Show reader") }
+                .buttonStyle(InkButton(small: true, secondary: true))
+                .keyboardShortcut("r", modifiers: [.command, .shift])
+                .help(expanded ? "Hide reader (⇧⌘R)" : "Show reader (⇧⌘R)")
         }
-        .buttonStyle(.plain)
-        .font(.system(size: 22, weight: .medium))
+        .buttonStyle(.plain).lineLimit(1)
+        .padding(.horizontal, 32).padding(.vertical, compact ? 8 : 13)
+    }
+
+    private func jump(_ label: String) -> some View {
+        Text(label).font(.mona(15.5, 760)).frame(width: 42, height: 44).contentShape(Rectangle())
     }
 
     /// At the end of an episode, the useful next step is more of it.
     @ViewBuilder private func nextStep(_ ep: Episode) -> some View {
         if !ep.sample, deck.duration > 0, deck.elapsed >= deck.duration - 1 {
-            step("Go deeper for \(ep.minutesDeeper) more minutes", symbol: "arrow.down.forward.circle",
-                 help: "Write the next part from material you haven’t heard") { vm.deepen(ep.minutesDeeper) }
+            Button("Go deeper for \(ep.minutesDeeper) more minutes") { vm.deepen(ep.minutesDeeper) }
+                .buttonStyle(InkButton(small: true)).help("Write the next part from material you haven’t heard")
         } else {
-            step("Explain that differently", symbol: "arrow.triangle.2.circlepath",
-                 help: "Hear a fresh example, then return here", action: vm.explain)
+            Button("Explain that differently", action: vm.explain)
+                .buttonStyle(InkButton(small: true, secondary: true)).help("Hear a fresh example, then return here")
         }
     }
 
-    private func step(_ title: String, symbol: String, help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: symbol)
-                .font(.system(size: 15, weight: .medium))
-                .frame(maxWidth: .infinity, minHeight: 43)
-                .foregroundStyle(Color.lapis)
-                .background(Color.blueWash, in: RoundedRectangle(cornerRadius: 13))
-                .overlay(RoundedRectangle(cornerRadius: 13).stroke(Color.lapis.opacity(0.2)))
-        }
-        .buttonStyle(.plain)
-        .help(help)
+    private func reader(_ ep: Episode, current: Int, width: CGFloat) -> some View {
+        // The source sits beside the words it supports. The Sources tab gives it the full width.
+        let beside = width >= 900 && tab != .sources
+        let bounds: ClosedRange<CGFloat> = 460...max(460, width - 270)
+        let main = beside ? min(bounds.upperBound, max(bounds.lowerBound, dragging ?? width * share)) : width
+        return HStack(spacing: 0) {
+            ReaderPane(episode: ep, current: current, deck: deck, tab: $tab, browsing: $browsing, textSize: $textSize)
+                .frame(width: main)
+            if beside {
+                SourceAside(episode: ep, chapter: browsing ?? current, size: max(14, textSize - 3)) { tab = .sources }
+                    .frame(width: width - main)
+                    .background { FoldedHalf() }
+                    .overlay(alignment: .leading) { crease(width, bounds: bounds, at: main).offset(x: -7) }
+            }
+        }.frame(maxHeight: .infinity)
+    }
+
+    /// Drag the fold between the transcript and its source.
+    private func crease(_ width: CGFloat, bounds: ClosedRange<CGFloat>, at main: CGFloat) -> some View {
+        Rectangle().fill(.ink).opacity(hovering || dragging != nil ? 1 : 0.001).frame(width: 3)
+            .frame(width: 14).contentShape(Rectangle())
+            .onHover { hovering = $0 }
+            .overlay {
+                ReaderHandle(width: main, resize: { value, final in
+                    let adjusted = min(bounds.upperBound, max(bounds.lowerBound, value))
+                    if final {
+                        share = adjusted / max(1, width)
+                        dragging = nil
+                    } else {
+                        dragging = adjusted
+                    }
+                }, reset: { share = 0.64; dragging = nil })
+                .accessibilityHidden(true)
+            }
+            .help("Drag to resize the reader. Double-click to reset.")
+            .accessibilityElement()
+            .accessibilityLabel("Transcript width")
+            .accessibilityValue(Double(main / width).formatted(.percent.precision(.fractionLength(0))))
+            .accessibilityAdjustableAction { action in
+                share = min(bounds.upperBound, max(bounds.lowerBound, main + (action == .increment ? 28 : -28))) / width
+            }
     }
 }
 

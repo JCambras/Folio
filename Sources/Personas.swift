@@ -552,45 +552,18 @@ private enum PStore {
 }
 
 private typealias PersonaState<T> = SwiftUI.State<T>
-// A miniature landscape bookplate. The two hills, rising sun and serif initial
-// make each host identifiable without suggesting a recording of a real speaker.
+/// A half-sheet with the host's initial. The first host is on the front of the paper, the second on the back.
 struct HostEmblem: View {
     let name:String
     let first:Bool
     private var initial:String { String(name.pTrim.prefix(1)).uppercased() }
     var body:some View {
         GeometryReader { geometry in
-            let side=min(geometry.size.width, geometry.size.height)
-            let ink=Color.navy
-            ZStack {
-                Canvas { ctx, size in
-                    let w=size.width/100
-                    ctx.scaleBy(x:w,y:w)
-                    let sky = first ? Color.printInk(0xFFCF6A) : Color.surf
-                    let sun = first ? Color.printInk(0xFF4E2C) : Color.printInk(0xFAFFAD)
-                    let hill = first ? Color.printInk(0xDB3425) : Color.printInk(0x145DC9)
-                    ctx.fill(Path(CGRect(x:0,y:0,width:100,height:100)), with:.color(sky))
-                    if !first {ctx.translateBy(x:100,y:0);ctx.scaleBy(x:-1,y:1)}
-                    ctx.fill(Path(ellipseIn:CGRect(x:68,y:39,width:24,height:24)),with:.color(sun))
-                    for j in 0..<3 {
-                        var ridge=Path()
-                        ridge.move(to:CGPoint(x:-1,y:100))
-                        for i in 0...100 {
-                            let x=CGFloat(i)
-                            let y=CGFloat(67+9*j)+7*sin(x/19+CGFloat(j)*1.9)
-                            ridge.addLine(to:CGPoint(x:x,y:y+1.6*cos(x/6)+0.6*sin(x*3.7)))
-                        }
-                        ridge.addLine(to:CGPoint(x:101,y:100))
-                        ridge.closeSubpath()
-                        ctx.fill(ridge,with:.color(j==2 ? ink:hill.opacity(j==1 ? 1:0.54)))
-                    }
-                }
-                Text(initial.isEmpty ? (first ? "A":"B") : initial)
-                    .font(.system(size:side*0.57,weight:.medium,design:.serif)).foregroundStyle(ink)
-                    .offset(y:-side*0.09)
-            }
-            .frame(width:side,height:side).clipShape(Circle())
-        }.aspectRatio(1,contentMode:.fit).accessibilityHidden(true)
+            Text(initial.isEmpty ? (first ? "A":"B") : initial)
+                .font(.mona(geometry.size.width*0.5,820)).foregroundStyle(first ? SheetStyle.ink : .ground)
+                .frame(width:geometry.size.width,height:geometry.size.height)
+                .background { Rectangle().fill(first ? SheetStyle.shade : .ink) }
+        }.accessibilityHidden(true)
     }
 }
 
@@ -609,14 +582,6 @@ private extension PRole {
 
 private enum PTab:String, CaseIterable {case source="Transcripts", hosts="Your hosts", audition="Compare takes"}
 
-private extension View {
-    func pPanel() -> some View {
-        self.padding(16).frame(maxWidth:.infinity,alignment:.leading)
-            .background(.background.opacity(0.62), in:RoundedRectangle(cornerRadius:15))
-            .overlay(RoundedRectangle(cornerRadius:15).stroke(.secondary.opacity(0.16)))
-    }
-}
-
 private struct PInlineTitle:View {
     let label:String
     @Binding var text:String
@@ -634,13 +599,12 @@ private struct PInlineTitle:View {
             } else {
                 Button {editing=true}label:{
                     HStack(spacing:7) {
-                        Text(text.pTrim.isEmpty ? label:text).lineLimit(1).truncationMode(.tail)
-                        Image(systemName:"pencil").font(.system(size:12)).foregroundStyle(Color.captionInk)
+                        Text(text.pTrim.isEmpty ? label:text).lineLimit(1).minimumScaleFactor(0.4)
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain).help("Edit "+label.lowercased())
                 .accessibilityLabel("Edit "+label.lowercased()).accessibilityValue(text)
             }
-        }.font(.system(size:size,weight:.medium,design:.serif)).tracking(-0.5)
+        }.font(.mona(size,840)).tracking(-size*0.04)
     }
 }
 
@@ -707,7 +671,6 @@ struct PersonaStudio: View {
     @Binding var selected: ShowProfile?
     var initialFiles:[URL]
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.colorScheme) private var scheme
     @PersonaState private var saved:[PRecord]=[]
     @PersonaState private var recipe=PRecipe()
     @PersonaState private var refs:[PReference]=[]
@@ -736,38 +699,32 @@ struct PersonaStudio: View {
 
     private var editing:Bool {saved.contains{$0.id==recipe.id}}
     private var isBusy:Bool {!working.isEmpty}
-    private var windowColor: Color { .paper }
-    private var accent: Color { .ember }
-    private var teal: Color { .lagoon }
     private var effective:PRecipe { showDefault && tab == .audition ? .standard:recipe }
     private var allowed:Bool {refs.isEmpty || refs.contains{$0.focus != .ignore && $0.hasIncludedTurns}}
 
     var body: some View {
         VStack(spacing:0){
-            header.padding(.horizontal,24).padding(.vertical,15)
-            Divider()
-            ScrollView {
-                VStack(alignment:.leading,spacing:13) {
-                    switch tab {
-                    case .source: sources
-                    case .hosts: pair
-                    case .audition: audition
+            header.padding(.horizontal,28).padding(.top,20).padding(.bottom,8)
+            Group {
+                if tab == .hosts { pair }
+                else {
+                    ScrollView {
+                        VStack(alignment:.leading,spacing:14) {
+                            if tab == .source { sources } else { audition }
+                        }.padding(.horizontal,28).padding(.vertical,14).frame(maxWidth:.infinity,alignment:.leading)
                     }
-                }.padding(.horizontal,24).padding(.vertical,18).frame(maxWidth:.infinity,alignment:.leading)
-            }.id(tab)
-            Divider()
+                }
+            }.id(tab).frame(maxWidth:.infinity,maxHeight:.infinity)
             if !message.isEmpty {
                 HStack(alignment:.top) {
-                    Image(systemName:"info.circle.fill").foregroundStyle(accent)
-                    ScrollView { Text(message).font(.callout).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading) }.frame(maxHeight:55)
-                    Button {message=""} label:{ Image(systemName:"xmark") }.buttonStyle(.plain).accessibilityLabel("Dismiss notice")
-                }.padding(.horizontal,24).padding(.top,10)
+                    ScrollView { Text(message).font(.mona(14.5,600)).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading) }.frame(maxHeight:55)
+                    Button {message=""} label:{ Image(systemName:"xmark").font(.system(size:12,weight:.bold)) }.buttonStyle(.plain).accessibilityLabel("Dismiss notice")
+                }.padding(.horizontal,28).padding(.vertical,8).background(.shade)
             }
-            footer.padding(.horizontal,24).padding(.vertical,14)
+            SheetLine()
+            footer.padding(.horizontal,28).padding(.vertical,13)
         }
-        .frame(width:736,height:628)
-        .foregroundStyle(Color.ink).background(windowColor)
-        .tint(accent)
+        .frame(width:736,height:628).background(.ground).onSheet(.lilac)
         .onAppear(perform:open)
         .onDisappear {reading?.cancel(); stop()}
         .onChange(of:tab){_,_ in stop()}
@@ -781,11 +738,11 @@ struct PersonaStudio: View {
     }
 
     private var header:some View {
-        VStack(alignment:.leading,spacing:12) {
-            HStack(spacing:12) {
-                Text("Host Studio").folioHeading(30)
+        VStack(alignment:.leading,spacing:9) {
+            HStack(alignment:.firstTextBaseline,spacing:18) {
+                Text("Hosts").font(.mona(34,840)).tracking(-1)
                 Spacer()
-                if editing || !refs.isEmpty || tab != .source {Button("New pair"){reset()}.disabled(isBusy)}
+                if editing || !refs.isEmpty || tab != .source {Button("New pair"){reset()}.buttonStyle(WordButton()).disabled(isBusy)}
                 Menu {
                     Button("Use Folio defaults"){ selected=nil;dismiss() }
                     Divider()
@@ -801,114 +758,109 @@ struct PersonaStudio: View {
                     Divider()
                     Button("Export current draft…"){export(PRecord(recipe:recipe))}
                     Button("Import profile…"){importProfile()}
-                } label:{Label("My shows",systemImage:"books.vertical")}.fixedSize().disabled(isBusy)
+                } label:{Text("My shows").modifier(InkFrame(small:true,secondary:true))}.inkMenu().disabled(isBusy)
             }
-            Picker("Design step",selection:$tab){
-                ForEach(PTab.allCases,id:\.self){ Text($0.rawValue).tag($0) }
-            }.pickerStyle(.segmented).labelsHidden().disabled(isBusy)
+            SheetTabs(title:"Design step",options:PTab.allCases.map{(value:$0,name:$0.rawValue)},selection:$tab,size:16).disabled(isBusy)
         }
     }
 
     private var footer:some View {
         HStack(spacing:12) {
-            Button("Close"){dismiss()}.keyboardShortcut(.cancelAction)
+            Button("Close"){dismiss()}.keyboardShortcut(.cancelAction).buttonStyle(InkButton(small:true,secondary:true))
             if isBusy {
                 ProgressView().controlSize(.small)
                 Text(working).lineLimit(1).truncationMode(.middle)
                 Spacer()
-                Button("Cancel"){reading?.cancel()}
+                Button("Cancel"){reading?.cancel()}.buttonStyle(InkButton(small:true,secondary:true))
             } else {
-                if editing {Button("Export…"){export(PRecord(recipe:recipe))}}
-                if !allowed { Text("Include at least one transcript.").foregroundStyle(Color.captionInk).font(.callout) }
+                if editing {Button("Export…"){export(PRecord(recipe:recipe))}.buttonStyle(WordButton())}
+                if !allowed { Text("Include at least one transcript.").font(.mona(14.5,600)) }
                 Spacer()
                 if tab == .source {
                     Button(refs.isEmpty ? "Design from scratch":"Meet my hosts"){tab = .hosts}
                         .keyboardShortcut(.defaultAction).buttonStyle(InkButton(small:true, secondary:refs.isEmpty)).disabled(!allowed)
                 } else {
-                    if tab == .audition { Button("Edit hosts"){tab = .hosts} }
+                    if tab == .audition { Button("Edit hosts"){tab = .hosts}.buttonStyle(InkButton(small:true,secondary:true)) }
                     Button(editing ? "Update and use":"Save and use"){save()}
                         .buttonStyle(InkButton(small:true)).keyboardShortcut(.defaultAction).disabled(!allowSave || !allowed)
                 }
             }
-        }.controlSize(.large)
+        }
     }
 
     @ViewBuilder private var sources:some View {
         if refs.isEmpty && !pasting {
-            VStack(spacing:8) {
-                Text("Who’s behind the mic?").font(.system(size:28,weight:.medium,design:.serif)).tracking(-0.7)
-                Text("Folio studies how your favorite hosts tell stories, ask questions and teach.")
-                    .font(.system(size:14)).foregroundStyle(Color.captionInk)
-            }.frame(maxWidth:.infinity).padding(.top,21).padding(.bottom,10)
+            Headline("Who’s behind the mic?",size:50,fitting:680,lines:1)
+            Text("Folio studies how your favorite hosts tell stories, ask questions and teach.").font(.mona(18))
         }
         Button {chooseFiles()} label:{
-            VStack(spacing:8){
+            VStack(alignment:.leading,spacing:4){
                 if refs.isEmpty && !pasting {
-                    HStack(spacing:10){
-                        HostEmblem(name:recipe.a,first:true).frame(width:66,height:66)
-                        Image(systemName:"waveform").font(.system(size:24,weight:.medium)).foregroundStyle(Color.lapis)
-                        HostEmblem(name:recipe.b,first:false).frame(width:66,height:66)
-                    }.padding(.bottom,7)
+                    HStack(spacing:0){
+                        HostEmblem(name:recipe.a,first:true).frame(width:54,height:76)
+                        HostEmblem(name:recipe.b,first:false).frame(width:54,height:76)
+                    }.padding(.bottom,12)
                 }
-                Text(refs.isEmpty ? "Drop up to 10 podcast transcripts":demo ? "Replace examples with your files":"\(refs.count) of 10 transcripts · Add more")
-                    .font(.system(size:17,weight:.semibold))
-                Text("Choose files   ·   TXT, MD, SRT, VTT, DOCX, RTF or PDF")
-                    .font(.system(size:13,weight:.medium)).foregroundStyle(Color.lapis)
-            }.frame(maxWidth:.infinity).padding(.vertical,refs.isEmpty && !pasting ? 40:16)
-                .background(hover ? Color.lapis.opacity(0.19):Color.blueWash,in:RoundedRectangle(cornerRadius:17))
-                .overlay(RoundedRectangle(cornerRadius:17).stroke(Color.lapis.opacity(hover ? 1 : 0.6),style:StrokeStyle(lineWidth:1.15,dash:[5,5])))
+                Text(refs.isEmpty ? "Drop up to 10 podcast transcripts":demo ? "Replace examples with your files":"\(refs.count) of 10 transcripts. Add more")
+                    .font(.mona(20,740)).tracking(-0.2)
+                Text("Choose files in TXT, MD, SRT, VTT, DOCX, RTF or PDF")
+            }.frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,20).padding(.vertical,refs.isEmpty && !pasting ? 22:14)
+                .background { RoundedRectangle(cornerRadius:5).fill(.ink).opacity(hover ? 0.08:0) }
+                .overlay(RoundedRectangle(cornerRadius:5).strokeBorder(hover ? SheetStyle.ink:.line,style:StrokeStyle(lineWidth:2,dash:[7,5])))
                 .contentShape(Rectangle())
         }.buttonStyle(.plain).disabled(isBusy)
             .dropDestination(for:URL.self){ urls,_ in
                 guard !isBusy,!urls.isEmpty else {return false}
                 loadFiles(urls);return true
             } isTargeted:{hover=$0}
-        HStack(spacing:14) {
-            if refs.isEmpty {Spacer()}
+        HStack(spacing:20) {
             Button(pasting ? "Cancel paste":"Paste transcript"){pasting.toggle()}.disabled(isBusy)
             if refs.isEmpty { Button("Try 10 examples"){examples()}.disabled(isBusy) }
             Spacer()
             if !refs.isEmpty {Button("Clear references"){clearReferences()}.disabled(isBusy)}
-        }.controlSize(.large)
+        }.buttonStyle(WordButton())
         if pasting {
-            TextEditor(text:$pasted).font(.body).frame(height:105).padding(5).background(.background,in:RoundedRectangle(cornerRadius:10)).accessibilityLabel("Transcript text")
+            TextEditor(text:$pasted).font(.mona(15)).scrollContentBackground(.hidden).frame(height:105).sheetWell(8).accessibilityLabel("Transcript text")
             HStack {
-                Text("One transcript at a time. Speaker labels help.").font(.caption).foregroundStyle(Color.captionInk)
+                Text("One transcript at a time. Speaker labels help.").font(.mona(14)).foregroundStyle(.quiet)
                 Spacer()
-                Button("Add transcript"){addPaste()}.disabled(pasted.pTrim.isEmpty || isBusy)
+                Button("Add transcript"){addPaste()}.buttonStyle(InkButton(small:true)).disabled(pasted.pTrim.isEmpty || isBusy)
             }
         }
         if refs.isEmpty {
-            Label("Analyzed on this Mac for writing style only. Your episode uses separate sources.",systemImage:"lock")
-                .font(.callout).foregroundStyle(Color.captionInk).frame(maxWidth:.infinity).padding(.top,15)
+            Text("Folio analyzes transcripts on this Mac, for writing style only. Your episode uses separate sources.")
+                .font(.mona(14.5)).foregroundStyle(.quiet).fixedSize(horizontal:false,vertical:true)
         } else {
-            if demo {Text("Ten fictional samples. Your first real transcript replaces this set.").font(.callout).foregroundStyle(accent)}
+            if demo {Text("Ten fictional samples. Your first real transcript replaces this set.").font(.mona(14.5,660))}
             if PNuance.available {
-                HStack(spacing:12){
-                    Button("Review the chemistry"){reviewExcerpts()}.disabled(isBusy || !allowed)
-                    Text("Use Apple Intelligence on this Mac to refine how the hosts respond to each other.").font(.callout).foregroundStyle(Color.captionInk)
+                HStack(spacing:14){
+                    Button("Review the chemistry"){reviewExcerpts()}.buttonStyle(InkButton(small:true,secondary:true)).disabled(isBusy || !allowed)
+                    Text("Use Apple Intelligence on this Mac to refine how the hosts respond to each other.").font(.mona(14)).foregroundStyle(.quiet)
                 }
             }
-            Text("What to borrow from each show").font(.system(size:20,weight:.medium,design:.serif))
+            Text("What to borrow from each show").subhead(20).padding(.top,4)
             Text("Blend them equally or pick a favorite for each part. Expand a file to check the speakers.")
-                .font(.callout).foregroundStyle(Color.captionInk)
-            ForEach($refs){ $ref in
-                PReferenceRow(ref:$ref,changed:rebuild,remove:{removeRef(ref.id)},replace:{chooseFiles(replacing:ref.id)})
-                    .disabled(isBusy)
+                .font(.mona(14.5)).foregroundStyle(.quiet)
+            VStack(spacing:0) {
+                ForEach($refs){ $ref in
+                    PReferenceRow(ref:$ref,changed:rebuild,remove:{removeRef(ref.id)},replace:{chooseFiles(replacing:ref.id)})
+                        .disabled(isBusy)
+                }
+                SheetLine()
             }
             Toggle("Keep local copies of the transcript text with this show",isOn:$retain)
-            Text("Off by default. The writing engine receives only the profile. Any notes you add are part of it.").font(.callout).foregroundStyle(Color.captionInk)
+            Text("Off by default. The writing engine receives only the profile. Any notes you add are part of it.").font(.mona(14)).foregroundStyle(.quiet)
         }
     }
 
     private var findings:some View {
         VStack(alignment:.leading,spacing:11){
-            Text("What Folio noticed").font(.system(size:22,weight:.medium,design:.serif))
-            if !recipe.evidence.isEmpty { Text(recipe.evidence).font(.system(size:14)) }
-            if !basis.isEmpty {Text(basis).font(.callout).foregroundStyle(Color.captionInk)}
-            Divider()
-            Text("Roles and humor are suggestions based on writing cues. Choose speaking voices in Voice Settings.").font(.callout).foregroundStyle(Color.captionInk)
-        }.padding(20).frame(width:485,alignment:.leading).fixedSize(horizontal:false,vertical:true)
+            Text("What Folio noticed").subhead(22)
+            if !recipe.evidence.isEmpty { Text(recipe.evidence) }
+            if !basis.isEmpty {Text(basis).font(.mona(14)).foregroundStyle(.quiet)}
+            SheetLine()
+            Text("Roles and humor are suggestions based on writing cues. Choose speaking voices in Voices.").font(.mona(14)).foregroundStyle(.quiet)
+        }.padding(20).frame(width:485,alignment:.leading).fixedSize(horizontal:false,vertical:true).background(.ground).onSheet(.lilac)
     }
 
     private var sourceSummary:String {
@@ -917,51 +869,45 @@ struct PersonaStudio: View {
         return refs.count==1 ? "1 transcript":"\(refs.count) transcripts"
     }
 
-    @ViewBuilder private var pair:some View {
-        HStack(spacing:12) {
-            PInlineTitle(label:"Show name",text:$recipe.title,size:23)
-                .frame(maxWidth:440,alignment:.leading)
-
-            Spacer(minLength:0)
-            Button{tab = .source}label:{
-                HStack(spacing:5){
-                    Image(systemName:refs.isEmpty ? "plus":"doc.on.doc")
-                    Text(sourceSummary)
-                    Image(systemName:"chevron.right").font(.caption)
-                }.font(.system(size:13,weight:.medium)).foregroundStyle(Color.captionInk)
-            }.buttonStyle(.plain).help("See and adjust the influence of each transcript")
+    /// Two hosts, two sides of one sheet.
+    private var pair:some View {
+        VStack(spacing:0) {
+            HStack(alignment:.firstTextBaseline,spacing:18) {
+                PInlineTitle(label:"Show name",text:$recipe.title,size:19).frame(maxWidth:360,alignment:.leading)
+                Spacer(minLength:0)
+                Button(sourceSummary){tab = .source}.buttonStyle(WordButton()).help("See and adjust the influence of each transcript")
+            }.padding(.horizontal,28).padding(.top,4).padding(.bottom,9)
+            HStack(spacing:0) {
+                hostHalf(1,name:$recipe.a,role:$recipe.r1)
+                hostHalf(2,name:$recipe.b,role:$recipe.r2).turnedOver()
+            }.frame(maxHeight:.infinity)
+            VStack(alignment:.leading,spacing:10) {
+                HStack(spacing:24){
+                    trait("Opening",value:$recipe.opening)
+                    trait("Pace",value:$recipe.rhythm)
+                    trait("Humor",value:$recipe.humor)
+                }
+                sampleLine
+                HStack(spacing:14) {
+                    playButton
+                    Button("Fine-tune"){tuning.toggle()}.popover(isPresented:$tuning,arrowEdge:.top){ fineTune }
+                    if !recipe.evidence.isEmpty || !basis.isEmpty {
+                        Button("What Folio noticed"){patterns.toggle()}.popover(isPresented:$patterns,arrowEdge:.top){ findings }
+                    }
+                    Spacer(minLength:0)
+                    if !refs.isEmpty {
+                        Toggle("Keep transcripts",isOn:$retain).help("Save copies on this Mac with this show. Off by default.")
+                    }
+                }.buttonStyle(WordButton()).lineLimit(1)
+                Text("Mac voices apply to auditions and local audio. ElevenLabs uses the choices in Voices.")
+                    .font(.mona(13.5)).foregroundStyle(.quiet)
+            }.padding(.horizontal,28).padding(.vertical,13)
         }
-        HStack(alignment:.top,spacing:14) {
-            hostCard(1,name:$recipe.a,role:$recipe.r1)
-            hostCard(2,name:$recipe.b,role:$recipe.r2)
-        }
-        HStack(spacing:10){
-            trait("Opening",symbol:"text.quote",value:$recipe.opening)
-            trait("Pace",symbol:"metronome",value:$recipe.rhythm)
-            trait("Humor",symbol:"face.smiling",value:$recipe.humor)
-        }
-        Text("Mac voices apply to auditions and local audio. ElevenLabs uses the choices in Voices.")
-            .font(.caption).foregroundStyle(Color.captionInk)
-        sampleLine
-        playButton
-        HStack(spacing:16){
-            disclosure("Fine-tune",symbol:"slider.horizontal.3",expanded:$tuning)
-                .popover(isPresented:$tuning,arrowEdge:.top){ fineTune }
-            if !recipe.evidence.isEmpty || !basis.isEmpty {
-                disclosure("What Folio noticed",symbol:"text.magnifyingglass",expanded:$patterns)
-                    .popover(isPresented:$patterns,arrowEdge:.top){ findings }
-            }
-            Spacer()
-            if !refs.isEmpty {
-                Toggle("Keep transcripts on this Mac",isOn:$retain)
-                    .font(.callout).help("Save copies with this show. Off by default.")
-            }
-        }.padding(.top,2)
     }
 
     private var fineTune:some View {
-        VStack(alignment:.leading,spacing:12){
-            Text("Fine-tune the conversation").font(.system(size:22,weight:.medium,design:.serif))
+        VStack(alignment:.leading,spacing:13){
+            Text("Fine-tune the conversation").subhead(22)
             Picker("Relationship",selection:$recipe.relationship) {
                 Text("Automatic").tag(nil as PRelationship?)
                 ForEach(PRelationship.allCases,id:\.self){ Text($0.rawValue).tag(Optional($0)) }
@@ -970,70 +916,55 @@ struct PersonaStudio: View {
                 TextField(PRelationship.custom.direction,text:Binding(
                     get: { recipe.customHandoff ?? "" },
                     set: { recipe.customHandoff = String($0.prefix(180)) }
-                ),axis:.vertical).lineLimit(1...3)
+                ),axis:.vertical).lineLimit(1...3).sheetField()
             } else {
-                Text(recipe.handoff).foregroundStyle(Color.captionInk).fixedSize(horizontal:false,vertical:true)
+                Text(recipe.handoff).foregroundStyle(.quiet).fixedSize(horizontal:false,vertical:true)
             }
-            LabeledContent("Teaching"){TextField("How they teach",text:$recipe.teaching).accessibilityLabel("Teaching style")}
-            LabeledContent("Closing"){TextField("How they close",text:$recipe.ending).accessibilityLabel("Closing")}
+            LabeledContent("Teaching"){TextField("How they teach",text:$recipe.teaching).sheetField().accessibilityLabel("Teaching style")}
+            LabeledContent("Closing"){TextField("How they close",text:$recipe.ending).sheetField().accessibilityLabel("Closing")}
             if !recipe.notes.isEmpty {
-                LabeledContent("Notes"){TextField("Reference notes",text:$recipe.notes,axis:.vertical).lineLimit(1...3).accessibilityLabel("Reference notes")}
+                LabeledContent("Notes"){TextField("Reference notes",text:$recipe.notes,axis:.vertical).lineLimit(1...3).sheetField().accessibilityLabel("Reference notes")}
             }
             directionEditor
             HStack {
                 Spacer()
-                Button("Done"){tuning=false}.keyboardShortcut(.defaultAction)
+                Button("Done"){tuning=false}.keyboardShortcut(.defaultAction).buttonStyle(InkButton(small:true))
             }
-        }.textFieldStyle(.roundedBorder).padding(20).frame(width:525,alignment:.leading)
+        }.padding(20).frame(width:525,alignment:.leading).background(.ground).onSheet(.lilac)
     }
 
-    private func disclosure(_ label:String,symbol:String,expanded:Binding<Bool>)->some View{
-        Button{expanded.wrappedValue.toggle()}label:{
-            HStack(spacing:5){
-                Image(systemName:symbol)
-                Text(label)
-                Image(systemName:expanded.wrappedValue ? "chevron.up":"chevron.down").font(.caption2)
-            }.font(.system(size:12.5,weight:.medium))
-        }.buttonStyle(.plain).foregroundStyle(expanded.wrappedValue ? accent:Color.captionInk)
-        .accessibilityValue(expanded.wrappedValue ? "Expanded":"Collapsed")
-    }
-
-    private func hostCard(_ n:Int,name:Binding<String>,role:Binding<PRole>)->some View {
-        let tone = n==1 ? accent:teal
+    private func hostHalf(_ n:Int,name:Binding<String>,role:Binding<PRole>)->some View {
         let active = player.line.map{$0%2==n-1} ?? false
         let original = Binding<OriginalHost?>(
             get: { n == 1 ? recipe.first : recipe.second },
             set: { recipe.choose($0, first:n == 1) }
         )
-        return VStack(alignment:.leading,spacing:12){
-            HStack(spacing:15){
-                HostEmblem(name:name.wrappedValue,first:n==1).frame(width:66,height:66)
-                    .overlay(Circle().stroke(active ? tone:Color.clear,lineWidth:2.5).padding(-4))
-                VStack(alignment:.leading,spacing:4){
-                    Text("HOST 0\(n)").font(.system(size:10.5,weight:.bold)).tracking(1.3).foregroundStyle(tone)
-                    PInlineTitle(label:"Host \(n) name",text:name,size:25)
-
-                    Picker("Host \(n) personality",selection:original){
-                        Text("Custom").tag(nil as OriginalHost?)
-                        ForEach(OriginalHost.allCases,id:\.self){host in Text(host.rawValue).tag(Optional(host))}
-                    }.labelsHidden().pickerStyle(.menu).buttonStyle(.borderless).fixedSize()
-                        .tint(tone).font(.system(size:14,weight:.semibold))
+        return VStack(alignment:.leading,spacing:9){
+            PInlineTitle(label:"Host \(n) name",text:name,size:76).padding(.vertical,-14)
+                .frame(maxWidth:.infinity,alignment:.leading)
+            HStack(spacing:8) {
+                Picker("Host \(n) personality",selection:original){
+                    Text("Custom").tag(nil as OriginalHost?)
+                    ForEach(OriginalHost.allCases,id:\.self){host in Text(host.rawValue).tag(Optional(host))}
+                }.labelsHidden().fixedSize()
+                if original.wrappedValue == nil {
+                    Picker("Host \(n) role",selection:role){
+                        ForEach(PRole.allCases,id:\.self){r in Text(r.rawValue).tag(r)}
+                    }.labelsHidden().fixedSize()
                 }
             }
-            if original.wrappedValue == nil {
-                Picker("Host \(n) role",selection:role){
-                    ForEach(PRole.allCases,id:\.self){r in Text(r.rawValue).tag(r)}
-                }.labelsHidden()
-            }
-            voicePicker(n, selection:n == 1 ? $recipe.voiceA : $recipe.voiceB)
             Text(original.wrappedValue?.direction ?? role.wrappedValue.summary)
-                .font(.system(size:14)).foregroundStyle(.primary.opacity(0.83))
-                .fixedSize(horizontal:false,vertical:true)
-                .frame(maxWidth:.infinity,minHeight:36,alignment:.topLeading)
-        }.frame(maxWidth:.infinity,alignment:.leading).padding(17)
-            .background((n == 1 ? Color.tangerine : Color.surf).opacity(active ? 0.26 : (scheme == .dark ? 0.13 : 0.17)),in:RoundedRectangle(cornerRadius:17))
-            .overlay(RoundedRectangle(cornerRadius:17).stroke(tone.opacity(active ? 1:0.38),lineWidth:active ? 1.6:1))
-            .animation(reduced ? nil:.easeInOut(duration:0.2),value:active)
+                .font(.mona(17,620)).tracking(-0.1).lineLimit(4).minimumScaleFactor(0.8)
+                .fixedSize(horizontal:false,vertical:true).frame(maxWidth:.infinity,alignment:.topLeading)
+            Spacer(minLength:0)
+            voicePicker(n, selection:n == 1 ? $recipe.voiceA : $recipe.voiceB)
+        }
+        .padding(.leading,28).padding(.trailing,22).padding(.vertical,14)
+        .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
+        .background(.ground)
+        // The host who is speaking gets a solid edge.
+        .overlay(alignment:.bottom) { Rectangle().fill(.ink).frame(height:6).opacity(active ? 1:0) }
+        .animation(reduced ? nil:.easeInOut(duration:0.2),value:active)
     }
 
     private func voicePicker(_ n:Int, selection:Binding<String?>) -> some View {
@@ -1043,26 +974,24 @@ struct PersonaStudio: View {
                 Text("Unavailable").tag(Optional(id))
             }
             ForEach(voices,id:\.identifier) { voice in
-                Text(voice.name+" · "+voice.language).tag(Optional(voice.identifier))
+                Text(voice.name+", "+voice.language).tag(Optional(voice.identifier))
             }
         }.accessibilityLabel("Host \(n) Mac voice")
     }
 
-    private func trait<T:RawRepresentable & CaseIterable & Hashable>(_ title:String,symbol:String,value:Binding<T>) ->some View where T.RawValue==String {
+    private func trait<T:RawRepresentable & CaseIterable & Hashable>(_ title:String,value:Binding<T>) ->some View where T.RawValue==String {
         Menu {
             Picker(title,selection:value){
                 ForEach(Array(T.allCases),id:\.self){item in Text(item.rawValue).tag(item)}
             }.pickerStyle(.inline)
         }label:{
-            HStack(spacing:7){
-                Image(systemName:symbol).foregroundStyle(Color.lapis)
-                Text(value.wrappedValue.rawValue).lineLimit(1).minimumScaleFactor(0.85)
+            HStack(spacing:8){
+                Text(title).font(.mona(14,700)).fixedSize()
                 Spacer(minLength:0)
-                Image(systemName:"chevron.down").font(.caption).foregroundStyle(Color.captionInk)
-            }.font(.system(size:13.5,weight:.medium))
-                .padding(.horizontal,13).frame(maxWidth:.infinity,minHeight:37)
-                .background(Color.panelInk,in:RoundedRectangle(cornerRadius:11))
-                .overlay(RoundedRectangle(cornerRadius:11).stroke(Color.secondary.opacity(0.24)))
+                Text(value.wrappedValue.rawValue).font(.mona(14)).lineLimit(1).minimumScaleFactor(0.8)
+                Image(systemName:"chevron.down").font(.system(size:10,weight:.bold))
+            }.foregroundStyle(.ink).padding(.bottom,7)
+                .overlay(alignment:.bottom) { SheetLine() }
                 .contentShape(Rectangle())
         }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
             .accessibilityLabel(title).accessibilityValue(value.wrappedValue.rawValue)
@@ -1071,14 +1000,14 @@ struct PersonaStudio: View {
 
     private var directionEditor:some View {
         VStack(alignment:.leading,spacing:7){
-            Text("One direction for the hosts").font(.headline)
+            Text("One direction for the hosts").subhead(17)
             TextField("Try “fewer interruptions” or “make June ask the harder questions”",text:$recipe.direction,axis:.vertical)
-                .textFieldStyle(.roundedBorder).lineLimit(1...3).accessibilityLabel("Direction for the hosts")
-            HStack {
+                .lineLimit(1...3).sheetField().accessibilityLabel("Direction for the hosts")
+            HStack(spacing:18) {
                 Button("Fewer interruptions"){recipe.rhythm = .long;recipe.direction="Fewer interruptions"}
                 Button("Drier humor"){recipe.humor = .dry;recipe.direction="Drier humor"}
                 Button("Harder questions"){recipe.r2 = .skeptic;recipe.direction="Give the second host the hardest questions."}
-            }.controlSize(.small)
+            }.buttonStyle(WordButton())
         }
     }
 
@@ -1089,68 +1018,49 @@ struct PersonaStudio: View {
     private var sampleLine:some View {
         let lines=auditionLines
         let i=min(player.line ?? 0,lines.count-1)
-        let first=i.isMultiple(of:2)
-        let tone=first ? accent:teal
-        return HStack(spacing:13){
-            RoundedRectangle(cornerRadius:1.5).fill(tone).frame(width:3)
-            VStack(alignment:.leading,spacing:5){
-                Text(speaking ? (first ? recipe.a:recipe.b) : "Opening line")
-                    .font(.system(size:10.5,weight:.bold)).tracking(1.1)
-                    .textCase(.uppercase).lineLimit(1).foregroundStyle(tone)
-                Text("“"+lines[i]+"”").font(.system(size:16,design:.serif))
-                    .lineLimit(3).fixedSize(horizontal:false,vertical:true)
-            }.frame(maxWidth:.infinity,alignment:.leading)
-        }.frame(minHeight:58,maxHeight:78).padding(.vertical,3)
+        return HStack(alignment:.firstTextBaseline,spacing:14){
+            Text(i.isMultiple(of:2) ? recipe.a:recipe.b).font(.mona(14.5,760)).lineLimit(1).frame(width:62,alignment:.leading)
+            Text(lines[i]).font(.mona(16,560)).lineLimit(2)
+                .frame(maxWidth:.infinity,minHeight:44,alignment:.topLeading)
+        }
     }
 
     private var playButton:some View {
         let compare=tab == .audition && showDefault
         return Button{speaking ? stop():listen()} label:{
-            HStack(spacing:11){
-                Image(systemName:speaking ? "stop.fill":"play.fill")
-                Text(speaking ? "Stop audition":compare ? "Hear Folio’s pair":"Hear your hosts")
-                Spacer()
-                if let i=player.line {
-                    Image(systemName:"waveform")
-                    Text(i.isMultiple(of:2) ? effective.a:effective.b).font(.system(size:14,weight:.medium)).lineLimit(1)
-                } else {
-                    Text("≈ 30 sec  ·  Mac voices  ·  No credits").font(.system(size:13.5,weight:.medium))
-                }
-            }.padding(.vertical,15).contentShape(Rectangle())
-        }.buttonStyle(InkButton(secondary:true))
-        .help("Hear how the selected roles, opening, pace and humor shape the same bicycle puzzle")
+            Text(speaking ? "Stop audition":compare ? "Hear Folio’s pair":"Hear your hosts")
+        }.buttonStyle(InkButton(small:true))
+        .help("Hear how the selected roles, opening, pace and humor shape the same bicycle puzzle. About 30 seconds, with free Mac voices.")
     }
     @ViewBuilder private var audition:some View {
-        HStack {
-            Text("The bicycle puzzle").font(.system(size:23,weight:.medium,design:.serif))
+        HStack(alignment:.firstTextBaseline) {
+            Headline("The bicycle puzzle",size:38,lines:1)
             Spacer()
-            Picker("Pair",selection:$showDefault){
-                Text("Folio originals").tag(true)
-                Text("My pair").tag(false)
-            }.pickerStyle(.segmented).labelsHidden().frame(width:240)
+            SheetTabs(title:"Pair",options:[(true,"Folio originals"),(false,"My pair")],selection:$showDefault,size:16)
         }
         Text("Same puzzle, same Mac voices. Listen for how roles, pace and humor change the conversation.")
-            .foregroundStyle(Color.captionInk)
+            .font(.mona(16)).fixedSize(horizontal:false,vertical:true)
         playButton
-        VStack(alignment:.leading,spacing:11){
+        VStack(alignment:.leading,spacing:4){
             ForEach(Array(auditionLines.enumerated()),id:\.offset){i,line in
-                let tone=i.isMultiple(of:2) ? accent:teal
+                let active=player.line==i
                 HStack(alignment:.firstTextBaseline,spacing:14){
-                    Text(i.isMultiple(of:2) ? effective.a:effective.b).font(.callout.bold()).foregroundStyle(tone)
-                        .frame(width:90,alignment:.leading).lineLimit(1)
-                    Text(line).font(.system(size:15,design:.serif)).fixedSize(horizontal:false,vertical:true)
+                    Text(i.isMultiple(of:2) ? effective.a:effective.b).font(.mona(14.5,760))
+                        .frame(width:80,alignment:.leading).lineLimit(1)
+                    Text(line).font(.mona(17,active ? 640:480,width:active ? 98:100)).fixedSize(horizontal:false,vertical:true)
                     Spacer(minLength:0)
-                }.background(RoundedRectangle(cornerRadius:8).fill(tone.opacity(player.line==i ? 0.15:0)).padding(.vertical,-4).padding(.horizontal,-7))
+                }.padding(.horizontal,10).padding(.vertical,7)
+                    .background { Rectangle().fill(.shade).opacity(active ? 1:0) }.padding(.horizontal,-10)
             }
-        }.pPanel()
+        }
         if !showDefault {
-            Button("Try another take"){stop();variant += 1}
+            Button("Try another take"){stop();variant += 1}.buttonStyle(InkButton(small:true,secondary:true))
             directionEditor
             Text("The sample recognizes cues such as “drier,” “harder” and “shorter.” Your full direction goes to the episode writer.")
-                .font(.callout).foregroundStyle(Color.captionInk)
+                .font(.mona(14)).foregroundStyle(.quiet).fixedSize(horizontal:false,vertical:true)
         }
         DisclosureGroup("Show writing brief"){
-            Text(recipe.profile.instructions).font(.callout).textSelection(.enabled).padding(.top,8)
+            Text(recipe.profile.instructions).font(.mona(14)).textSelection(.enabled).padding(.top,8)
         }
     }
 
@@ -1356,41 +1266,42 @@ private struct PReferenceRow:View {
     var remove:()->Void
     var replace:()->Void
     var body:some View{
-        VStack(alignment:.leading,spacing:6) {
+        VStack(alignment:.leading,spacing:8) {
+            SheetLine()
             DisclosureGroup {
                 VStack(alignment:.leading,spacing:10){
                     if !ref.speakers.isEmpty {
-                        Text("Review each episode separately. Map aliases to the same role.").font(.caption).foregroundStyle(Color.captionInk)
+                        Text("Review each episode separately. Map aliases to the same role.").font(.mona(13.5)).foregroundStyle(.quiet)
                         ForEach($ref.speakers){ $speaker in
                             HStack{
-                                Text(speaker.name).lineLimit(1)
+                                Text(speaker.name).font(.mona(15,660)).lineLimit(1)
                                 Spacer()
-                                Text("\(speaker.turns.count) turns · \(Int(speaker.questions*100))% with questions").font(.callout).foregroundStyle(Color.captionInk)
+                                Text("\(speaker.turns.count) turns, \(Int(speaker.questions*100))% with questions").font(.mona(14)).foregroundStyle(.quiet)
                                 Picker(speaker.name,selection:$speaker.assigned){
                                     ForEach(PSlot.allCases,id:\.self){Text($0.rawValue).tag($0)}
                                 }.labelsHidden().frame(width:106).onChange(of:speaker.assigned){_,_ in changed()}
                             }
                         }
                     }
-                    if !ref.paired { Text("Two recurring speakers couldn’t be paired. Only overall patterns apply.").font(.callout) }
-                    Text(ref.exampleLine).font(.callout).foregroundStyle(Color.captionInk).textSelection(.enabled)
+                    if !ref.paired { Text("Two recurring speakers couldn’t be paired. Only overall patterns apply.").font(.mona(14.5)) }
+                    Text(ref.exampleLine).font(.mona(14.5)).foregroundStyle(.quiet).textSelection(.enabled)
                     if ref.removed>0 || ref.crossTalk>0 {
-                        Text("\(ref.removed) likely ad lines excluded · \(ref.crossTalk) overlap or inaudible cues").font(.caption)
+                        Text("\(ref.removed) likely ad lines excluded, \(ref.crossTalk) overlap or inaudible cues").font(.mona(13.5))
                     }
-                    TextField("Optional style note, e.g. keep the understated wit",text:$ref.note).textFieldStyle(.roundedBorder)
+                    TextField("Optional style note, e.g. keep the understated wit",text:$ref.note).sheetField()
                         .onChange(of:ref.note){_,_ in changed()}
-                    HStack{Button("Replace…",action:replace);Button("Remove",role:.destructive,action:remove)}
+                    HStack(spacing:18){Button("Replace…",action:replace);Button("Remove",role:.destructive,action:remove)}.buttonStyle(WordButton())
                 }.padding(.top,8)
             } label:{
                 HStack {
-                    Text(ref.file).lineLimit(1).truncationMode(.middle)
+                    Text(ref.file).font(.mona(15,600)).lineLimit(1).truncationMode(.middle)
                     Spacer()
-                    Text("\(ref.words) words").font(.caption).foregroundStyle(Color.captionInk)
+                    Text("\(ref.words) words").font(.mona(14)).foregroundStyle(.quiet)
                     Picker("Use for",selection:$ref.focus){
                         ForEach(PFocus.allCases,id:\.self){ Text($0.rawValue).tag($0) }
                     }.labelsHidden().frame(width:130).onChange(of:ref.focus){_,_ in changed()}
                 }
             }
-        }.pPanel()
+        }.padding(.bottom,8)
     }
 }

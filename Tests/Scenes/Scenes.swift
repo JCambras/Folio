@@ -113,6 +113,7 @@ enum SceneChecks {
         }
         vm.library = shelf.reversed() + [demo]
 
+        guard Mona.isAvailable else { throw FolioError("The interface must load its own typeface") }
         print("Rendering scenes…"); fflush(stdout)
         let trees = try samplePDF()
         let preview = await SourcePreview.load(trees)
@@ -182,17 +183,6 @@ enum SceneChecks {
             case "working": vm.page = .script; vm.loading = "Recording part 2 of 3"; vm.progress = 0.5
             default: vm.page = .create
             }
-            let seeds: [String]
-            switch scene {
-            case "ask": seeds = ["press/1/ask"]
-            case "browsing", "library": seeds = vm.library.map(\.key)
-            case "loaded", "cover", "docked": seeds = Jacket.labels.indices.map { vm.jacket.key(for: $0) }
-            case "script", "options", "hosts", "host-start": seeds = []
-            default: seeds = [demo.key]
-            }
-            for seed in seeds {
-                guard await FolioPrintShop.shared.cover(seed) != nil else { throw FolioError("Could not render artwork.") }
-            }
             let sheet = scene == "hosts" || scene == "host-start"
             for (width,height) in (sheet ? [(736, 628)] : sizes) {
                 for dark in [true,false] {
@@ -204,13 +194,14 @@ enum SceneChecks {
                     switch scene {
                     case "hosts", "host-start":
                         content = AnyView(PersonaStudio(selected: .constant(nil), initialFiles: scene == "hosts" ? references : []))
-                    case "options": content = AnyView(OtherPanel(vm:vm,panel:.options))
+                    case "options": content = AnyView(OtherPanel(vm:vm,panel:.options).onSheet(.canary))
                     case "cover": content = AnyView(JacketEditor(jacket:.constant(vm.jacket),suggestion:vm.jacketTitle))
                     default: content = AnyView(RootView(vm:vm))
                     }
                     let view = content.environment(\.colorScheme,dark ? .dark : .light).frame(width:size.width,height:size.height).background(Color.paper)
                     try await capture(view, size:size, destination:out.appendingPathComponent(name),
                                       settle: scene == "hosts" ? .milliseconds(900) : .milliseconds(270))
+                    try inspect(out.appendingPathComponent(name), scene: scene, dark: dark, width: width)
                     print(name)
                     fflush(stdout)
                 }
@@ -1715,7 +1706,7 @@ enum SceneChecks {
         local.jacket.title = "  Measuring the middle  "
         local.jacket.palette = 2
         let originalKey = local.jacket.key
-        precondition(originalKey.hasPrefix("press/2/"))
+        precondition(originalKey.hasPrefix("sheet/2/") && Stock.of(originalKey) == Stock.palette[2])
         var classic = sample
         classic.sample = false
         classic.jacketID = "print/2/\(local.jacket.printID.uuidString)"
@@ -1724,7 +1715,7 @@ enum SceneChecks {
         classic.jacketID = "color/3/\(local.jacket.printID.uuidString)"
         let previous = try JSONDecoder().decode(Episode.self, from: JSONEncoder().encode(classic))
         precondition(previous.key == classic.jacketID)
-        precondition(Set(Jacket.labels.indices.map { local.jacket.key(for: $0) }).count == 5)
+        precondition(Set(Jacket.labels.indices.map { local.jacket.key(for: $0) }).count == Stock.palette.count)
         local.priorItems = local.items
         local.items = []
         local.undoMove()
@@ -2236,6 +2227,36 @@ enum SceneChecks {
         try FileManager.default.createDirectory(at:episode.dir,withIntermediateDirectories:true)
         episode.filename = "Clip.mp3"
         try FileManager.default.copyItem(at:source,to:episode.file!)
+    }
+
+    /// Check that a page is printed on its own paper, and that nothing runs off it.
+    static func inspect(_ file: URL, scene: String, dark: Bool, width: Int) throws {
+        let pages: [String: Stock] = ["studio": .canary, "ask": .tomato, "library": .stone, "welcome": .stone, "bookshelf": .stone,
+                                      "loaded": Stock.palette[1], "host-start": .lilac, "reader": .rose, "player": .rose]
+        guard let stock = pages[scene] else { return }
+        guard let page = NSBitmapImageRep(data: try Data(contentsOf: file)), let shot = page.converting(to: .sRGB, renderingIntent: .default)
+        else { throw FolioError("Could not read \(file.lastPathComponent)") }
+        let face = dark ? stock.back : stock.front
+        func matches(_ color: Int, _ x: Int, _ y: Int) -> Bool {
+            guard let pixel = shot.colorAt(x: x, y: y) else { return false }
+            let found = [pixel.redComponent, pixel.greenComponent, pixel.blueComponent]
+            return zip([16, 8, 0], found).allSatisfy { abs(Double((color >> $0.0) & 255) / 255 - Double($0.1)) < 0.035 }
+        }
+        let w = shot.pixelsWide, h = shot.pixelsHigh, scale = max(1, w / width)
+        guard matches(face.ground, 6 * scale, 6 * scale) else {
+            throw FolioError("\(file.lastPathComponent) should be printed on \(stock.name)")
+        }
+        // Every page keeps a clear margin. Print a note where something reaches the edge.
+        func clear(_ points: [(Int, Int)]) -> Bool {
+            let marks = points.filter { !matches(face.ground, $0.0, $0.1) && !matches(face.shade, $0.0, $0.1) }
+            return marks.count * 100 <= points.count
+        }
+        guard !["reader", "player", "bookshelf", "host-start"].contains(scene) else { return }
+        let rows = stride(from: 0, to: h, by: 2), columns = stride(from: 0, to: w, by: 2)
+        if !clear(rows.flatMap { y in [(3 * scale, y), (12 * scale, y)] }) { print("NOTE \(file.lastPathComponent) reaches the left edge") }
+        if !clear(rows.flatMap { y in [(w - 1 - 3 * scale, y), (w - 1 - 10 * scale, y)] }) { print("NOTE \(file.lastPathComponent) reaches the right edge") }
+        if !clear(columns.flatMap { x in [(x, 2 * scale), (x, 7 * scale)] }) { print("NOTE \(file.lastPathComponent) reaches the top edge") }
+        if !clear(columns.flatMap { x in [(x, h - 1 - 2 * scale), (x, h - 1 - 7 * scale)] }) { print("NOTE \(file.lastPathComponent) reaches the bottom edge") }
     }
 
     static func capture<Content:View>(_ content:Content, size:NSSize, destination:URL, settle:Duration) async throws {

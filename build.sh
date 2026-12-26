@@ -18,7 +18,7 @@ bash Tools/compile.sh -O -swift-version 5 -parse-as-library -target arm64-apple-
 cp -X Info.plist "$OUT/Contents/"
 cp -X Assets/ffmpeg "$OUT/Contents/MacOS/ffmpeg"
 chmod 755 "$OUT/Contents/MacOS/"*
-cp -X Assets/*.icns Assets/*.txt Assets/*.mp3 "$OUT/Contents/Resources/"
+cp -X Assets/*.icns Assets/*.ttf Assets/*.txt Assets/*.mp3 "$OUT/Contents/Resources/"
 plutil -lint "$OUT/Contents/Info.plist"
 codesign --force --timestamp=none --sign - "$OUT/Contents/MacOS/ffmpeg"
 codesign --force --timestamp=none --sign - "$OUT"

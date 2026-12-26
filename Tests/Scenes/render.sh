@@ -12,6 +12,7 @@ trap 'rm -rf "$scratch"' EXIT
 export FOLIO_TEST_ROOT="$scratch/fixtures" FOLIO_READING_MODE=1
 test -x Assets/ffmpeg || { echo "Run bash Tools/setup-ffmpeg.sh before testing."; exit 1; }
 ln -s "$PWD/Assets/ffmpeg" "$scratch/ffmpeg"
+ln -s "$PWD/Assets/MonaSans.ttf" "$scratch/MonaSans.ttf"
 mkdir -p "$FOLIO_TEST_ROOT"
 touch "$FOLIO_TEST_ROOT/.isolated"
 # Three cached chapters of 40 seconds each exceed the 92-second fixture.
