@@ -1439,6 +1439,63 @@ enum SceneChecks {
         print("PASS cancel and retry a saved repair, review a new draft and reopen the untouched recording")
     }
 
+    static func verifyInterruptedDemo(_ original: Episode) async throws {
+        let defaults = UserDefaults.standard
+        defaults.set(true,forKey:"useEleven")
+        defaults.set("first",forKey:"voiceA")
+        defaults.set("second",forKey:"voiceB")
+        defaults.set(0,forKey:"creditCap")
+        defer {
+            for key in ["voiceA","voiceB","creditCap","useEleven"] { defaults.removeObject(forKey:key) }
+        }
+        let studio = Studio()
+        studio.pick(original)
+        studio.editScript(chapter:0)
+        let priorEditions = Set(Episode.library().filter { $0.episodeID == original.episodeID }.map(\.id))
+        var calls = 0, disclosures = 0, creditPrompts = 0
+        studio.hasVoiceKey = { true }
+        studio.recordBlock = { _,_,_ in calls += 1; throw CancellationError() }
+        studio.confirmTransmission = { previews in
+            if !previews.isEmpty { disclosures += 1 }
+            return false
+        }
+        studio.confirmCredits = { _ in creditPrompts += 1; return true }
+        studio.render()
+        await studio.task?.value
+        guard disclosures == 1, creditPrompts == 0, calls == 0,
+              studio.current?.id == original.id, studio.current?.file == original.file,
+              studio.current?.spent == original.spent,
+              Set(Episode.library().filter { $0.episodeID == original.episodeID }.map(\.id)) == priorEditions else {
+            throw FolioError("Declining transmission must preserve the local recording without creating a new edition")
+        }
+        studio.confirmTransmission = { !$0.isEmpty }
+        studio.render()
+        await studio.task?.value
+        guard let draft = studio.current, !draft.finished, draft.revisedFrom == original.id,
+              !priorEditions.contains(draft.id) else {
+            throw FolioError(studio.problem ?? "An approved attempt must use a separate edition")
+        }
+        defer { try? FileManager.default.removeItem(at:draft.dir) }
+        let resumed = Studio()
+        guard creditPrompts == 1, calls == 1, let saved = resumed.library.first(where:{ $0.id == draft.id }),
+              saved.spent > 0, saved.outstanding != nil else {
+            throw FolioError(studio.problem ?? "Interrupted demo must retain the uncertain attempt")
+        }
+        resumed.pick(saved)
+        resumed.hasVoiceKey = { true }
+        resumed.recordBlock = studio.recordBlock
+        resumed.confirmTransmission = { _ in true }
+        var reviewed = false
+        resumed.confirmCredits = { _ in reviewed = true; return false }
+        resumed.render()
+        await resumed.task?.value
+        guard reviewed, calls == 1, resumed.current?.spent == saved.spent,
+              resumed.library.contains(where:{ $0.id == original.id && $0.finished && $0.file == original.file }) else {
+            throw FolioError("Declining a retry must preserve the local recording and attempted cost")
+        }
+        print("PASS release demo · 1 interrupted mock dispatch · 0 retries · \(saved.spent) estimated credits")
+    }
+
     static func verifySameNamedGaps() async throws {
         let root = FolioPaths.root
         let files = try ["a", "b"].map { name -> URL in
@@ -1452,6 +1509,8 @@ enum SceneChecks {
         try "Rivers carry water to the ocean.".write(to: notes, atomically: true, encoding: .utf8)
         let studio = Studio()
         studio.plan(question: "Where does the water go?")
+        studio.seconds = 300
+        studio.flexible = false
         studio.accept(files + [files[0], notes], explicit: true)
         studio.create()
         await studio.task?.value
@@ -1470,7 +1529,13 @@ enum SceneChecks {
         }
         studio.pieces[0].text = "Streams carry rainwater down the hillside."
         studio.removeSource(1)
-        try await studio.makeScript { $0 == [pages[1].label] }
+        studio.start("Writing with the approved gap") {
+            try await studio.makeScript { $0 == [pages[1].label] }
+        }
+        await studio.task?.value
+        guard !studio.active, studio.problem == nil, studio.page == .script else {
+            throw FolioError(studio.problem ?? "Source review must finish before recording the five-minute cut")
+        }
         guard let saved = studio.current, let reopened = Episode.library().first(where: { $0.id == saved.id }),
               reopened.pieces.first?.passageID == pages[0].passageID,
               reopened.pieces.first?.captureID == pages[0].captureID, reopened.gaps == [pages[1]],
@@ -1482,7 +1547,67 @@ enum SceneChecks {
                 throw FolioError("Disclose the remaining page once per output")
             }
         }
-        try FileManager.default.removeItem(at: reopened.dir)
+        // Keep the same project through recording, recutting, export and relaunch.
+        // Supply tones only at the narration boundary. Studio still masters both cuts.
+        var clip = root.appendingPathComponent("five-minute.wav")
+        studio.hasVoiceKey = { fatalError("Offline release demo accessed credentials") }
+        studio.confirmTransmission = { _ in fatalError("Unexpected transmission request") }
+        studio.recordBlock = { block, settings, _ in
+            guard !settings.paid else { throw FolioError("Unexpected paid narration") }
+            try FileManager.default.createDirectory(at:block.file.deletingLastPathComponent(),withIntermediateDirectories:true)
+            try FileManager.default.copyItem(at:clip,to:block.file)
+        }
+        studio.render()
+        await studio.task?.value
+        guard let original = studio.current, original.finished, original.id == saved.id,
+              original.options.flexible != true, original.options.seconds == 300,
+              (299...300).contains(original.duration), original.spent == 0 else {
+            throw FolioError(studio.problem ?? "Expected a five-minute strict recording")
+        }
+        studio.deck.pause()
+        studio.deck.seek(37)
+        studio.recut(60)
+        await studio.task?.value
+        guard studio.page == .script, studio.current?.options.seconds == 60 else {
+            throw FolioError(studio.problem ?? "Review the shorter cut before narration")
+        }
+        clip = root.appendingPathComponent("preview.wav")
+        studio.render()
+        await studio.task?.value
+        guard let shorter = studio.current, shorter.finished, shorter.id != original.id,
+              shorter.duration > 0, shorter.duration <= 60, shorter.spent == 0 else {
+            throw FolioError(studio.problem ?? "Expected a playable one-minute cut")
+        }
+        studio.deck.pause()
+        studio.deck.seek(12)
+        studio.closePlayer()
+        let fresh = Studio()
+        guard let group = fresh.episodeGroups.first(where:{ $0.id == original.id }) else {
+            throw FolioError("Missing release demo after relaunch")
+        }
+        for (edition, position) in [(shorter, 12.0), (original, 37.0)] {
+            guard let copy = group.editions.first(where:{ $0.id == edition.id }),
+                  copy.finished, copy.gaps == [pages[1]], copy.draft == edition.draft,
+                  copy.transcript(true).contains("Skipped " + pages[1].label + ".") else {
+                throw FolioError("Both recordings must preserve the approved omission")
+            }
+            fresh.pick(copy)
+            guard fresh.page == .play, fresh.deck.elapsed == position else {
+                throw FolioError("Each cut must resume independently")
+            }
+            fresh.closePlayer()
+            let export = root.appendingPathComponent(copy.id.uuidString + ".mp3")
+            try await CoverExport.write(copy,audio:true,to:export)
+            // Check the tagged MP3 including frames hidden by gapless playback.
+            let seconds = try FolioAudio.encodedDuration(export)
+            guard seconds > 0, seconds <= copy.options.limit, abs(seconds - copy.duration) < 1,
+                  copy.options.seconds != 300 || seconds >= 299 else {
+                throw FolioError("Export changed the length of the recording")
+            }
+            print("Release demo · target \(copy.options.seconds)s · exported \(seconds)s · resumed \(position)s")
+        }
+        try await verifyInterruptedDemo(original)
+        for edition in [original,shorter] { try FileManager.default.removeItem(at:edition.dir) }
         print("PASS same-named captures survive correction, approval, reopening and export")
     }
 
@@ -1502,6 +1627,8 @@ enum SceneChecks {
 
         let studio = Studio()
         studio.plan(question: "Where does the water go?")
+        studio.seconds = 300
+        studio.flexible = false
         studio.accept([url])
         studio.create()
         await studio.task?.value
@@ -1567,6 +1694,8 @@ enum SceneChecks {
 
         let studio = Studio()
         studio.plan(question: "Where does the water go?")
+        studio.seconds = 300
+        studio.flexible = false
         studio.accept([video])
         studio.create()
         await studio.task?.value
@@ -1610,6 +1739,8 @@ enum SceneChecks {
         try restored.write(to: replacement, atomically: true, encoding: .utf8)
         for useFile in [true, false] {
             studio.plan(question: "Where does the water go?")
+            studio.seconds = 300
+            studio.flexible = false
             studio.page = .sources
             studio.pieces = pages
             studio.removeSource(1)

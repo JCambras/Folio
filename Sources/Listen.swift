@@ -506,6 +506,7 @@ struct PlayerPage: View {
                         }
                     }
                     Section("Same material") {
+                        Button("1 minute") { vm.recut(60) }
                         ForEach([5, 10, 20, 40], id: \.self) { n in
                             Button("\(n) minutes") { vm.recut(n * 60) }
                         }

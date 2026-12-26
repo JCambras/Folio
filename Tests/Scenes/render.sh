@@ -16,6 +16,9 @@ mkdir -p "$FOLIO_TEST_ROOT"
 touch "$FOLIO_TEST_ROOT/.isolated"
 # Three cached chapters of 40 seconds each exceed the 92-second fixture.
 "$scratch/ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i sine=f=260:sample_rate=22050 -t 40 "$FOLIO_TEST_ROOT/preview.wav"
+# Leave room for MP3 priming and padding at normal speed. CreationChecks
+# separately verifies that 300 seconds of unencoded audio exceeds the cap.
+"$scratch/ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i sine=f=260:sample_rate=22050 -t 299.65 "$FOLIO_TEST_ROOT/five-minute.wav"
 cache="${FOLIO_CACHE:-$PWD/build/modules}"
 mkdir -p "$cache"
 
