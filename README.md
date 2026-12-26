@@ -1,12 +1,10 @@
-<p align="center"><img src="Design/Folio.png" width="112" alt="Folio’s sunset and sound wave icon"></p>
+<p align="center"><img src="Design/Folio.png" width="112" alt="Folio’s icon, a sheet folded in half three times"></p>
 
 # Folio for Mac
 
 **Anything you want to learn. In the time you have.**
 
-![Folio Studio in dark mode with the sample episode.](Design/Studio.png)
-
-Drop in book pages, a lecture or your notes, choose a duration and press Return. Folio reads the sources, drafts a conversation or solo lesson, and records it with Mac voices or your ElevenLabs account. Start with **Play sample** to hear a 92-second lesson about six lunch bills and one very expensive order of oysters.
+Drop in book pages, a lecture or your notes, choose a duration and press Return. Folio reads the sources, drafts a conversation or solo lesson, and records it with Mac voices or your ElevenLabs account. Start with **Play the sample** to hear a 92-second lesson about six lunch bills and one very expensive order of oysters.
 
 - **Make the hosts your own.** Give Host Studio up to ten podcast transcripts. Choose what you like about each one and audition two original hosts. Your episode gets its facts from separate material.
 - **Go deeper.** Finish a short episode and ask for more. The next part skips what you’ve heard and starts with a harder question.
@@ -32,29 +30,25 @@ Have an idea for Folio? Join the conversation in [Backlog ideas](https://github.
 ### Studio features and the 1.3 preview
 
 - **Start with a question.** Drop in a PDF, picture, movie or notes. Check the thumbnail, page count, duration or word count. Type what you want to understand right under the source. For example, “Why can a higher average make most people look richer than they are?”
-- **Try five covers in place.** Click a landscape below the cover to see your title on it. Look for the lit windows on Night train and the lighthouse on Harbor. Existing episodes keep their original artwork.
-- **Keep listening.** Switch to Studio or Episodes while a recording is playing. The mini-player keeps the waveform, the chapter and your place. Click the cover to expand it again.
+- **Give it a color.** Every episode is printed on its own paper. Choose one of seven colors and the whole window changes with it. Light mode shows the front of the sheet and dark mode shows the back. Episodes made with one of the older landscapes get the closest color.
+- **Keep listening.** Switch to Studio or Episodes while a recording is playing. A strip of the episode’s paper stays at the bottom of the window with the controls, the chapter and your place. Click it to open the player again.
 
-**Try it without installing.** Open [Design/Preview.html](Design/Preview.html) from a local checkout. Click **Try a book**, give the lesson a question and switch covers. Press **Play sample** on the empty Studio screen to hear the three recorded chapters. Click any line of dialogue to hear it again. The preview uses example audio and never uploads your sources. Use the Mac app to record new episodes.
+**Try it without installing.** Open [Design/Preview.html](Design/Preview.html) from a local checkout. Click **Try a book**, give the lesson a question and switch covers. Press **Play sample** on the empty Studio screen to hear the three recorded chapters. The preview still has the 1.3 design. Click any line of dialogue to hear it again. The preview uses example audio and never uploads your sources. Use the Mac app to record new episodes.
 
 To share the preview as one offline file, run `python3 Tools/preview.py`. It embeds the three clips in `build/Folio-1.3-Preview.html`.
 
-### Studio tour
+### How the design works
 
-Once a file is ready, its thumbnail appears next to the title. Click the mint panel to review your sources or the plus button to add another.
+A folio is a sheet of paper folded once, and Folio treats an episode the same way.
 
-![A new episode with the Fir cover and one source ready in light mode.](Design/Loaded.png)
+- **Time is area.** Listening time is a sheet. Forty minutes is the whole page and each fold halves it, so 20, 10 and 5 are a half, a quarter and an eighth. In Episodes, a longer recording takes up more paper.
+- **Heard is turned over.** The player shows the whole recording as one long sheet with its measured loudness and chapter names. What you’ve heard is turned to the dark side. Click anywhere to move there, or click a chapter’s name to play it from the start. Episodes and the bar at the bottom turn over in the same way.
+- **The source is on the facing page.** The transcript follows the audio with the chapter’s source beside it. Drag the fold between them to resize, double-click it to reset, or press ⇧⌘R to hide the reader. Click a host’s name to replay a line. Speaker positions are estimates based on word counts.
+- **A line that needs you is turned over too.** In the script, choose any line to see what supports it. A statement without an exact match shows its closest passages, and you decide.
 
-Select **Edit cover** to choose from five landscapes and give your episode a title. Leave the title blank for an automatic one. The artwork follows the episode from Studio to the player and library. **Export → Save MP3** embeds the cover and host byline. **Save cover image** produces a 1200 × 1200 PNG.
+**Rename** sets the title. Leave it blank for an automatic one. The color follows the episode from Studio to the player, the library and the file. **Export → Save MP3** embeds the cover and host byline. **Save cover image** produces a 1200 × 1200 PNG. In Episodes, press ⌘F to search by episode, host or chapter.
 
-| Host Studio | Episodes |
-| --- | --- |
-| ![Two editable host cards and a short audition](Design/Hosts.png) | ![Browse illustrated episodes with the mini-player open](Design/Episodes.png) |
-| Try ten example transcripts, change either role, then choose **Hear your hosts**. Mac voices perform a short, original example at no credit cost. | Pick up where you left off or press ⌘F to search by episode, host or chapter. |
-
-![Folio’s audio player and transcript in light mode](Design/Reader.png)
-
-Drag the waveform or click a host icon to revisit a passage. Chapter starts use measured audio times. Speaker positions are estimates based on word counts. Use **Sources** to read the underlying material, or **Guide** to quiz yourself. Drag the divider to size the reader, double-click to reset, or press ⇧⌘R to hide it.
+Every Mac build photographs these screens in light and dark. Open its **Folio-Scenes** archive to see them.
 
 ## Install or build
 
@@ -94,7 +88,7 @@ Keep API keys in **Voices → ElevenLabs** inside the app. Never paste a key, pr
 
 ## Where things live
 
-- FolioApp.swift starts the app and implements the launch check. Home, SourceWell and Panels implement the studio and its controls. NowPlaying keeps the transport visible when you leave the player. Jacket and Landscape draw and export the covers. Shelf handles library search and progress. Listen, Waveform, ReaderPane and ReaderIndex implement the player, reader and script editor.
+- FolioApp.swift starts the app and implements the launch check. Home, SourceWell and Panels implement the studio and its controls. NowPlaying keeps the transport visible when you leave the player. Fold holds the arithmetic behind the design: paper and ink colors, how a length folds and how the library fits together. Palette turns it into type, buttons and folds, SheetArt draws the time sheet and covers, and Jacket exports them. Tools/icon.py draws the app icon. Shelf handles library search and progress. Listen, Waveform, ReaderPane and ReaderIndex implement the player, reader and script editor.
 - Importer.swift handles photographs, OCR, PDFs, Word documents, captions, sampled video frames and English speech. Choose whether to download missing Apple speech assets. A subtitle track is preferred over retranscribing speech. A cropped slide, a fleeting visual, a diagram or an unfamiliar accent can produce incomplete input.
 - Personas.swift analyzes up to ten reference transcripts. It scores each separately, matches speakers within each transcript and lets the listener pick which traits to use. An optional on-device pass classifies selected excerpts. The A/B audition uses a fixed teaching example and Mac voices. Keep references is off initially. Custom directions and notes may become part of a saved writing brief.
 - Writer.swift selects evidence independently of the persona. It uses the local Apple model for dialogue and editing, with a guided reading when necessary. For many calculation-heavy passages it keeps complete statements from the source in order. Source links are at chapter level. They help with review and do not guarantee the accuracy of every generated sentence. A chapter can draw on selected passages from several pages. Recheck names, numbers, uncertain interpretations and important claims.

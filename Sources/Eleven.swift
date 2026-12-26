@@ -274,7 +274,6 @@ private typealias ElevenState<T> = SwiftUI.State<T>
 
 struct VoiceSettings: View {
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.colorScheme) private var scheme
     @AppStorage("voiceA") private var firstID = ""
     @AppStorage("voiceB") private var secondID = ""
     @AppStorage("voiceALabel") private var firstLabel = ""
@@ -296,25 +295,19 @@ struct VoiceSettings: View {
     @ElevenState private var player: AVAudioPlayer?
     @ElevenState private var allowance = ""
 
-    private var vermilion: Color { .ember }
-    private var paper: Color { .paper }
-    private var ink: Color { .ink }
     private var candidate: String { typedKey.trimmingCharacters(in:.whitespacesAndNewlines) }
 
     var body: some View {
         VStack(alignment:.leading, spacing:18) {
             HStack(alignment:.center) {
-                Text("Voice settings").folioHeading(32)
+                Text("Voices").font(.mona(34, 840)).tracking(-1)
                 Spacer()
                 Button("Done") { dismiss() }
                     .keyboardShortcut(.defaultAction).buttonStyle(InkButton(small: true))
                     .disabled(testing || (cloudTab && !candidate.isEmpty))
             }
-            Picker("Voice provider", selection:Binding(get:{cloudTab},set:{ selectProvider($0) })) {
-                Text("On this Mac").tag(false)
-                Text("ElevenLabs").tag(true)
-            }
-            .labelsHidden().pickerStyle(.segmented).controlSize(.large).disabled(testing)
+            SheetTabs(title:"Voice provider", options:[(false,"On this Mac"),(true,"ElevenLabs")],
+                      selection:Binding(get:{cloudTab},set:{ selectProvider($0) }), size:17).disabled(testing)
             ScrollView {
                 VStack(alignment:.leading, spacing:16) {
                     if cloudTab {
@@ -329,7 +322,7 @@ struct VoiceSettings: View {
                 }.frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,2)
             }.scrollIndicators(.automatic)
         }
-        .padding(26).frame(width:610,height:610).foregroundStyle(ink).background(paper)
+        .padding(28).frame(width:610,height:610).background(.ground).onSheet(.lilac)
         .onAppear {
             connected = Eleven.hasKey
             cloudTab = useCloud
@@ -348,79 +341,76 @@ struct VoiceSettings: View {
 
     private var localPanel: some View {
         VStack(alignment:.leading,spacing:18) {
-            Image(systemName:"waveform.circle.fill").font(.system(size:48)).foregroundStyle(vermilion).accessibilityHidden(true)
-            Text("Offline narration").font(.system(size:24,weight:.medium,design:.serif))
+            Text("Offline narration").subhead(24)
             Text("Use the speech voices installed on this Mac. No key or voice credits are needed. Your episode script stays here.")
-                .fixedSize(horizontal:false,vertical:true)
-            Divider()
+                .font(.mona(18)).fixedSize(horizontal:false,vertical:true)
+            SheetLine()
             Text(connected ? "Your ElevenLabs key is saved in Keychain. ElevenLabs requires an internet connection." :
                     "ElevenLabs needs an internet connection and an API key.")
-                .foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                .foregroundStyle(.quiet).fixedSize(horizontal:false,vertical:true)
             Button(connected ? "Use ElevenLabs" : "Connect ElevenLabs") { selectProvider(true) }
-                .buttonStyle(.bordered).controlSize(.large)
-        }.padding(22).frame(maxWidth:.infinity,alignment:.leading)
-            .background(ink.opacity(0.045),in:RoundedRectangle(cornerRadius:18))
+                .buttonStyle(InkButton(small:true,secondary:true))
+        }.frame(maxWidth:.infinity,alignment:.leading).padding(.top,8)
     }
 
     private var keyPanel: some View {
         VStack(alignment:.leading,spacing:9) {
             HStack {
-                Label(connected ? "Saved in Keychain" : "Connect ElevenLabs",systemImage:connected ? "checkmark.shield" : "key")
-                    .font(.headline)
+                Text(connected ? "Key saved in Keychain" : "Connect ElevenLabs").subhead(19)
                 Spacer()
                 if let url = URL(string:"https://elevenlabs.io/app/api/api-keys") {
-                    Link("Manage API keys ↗", destination:url).foregroundStyle(vermilion)
+                    Link("Manage API keys", destination:url).font(.mona(14.5,640)).underline()
                 }
             }
             HStack {
-                SecureField(connected ? "Paste a replacement key" : "Paste your ElevenLabs API key",text:$typedKey)
-                    .controlSize(.large).disabled(testing)
+                SecureField("",text:$typedKey,prompt:Text(connected ? "Paste a replacement key" : "Paste your ElevenLabs API key").foregroundStyle(.hint))
+                    .sheetField().disabled(testing).accessibilityLabel("ElevenLabs API key")
                     .onSubmit { if !candidate.isEmpty && !testing { connect() } }
                 if !typedKey.isEmpty && !testing {
-                    Button { typedKey = ""; feedback = "" } label: { Image(systemName:"xmark.circle.fill") }
+                    Button { typedKey = ""; feedback = "" } label: { Image(systemName:"xmark").font(.system(size:11,weight:.bold)) }
                         .buttonStyle(.plain).accessibilityLabel("Clear unsaved key")
                 }
                 if testing {
                     ProgressView().controlSize(.small)
-                    Button("Cancel") { pending?.cancel() }
+                    Button("Cancel") { pending?.cancel() }.buttonStyle(InkButton(small:true,secondary:true))
                 } else {
                     Button(connected && candidate.isEmpty ? "Test & refresh" : "Test & save") { connect() }
-                        .controlSize(.large).buttonStyle(.borderedProminent).tint(vermilion)
+                        .buttonStyle(InkButton(small:true))
                         .disabled(!connected && candidate.isEmpty)
                     if connected {
-                        Button { confirmingRemoval = true } label:{Image(systemName:"trash")}
+                        Button("Remove") { confirmingRemoval = true }.buttonStyle(WordButton())
                             .help("Remove saved key").accessibilityLabel("Remove saved key")
                     }
                 }
             }
             if !feedback.isEmpty {
-                Label(feedback,systemImage:failure ? "exclamationmark.circle" : "info.circle")
-                    .font(.callout).foregroundStyle(failure ? vermilion : ink)
+                Label(feedback,systemImage:failure ? "exclamationmark" : "checkmark")
+                    .font(.mona(14.5,failure ? 700 : 560))
                     .fixedSize(horizontal:false,vertical:true).textSelection(.enabled)
             }
             if !connected || !candidate.isEmpty {
                 Text("Allow voice list access and speech generation. Testing only reads available voices. Saving enables ElevenLabs for new recordings.")
-                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                    .font(.mona(14.5)).foregroundStyle(.quiet).fixedSize(horizontal:false,vertical:true)
             }
             if !connected {
                 Text("Only the finished script and selected voice IDs go to ElevenLabs for speech. Original pages, videos and style references stay on your Mac.")
-                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                    .font(.mona(14.5)).foregroundStyle(.quiet).fixedSize(horizontal:false,vertical:true)
             }
         }
     }
 
     private var voicesPanel: some View {
         VStack(alignment:.leading,spacing:9) {
-            Divider()
+            SheetLine()
             HStack {
-                Text("Your cast").font(.headline)
+                Text("Your cast").subhead(19)
                 Spacer()
-                Text("Standard-rate voices").font(.caption).foregroundStyle(.secondary)
+                Text("Standard-rate voices").font(.mona(13.5)).foregroundStyle(.quiet)
             }
             row(first:true)
             row(first:false)
             Text("Solo narration uses the first voice. Preview buttons play existing samples without generating new audio. Only your script and voice IDs are sent for recording.")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                .font(.mona(13.5)).foregroundStyle(.quiet).fixedSize(horizontal:false,vertical:true)
         }
     }
 
@@ -431,7 +421,7 @@ struct VoiceSettings: View {
         let clip = voices.first { $0.id == identifier }?.preview
         let playing = playingID == identifier && !identifier.isEmpty
         return HStack(spacing:12) {
-            Text(title).font(.callout.weight(.medium)).frame(width:72,alignment:.leading)
+            Text(title).font(.mona(15,660)).frame(width:72,alignment:.leading)
             Picker(title,selection:Binding(get:{first ? firstID : secondID},set:{newID in
                 guard let choice = voices.first(where:{$0.id == newID}) else { return }
                 stopSample()
@@ -447,7 +437,7 @@ struct VoiceSettings: View {
                     Text(saved.isEmpty ? "Select voice" : saved).tag(identifier)
                 }
                 ForEach(voices) { voice in
-                    Text(voice.display + "  ·  " + voice.id.suffix(4)).tag(voice.id)
+                    Text(voice.display + ", " + voice.id.suffix(4)).tag(voice.id)
                 }
             }
             .labelsHidden().lineLimit(1).disabled(voices.isEmpty || testing)
@@ -465,11 +455,11 @@ struct VoiceSettings: View {
 
     private var allowancePanel: some View {
         VStack(alignment:.leading,spacing:9) {
-            Divider()
+            SheetLine()
             HStack {
-                Text("Episode allowance").font(.headline)
+                Text("Episode allowance").subhead(19)
                 Spacer()
-                TextField("0",text:$allowance).frame(width:95).multilineTextAlignment(.trailing)
+                TextField("0",text:$allowance).multilineTextAlignment(.trailing).sheetField().frame(width:95)
                     .accessibilityLabel("Estimated credits per episode")
                     .onChange(of:allowance) { _,text in
                         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -480,13 +470,13 @@ struct VoiceSettings: View {
                         }
                         cap = Int(clean) ?? 0
                     }
-                Text("credits").foregroundStyle(.secondary)
+                Text("credits").foregroundStyle(.quiet)
             }
             Text(cap > 0 ? "Pause if the episode would exceed \(cap.formatted()) estimated credits. Enter 0 to ask every time without a limit." :
                     "Ask before each paid recording. Enter a limit above zero to approve smaller estimates automatically.")
-                .font(.callout).fixedSize(horizontal:false,vertical:true)
+                .font(.mona(14.5)).fixedSize(horizontal:false,vertical:true)
             Text("We estimate one credit per character, including the short delivery notes Folio adds for expression. Your plan’s actual charge may vary. Set a hard key quota in ElevenLabs for a firm limit.")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                .font(.mona(13.5)).foregroundStyle(.quiet).fixedSize(horizontal:false,vertical:true)
         }
     }
 

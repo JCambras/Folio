@@ -13,3 +13,7 @@ Binary provider and build information
 https://github.com/imageio/imageio-ffmpeg
 https://www.osxexperts.net/
 For redistribution, review the licenses of the selected FFmpeg build and its dependencies, including the corresponding source requirements. GPL-3.0.txt accompanies the media helper.
+
+Typeface — Mona Sans
+Copyright 2022 The Mona Sans Project Authors (https://github.com/github/mona-sans), with Reserved Font Name "Mona".
+Licensed under the SIL Open Font License 1.1. See MonaSans-OFL.txt. The font file is unmodified.

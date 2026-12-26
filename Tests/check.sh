@@ -34,7 +34,7 @@ cat Sources/Personas.swift Tests/PersonaChecks.swift > "$scratch/Personas.swift"
 echo 'Compiling isolated Folio checks…'
 bash Tools/compile.sh -swift-version 5 -parse-as-library -target arm64-apple-macos26.0 \
     -module-cache-path "$cache" -module-name FolioOffline -j 4 \
-    Sources/{Palette,Models,AudioEngine,Importer,Writer,Direction,Pace,Production}.swift \
+    Sources/{Fold,Palette,Models,AudioEngine,Importer,Writer,Direction,Pace,Production}.swift \
     "$scratch/Eleven.swift" "$scratch/Personas.swift" \
     Tests/{DirectionChecks,PaceChecks,DeeperChecks,WriterChecks,AudioChecks,Offline}.swift -o "$scratch/folio-check"
 repo="$PWD"
@@ -52,3 +52,7 @@ cd "$scratch"
 bash "$repo/Tools/compile.sh" -swift-version 5 -target arm64-apple-macos26.0 -module-cache-path "$cache" \
     "$repo"/Sources/{Models,ReaderIndex}.swift "$repo"/Tests/ReaderChecks.swift -o "$scratch/reader-check"
 ./reader-check
+
+bash "$repo/Tools/compile.sh" -swift-version 5 -parse-as-library -target arm64-apple-macos26.0 -module-cache-path "$cache" \
+    "$repo"/Sources/Fold.swift "$repo"/Tests/FoldChecks.swift -o "$scratch/fold-check"
+./fold-check

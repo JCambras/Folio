@@ -1,6 +1,7 @@
 import AppKit
 import CoreText
 import SwiftUI
+import Vision
 
 /// Exercise the actual views with synthetic projects, independent of the user's
 /// episodes and credentials. No screenshots of the Mac desktop are taken.
@@ -113,6 +114,8 @@ enum SceneChecks {
         }
         vm.library = shelf.reversed() + [demo]
 
+        guard Mona.isAvailable else { throw FolioError("The interface must load its own typeface") }
+        try await verifyTypeAndFolds()
         print("Rendering scenes…"); fflush(stdout)
         let trees = try samplePDF()
         let preview = await SourcePreview.load(trees)
@@ -182,17 +185,6 @@ enum SceneChecks {
             case "working": vm.page = .script; vm.loading = "Recording part 2 of 3"; vm.progress = 0.5
             default: vm.page = .create
             }
-            let seeds: [String]
-            switch scene {
-            case "ask": seeds = ["press/1/ask"]
-            case "browsing", "library": seeds = vm.library.map(\.key)
-            case "loaded", "cover", "docked": seeds = Jacket.labels.indices.map { vm.jacket.key(for: $0) }
-            case "script", "options", "hosts", "host-start": seeds = []
-            default: seeds = [demo.key]
-            }
-            for seed in seeds {
-                guard await FolioPrintShop.shared.cover(seed) != nil else { throw FolioError("Could not render artwork.") }
-            }
             let sheet = scene == "hosts" || scene == "host-start"
             for (width,height) in (sheet ? [(736, 628)] : sizes) {
                 for dark in [true,false] {
@@ -204,13 +196,15 @@ enum SceneChecks {
                     switch scene {
                     case "hosts", "host-start":
                         content = AnyView(PersonaStudio(selected: .constant(nil), initialFiles: scene == "hosts" ? references : []))
-                    case "options": content = AnyView(OtherPanel(vm:vm,panel:.options))
+                    case "options": content = AnyView(OtherPanel(vm:vm,panel:.options).onSheet(.canary))
                     case "cover": content = AnyView(JacketEditor(jacket:.constant(vm.jacket),suggestion:vm.jacketTitle))
                     default: content = AnyView(RootView(vm:vm))
                     }
                     let view = content.environment(\.colorScheme,dark ? .dark : .light).frame(width:size.width,height:size.height).background(Color.paper)
                     try await capture(view, size:size, destination:out.appendingPathComponent(name),
                                       settle: scene == "hosts" ? .milliseconds(900) : .milliseconds(270))
+                    if !dark { try describe(out.appendingPathComponent(name), width: width) }
+                    try inspect(out.appendingPathComponent(name), scene: scene, dark: dark, width: width)
                     print(name)
                     fflush(stdout)
                 }
@@ -1592,7 +1586,7 @@ enum SceneChecks {
                   let sources = episode.coverageNote, !sources.contains("%") else { throw FolioError("Missing source coverage") }
             for tab in [ReaderTab.sources, .transcript, .guide] {
                 let pane = ReaderPane(episode:episode, current:0, deck:studio.deck,
-                                      tab:.constant(tab), browsing:.constant(nil), close:{})
+                                      tab:.constant(tab), browsing:.constant(nil), textSize:.constant(20))
                 guard pane.coverageNotice == sources else {
                     throw FolioError("Missing skipped source in " + tab.rawValue)
                 }
@@ -1715,7 +1709,7 @@ enum SceneChecks {
         local.jacket.title = "  Measuring the middle  "
         local.jacket.palette = 2
         let originalKey = local.jacket.key
-        precondition(originalKey.hasPrefix("press/2/"))
+        precondition(originalKey.hasPrefix("sheet/2/") && Stock.of(originalKey) == Stock.palette[2])
         var classic = sample
         classic.sample = false
         classic.jacketID = "print/2/\(local.jacket.printID.uuidString)"
@@ -1724,7 +1718,7 @@ enum SceneChecks {
         classic.jacketID = "color/3/\(local.jacket.printID.uuidString)"
         let previous = try JSONDecoder().decode(Episode.self, from: JSONEncoder().encode(classic))
         precondition(previous.key == classic.jacketID)
-        precondition(Set(Jacket.labels.indices.map { local.jacket.key(for: $0) }).count == 5)
+        precondition(Set(Jacket.labels.indices.map { local.jacket.key(for: $0) }).count == Stock.palette.count)
         local.priorItems = local.items
         local.items = []
         local.undoMove()
@@ -2238,7 +2232,143 @@ enum SceneChecks {
         try FileManager.default.copyItem(at:source,to:episode.file!)
     }
 
-    static func capture<Content:View>(_ content:Content, size:NSSize, destination:URL, settle:Duration) async throws {
+    /// Read back a picture in the colors it was drawn with.
+    struct Print {
+        let bitmap: NSBitmapImageRep
+        let scale: Int
+        var width: Int { bitmap.pixelsWide / scale }
+        var height: Int { bitmap.pixelsHigh / scale }
+
+        init(_ file: URL, width: Int) throws {
+            guard let page = NSBitmapImageRep(data: try Data(contentsOf: file)),
+                  let shot = page.converting(to: .sRGB, renderingIntent: .default) else {
+                throw FolioError("Could not read \(file.lastPathComponent)")
+            }
+            bitmap = shot
+            scale = max(1, shot.pixelsWide / width)
+        }
+
+        func matches(_ color: Int, _ x: Int, _ y: Int) -> Bool {
+            guard let pixel = bitmap.colorAt(x: x * scale, y: y * scale) else { return false }
+            let found = [pixel.redComponent, pixel.greenComponent, pixel.blueComponent]
+            for (shift, channel) in zip([16, 8, 0], found) {
+                let wanted = Double((color >> shift) & 255) / 255
+                if abs(wanted - Double(channel)) >= 0.035 { return false }
+            }
+            return true
+        }
+
+        /// The rows between the first and last that hold a color.
+        func rows(of color: Int) -> ClosedRange<Int>? {
+            let hits = (0..<height).filter { y in (0..<width).contains { matches(color, $0, y) } }
+            return hits.isEmpty ? nil : hits[0]...hits[hits.count - 1]
+        }
+    }
+
+    /// The parts of the look that would fail quietly: a missing typeface, clipped titles and flaps that stay shut.
+    static func verifyTypeAndFolds() async throws {
+        let narrow = Mona.measure("Listening time", 480, 78), wide = Mona.measure("Listening time", 480, 112)
+        let light = Mona.measure("Listening time", 460, 100), bold = Mona.measure("Listening time", 840, 100)
+        guard wide > narrow * 1.2, bold > light * 1.04 else { throw FolioError("The typeface ignores its width or weight") }
+        // A spoken line is bolder and a little narrower, so it keeps the same line breaks.
+        let line = "The two bills in the middle don’t budge. The median only cares which values occupy those spots."
+        guard abs(Mona.measure(line, 680, 97) / Mona.measure(line, 460, 100) - 1) < 0.02 else {
+            throw FolioError("A spoken line would rewrap")
+        }
+        let folder = FolioPaths.root
+        let face = Stock.canary.front
+        for (text, lines) in [("HEN", 1), ("HEN HEN", 2)] {
+            let title = Headline(text, size: 100, fitting: 260, lines: lines).padding(30)
+                .frame(width: 340, height: 330, alignment: .topLeading).background(.ground).onSheet(.canary).environment(\.colorScheme, .light)
+            let file = folder.appendingPathComponent("title-\(lines).png")
+            try await capture(title, size: NSSize(width: 340, height: 330), destination: file, settle: .milliseconds(60), minimum: 0)
+            guard let ink = try Print(file, width: 340).rows(of: face.ink) else { throw FolioError("The title is missing") }
+            // Capitals are 73 points tall at this size, and the next line sits 98 below.
+            let expected = 73 + (lines - 1) * 98
+            print("Title of \(lines) line(s): ink from \(ink.lowerBound) to \(ink.upperBound), expected \(expected) tall")
+            guard abs(ink.count - expected) <= 5 else { throw FolioError("A title is clipped or spaced incorrectly") }
+        }
+        for seconds in [300, 600, 1200, 2400, 900] {
+            let sheet = TimeSheetPicker(seconds: seconds) { _ in }.frame(width: 566, height: 400)
+                .background(.shade).onSheet(.canary).environment(\.colorScheme, .light)
+            let file = folder.appendingPathComponent("time-\(seconds).png")
+            try await capture(sheet, size: NSSize(width: 566, height: 400), destination: file, settle: .milliseconds(60), minimum: 0)
+            let shot = try Print(file, width: 566)
+            let tones = [face.ink, face.tone1, face.tone2, face.tone1]
+            for (index, region) in TimeSheet.regions.enumerated() {
+                // Sample beside the lower right corner, clear of the labels and of all but the largest number.
+                if seconds == 2400 && index < 2 { continue }
+                let x = Int(region.maxX * 566) - 9, y = Int((region.minY + region.height * 0.9) * 400)
+                let expected = TimeSheet.fills(seconds)[index] > 0.9 ? tones[index] : face.shade
+                guard shot.matches(expected, x, y) else {
+                    throw FolioError("At \(seconds) seconds, part \(TimeSheet.stops[index]) of the time sheet has the wrong side up")
+                }
+            }
+        }
+        print("PASS type axes, title metrics and the time sheet at five lengths")
+    }
+
+    /// Check that a page is printed on its own paper, and that nothing runs off it.
+    static func inspect(_ file: URL, scene: String, dark: Bool, width: Int) throws {
+        let pages: [String: Stock] = ["studio": .canary, "ask": .tomato, "library": .stone, "welcome": .stone, "bookshelf": .stone,
+                                      "loaded": Stock.palette[1], "host-start": .lilac, "reader": .rose, "player": .rose,
+                                      "script": .rose, "sources": .rose, "guide": .rose, "chapters": .rose, "working": .rose]
+        guard let stock = pages[scene] else { return }
+        let shot = try Print(file, width: width)
+        let face = dark ? stock.back : stock.front
+        guard shot.matches(face.ground, 6, 6) else { throw FolioError("\(file.lastPathComponent) should be printed on \(stock.name)") }
+        if scene == "player" || scene == "reader" {
+            // Playback is 37 seconds in. The heard part is turned over and the rest is not.
+            let y = scene == "player" ? 250 : width == 800 ? 135 : 185
+            guard shot.matches(face.ink, 4, y), shot.matches(face.shade, shot.width - 4, y) else {
+                throw FolioError("\(file.lastPathComponent) should turn over what was heard")
+            }
+        }
+        guard ["studio", "loaded", "ask", "library", "welcome", "working"].contains(scene) else { return }
+        // Every page keeps a clear margin. The fold may cross it.
+        let fold = Int((Double(shot.width) * Double(RootView.fold)).rounded())
+        func clear(_ x: Int, _ y: Int) -> Bool {
+            if x >= fold && x <= fold + 27 { return true }
+            return shot.matches(face.ground, x, y) || shot.matches(face.shade, x, y)
+        }
+        let right = shot.width - 1, bottom = shot.height - 1
+        let rows = 0..<shot.height, columns = 0..<shot.width
+        var crossed = [String]()
+        if !rows.allSatisfy({ clear(3, $0) && clear(12, $0) }) { crossed.append("left") }
+        if !rows.allSatisfy({ clear(right - 3, $0) && clear(right - 10, $0) }) { crossed.append("right") }
+        if !columns.allSatisfy({ clear($0, 2) && clear($0, 7) }) { crossed.append("top") }
+        if !columns.allSatisfy({ clear($0, bottom - 2) && clear($0, bottom - 7) }) { crossed.append("bottom") }
+        if !crossed.isEmpty { print("NOTE \(file.lastPathComponent) reaches the \(crossed.joined(separator: ", ")) edge") }
+    }
+
+    /// Read a page back with the same text recognition Folio uses for books. The log then
+    /// shows what a person can read on each page and where, so a layout can be reviewed without a Mac.
+    static func describe(_ file: URL, width: Int) throws {
+        guard let page = NSBitmapImageRep(data: try Data(contentsOf: file))?.cgImage,
+              let large = CGContext(data: nil, width: page.width * 2, height: page.height * 2, bitsPerComponent: 8, bytesPerRow: 0,
+                                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+        else { throw FolioError("Could not read \(file.lastPathComponent)") }
+        large.interpolationQuality = .high
+        large.draw(page, in: CGRect(x: 0, y: 0, width: page.width * 2, height: page.height * 2))
+        guard let image = large.makeImage() else { throw FolioError("Could not enlarge \(file.lastPathComponent)") }
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = false
+        request.minimumTextHeight = 0.006
+        try VNImageRequestHandler(cgImage: image).perform([request])
+        let scale = CGFloat(width) / CGFloat(page.width)
+        let w = CGFloat(page.width) * scale, h = CGFloat(page.height) * scale
+        print("::group::Text on \(file.lastPathComponent)")
+        for found in request.results ?? [] {
+            guard let text = found.topCandidates(1).first?.string else { continue }
+            let box = found.boundingBox
+            let x = Int(box.minX * w), y = Int((1 - box.maxY) * h)
+            print("\(x),\(y) \(Int(box.width * w))x\(Int(box.height * h)) " + text)
+        }
+        print("::endgroup::")
+    }
+
+    static func capture<Content:View>(_ content:Content, size:NSSize, destination:URL, settle:Duration, minimum:Int = 8000) async throws {
         let frame = NSRect(origin:.zero,size:size)
         let window = NSWindow(contentRect:frame, styleMask:.borderless, backing:.buffered, defer:false)
         window.isReleasedWhenClosed = false
@@ -2254,7 +2384,7 @@ enum SceneChecks {
             throw FolioError("AppKit could not allocate a capture surface.")
         }
         hosted.cacheDisplay(in:hosted.bounds,to:rep)
-        guard let data = rep.representation(using:.png,properties:[:]), data.count > 8000 else {
+        guard let data = rep.representation(using:.png,properties:[:]), data.count > minimum else {
             throw FolioError("Empty frame for \(destination.lastPathComponent)")
         }
         try data.write(to:destination,options:.atomic)

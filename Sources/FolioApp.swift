@@ -19,6 +19,7 @@ enum Main {
         guard MediaTool.url != nil else{throw FolioError("Missing media tools.")}
         let files=(0..<3).compactMap{Bundle.main.url(forResource:"demo-\($0)",withExtension:"mp3")}
         guard files.count==3,Bundle.main.url(forResource:"Folio",withExtension:"icns") != nil else{throw FolioError("Missing sample or icon.")}
+        guard Mona.isAvailable else{throw FolioError("Missing typeface.")}
         var demo=Episode.demo
         let text=root.appendingPathComponent("Test.txt")
         try demo.pieces[0].text.write(to:text,atomically:true,encoding:.utf8)

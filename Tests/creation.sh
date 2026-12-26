@@ -14,7 +14,7 @@ for seconds in 1011 2 8; do
 done
 bash Tools/compile.sh -swift-version 5 -parse-as-library -target arm64-apple-macos26.0 -j 4 \
     -module-cache-path "${FOLIO_CACHE:-$scratch/modules}" \
-    Sources/{Palette,Models,AudioEngine,Eleven,Direction,Pace,Production,Writer,ReaderIndex}.swift Tests/CreationChecks.swift -o "$scratch/FolioCreationChecks"
+    Sources/{Fold,Palette,Models,AudioEngine,Eleven,Direction,Pace,Production,Writer,ReaderIndex}.swift Tests/CreationChecks.swift -o "$scratch/FolioCreationChecks"
 "$scratch/FolioCreationChecks"
 bash Tools/compile.sh -swift-version 5 -parse-as-library -target arm64-apple-macos26.0 -j 4 \
     -module-cache-path "${FOLIO_CACHE:-$scratch/modules}" \
