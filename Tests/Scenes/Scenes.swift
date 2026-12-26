@@ -1,6 +1,7 @@
 import AppKit
 import CoreText
 import SwiftUI
+import Vision
 
 /// Exercise the actual views with synthetic projects, independent of the user's
 /// episodes and credentials. No screenshots of the Mac desktop are taken.
@@ -201,8 +202,8 @@ enum SceneChecks {
                     }
                     let view = content.environment(\.colorScheme,dark ? .dark : .light).frame(width:size.width,height:size.height).background(Color.paper)
                     try await capture(view, size:size, destination:out.appendingPathComponent(name),
-                                      settle: scene == "hosts" ? .milliseconds(900) : .milliseconds(270),
-                                      outline: dark ? nil : name)
+                                      settle: scene == "hosts" ? .milliseconds(900) : .milliseconds(270))
+                    if !dark { try describe(out.appendingPathComponent(name), width: width) }
                     try inspect(out.appendingPathComponent(name), scene: scene, dark: dark, width: width)
                     print(name)
                     fflush(stdout)
@@ -2340,35 +2341,34 @@ enum SceneChecks {
         if !crossed.isEmpty { print("NOTE \(file.lastPathComponent) reaches the \(crossed.joined(separator: ", ")) edge") }
     }
 
-    /// List what is on a page, where it is and how large, the way VoiceOver finds it.
-    /// This lets someone without a Mac review a layout from the build log.
-    static func describe(_ view: NSView, in window: NSWindow, name: String) {
-        var lines = [String]()
-        func visit(_ element: Any, _ depth: Int) {
-            guard depth < 40, lines.count < 220, let node = element as? NSAccessibilityProtocol else { return }
-            let box = window.convertFromScreen(node.accessibilityFrame())
-            var words = [String]()
-            if let label = node.accessibilityLabel() { words.append(label) }
-            if let value = node.accessibilityValue() { words.append("\(value)") }
-            if let title = node.accessibilityTitle() { words.append(title) }
-            words.removeAll { $0.isEmpty }
-            let role = (node.accessibilityRole()?.rawValue ?? "").replacingOccurrences(of: "AX", with: "")
-            if !words.isEmpty || role == "Button" {
-                var unique = [String]()
-                for word in words where !unique.contains(word) { unique.append(word) }
-                let text = unique.joined(separator: " | ").replacingOccurrences(of: "\n", with: " / ")
-                let x = Int(box.minX), y = Int(view.bounds.height - box.maxY)
-                lines.append("\(role) \(x),\(y) \(Int(box.width))x\(Int(box.height)) " + String(text.prefix(110)))
-            }
-            for child in node.accessibilityChildren() ?? [] { visit(child, depth + 1) }
+    /// Read a page back with the same text recognition Folio uses for books. The log then
+    /// shows what a person can read on each page and where, so a layout can be reviewed without a Mac.
+    static func describe(_ file: URL, width: Int) throws {
+        guard let page = NSBitmapImageRep(data: try Data(contentsOf: file))?.cgImage,
+              let large = CGContext(data: nil, width: page.width * 2, height: page.height * 2, bitsPerComponent: 8, bytesPerRow: 0,
+                                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+        else { throw FolioError("Could not read \(file.lastPathComponent)") }
+        large.interpolationQuality = .high
+        large.draw(page, in: CGRect(x: 0, y: 0, width: page.width * 2, height: page.height * 2))
+        guard let image = large.makeImage() else { throw FolioError("Could not enlarge \(file.lastPathComponent)") }
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = false
+        request.minimumTextHeight = 0.006
+        try VNImageRequestHandler(cgImage: image).perform([request])
+        let scale = CGFloat(width) / CGFloat(page.width)
+        let w = CGFloat(page.width) * scale, h = CGFloat(page.height) * scale
+        print("::group::Text on \(file.lastPathComponent)")
+        for found in request.results ?? [] {
+            guard let text = found.topCandidates(1).first?.string else { continue }
+            let box = found.boundingBox
+            let x = Int(box.minX * w), y = Int((1 - box.maxY) * h)
+            print("\(x),\(y) \(Int(box.width * w))x\(Int(box.height * h)) " + text)
         }
-        visit(view, 0)
-        print("::group::Outline of \(name)")
-        lines.forEach { print($0) }
         print("::endgroup::")
     }
 
-    static func capture<Content:View>(_ content:Content, size:NSSize, destination:URL, settle:Duration, outline:String? = nil, minimum:Int = 8000) async throws {
+    static func capture<Content:View>(_ content:Content, size:NSSize, destination:URL, settle:Duration, minimum:Int = 8000) async throws {
         let frame = NSRect(origin:.zero,size:size)
         let window = NSWindow(contentRect:frame, styleMask:.borderless, backing:.buffered, defer:false)
         window.isReleasedWhenClosed = false
@@ -2388,6 +2388,5 @@ enum SceneChecks {
             throw FolioError("Empty frame for \(destination.lastPathComponent)")
         }
         try data.write(to:destination,options:.atomic)
-        if let outline { describe(hosted, in:window, name:outline) }
     }
 }

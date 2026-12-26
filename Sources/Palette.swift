@@ -209,6 +209,8 @@ struct Headline: View {
             .lineHeight(.exact(points: fitted * 0.98))
             .lineLimit(lines).multilineTextAlignment(.leading)
             .fixedSize(horizontal: false, vertical: true)
+            // Capitals hang low in a tight line. Lift them so the space above and below a title looks the same.
+            .padding(.top, -fitted * 0.16).padding(.bottom, fitted * 0.06)
     }
 }
 
