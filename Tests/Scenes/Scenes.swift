@@ -2250,7 +2250,11 @@ enum SceneChecks {
         func matches(_ color: Int, _ x: Int, _ y: Int) -> Bool {
             guard let pixel = bitmap.colorAt(x: x * scale, y: y * scale) else { return false }
             let found = [pixel.redComponent, pixel.greenComponent, pixel.blueComponent]
-            return zip([16, 8, 0], found).allSatisfy { abs(Double((color >> $0.0) & 255) / 255 - Double($0.1)) < 0.035 }
+            for (shift, channel) in zip([16, 8, 0], found) {
+                let wanted = Double((color >> shift) & 255) / 255
+                if abs(wanted - Double(channel)) >= 0.035 { return false }
+            }
+            return true
         }
 
         /// The rows between the first and last that hold a color.
@@ -2322,14 +2326,18 @@ enum SceneChecks {
         guard ["studio", "loaded", "ask", "library", "welcome", "working"].contains(scene) else { return }
         // Every page keeps a clear margin. The fold may cross it.
         let fold = Int((Double(shot.width) * Double(RootView.fold)).rounded())
-        func clear(_ points: [(Int, Int)]) -> Bool {
-            points.filter { !(fold...fold + 27).contains($0.0) }
-                .allSatisfy { shot.matches(face.ground, $0.0, $0.1) || shot.matches(face.shade, $0.0, $0.1) }
+        func clear(_ x: Int, _ y: Int) -> Bool {
+            if x >= fold && x <= fold + 27 { return true }
+            return shot.matches(face.ground, x, y) || shot.matches(face.shade, x, y)
         }
+        let right = shot.width - 1, bottom = shot.height - 1
         let rows = 0..<shot.height, columns = 0..<shot.width
-        let edges = [("left", rows.flatMap { [(3, $0), (12, $0)] }), ("right", rows.flatMap { [(shot.width - 4, $0), (shot.width - 11, $0)] }),
-                     ("top", columns.flatMap { [($0, 2), ($0, 7)] }), ("bottom", columns.flatMap { [($0, shot.height - 3), ($0, shot.height - 8)] })]
-        for (edge, points) in edges where !clear(points) { print("NOTE \(file.lastPathComponent) reaches the \(edge) edge") }
+        var crossed = [String]()
+        if !rows.allSatisfy({ clear(3, $0) && clear(12, $0) }) { crossed.append("left") }
+        if !rows.allSatisfy({ clear(right - 3, $0) && clear(right - 10, $0) }) { crossed.append("right") }
+        if !columns.allSatisfy({ clear($0, 2) && clear($0, 7) }) { crossed.append("top") }
+        if !columns.allSatisfy({ clear($0, bottom - 2) && clear($0, bottom - 7) }) { crossed.append("bottom") }
+        if !crossed.isEmpty { print("NOTE \(file.lastPathComponent) reaches the \(crossed.joined(separator: ", ")) edge") }
     }
 
     /// List what is on a page, where it is and how large, the way VoiceOver finds it.
@@ -2339,12 +2347,18 @@ enum SceneChecks {
         func visit(_ element: Any, _ depth: Int) {
             guard depth < 40, lines.count < 220, let node = element as? NSAccessibilityProtocol else { return }
             let box = window.convertFromScreen(node.accessibilityFrame())
-            let words = [node.accessibilityLabel(), node.accessibilityValue().map { "\($0)" }, node.accessibilityTitle()]
-                .compactMap { $0 }.filter { !$0.isEmpty }
+            var words = [String]()
+            if let label = node.accessibilityLabel() { words.append(label) }
+            if let value = node.accessibilityValue() { words.append("\(value)") }
+            if let title = node.accessibilityTitle() { words.append(title) }
+            words.removeAll { $0.isEmpty }
             let role = (node.accessibilityRole()?.rawValue ?? "").replacingOccurrences(of: "AX", with: "")
             if !words.isEmpty || role == "Button" {
-                let text = NSOrderedSet(array: words).array.map { "\($0)" }.joined(separator: " | ").replacingOccurrences(of: "\n", with: " / ")
-                lines.append("\(role) \(Int(box.minX)),\(Int(view.bounds.height - box.maxY)) \(Int(box.width))x\(Int(box.height)) \(text.prefix(110))")
+                var unique = [String]()
+                for word in words where !unique.contains(word) { unique.append(word) }
+                let text = unique.joined(separator: " | ").replacingOccurrences(of: "\n", with: " / ")
+                let x = Int(box.minX), y = Int(view.bounds.height - box.maxY)
+                lines.append("\(role) \(x),\(y) \(Int(box.width))x\(Int(box.height)) " + String(text.prefix(110)))
             }
             for child in node.accessibilityChildren() ?? [] { visit(child, depth + 1) }
         }
