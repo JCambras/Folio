@@ -209,7 +209,9 @@ struct TimeSheetPicker: View {
                 }
                 Numeral(text: TimeSheet.label(shown), unit: TimeSheet.unit(shown), sheet: w, size: TimeSheet.numeral(shown) * w)
                     .animation(reduced ? nil : Self.turn, value: shown)
-                    .zIndex(7).allowsHitTesting(false).accessibilityHidden(true)
+                    .zIndex(7).allowsHitTesting(false)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(TimeSheet.label(shown) + (TimeSheet.unit(shown) == "min" ? " minutes" : ""))
             }
         }
         .aspectRatio(Fold.ratio, contentMode: .fit)
