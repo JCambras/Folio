@@ -252,7 +252,9 @@ struct TimeSheetPicker: View {
         if let select {
             Button { select(minutes * 60) } label: { face }
                 .buttonStyle(.plain)
-                .onHover { hover = $0 ? index : hover == index ? nil : hover }
+                .onHover { inside in
+                    if inside { hover = index } else if hover == index { hover = nil }
+                }
                 .accessibilityLabel("\(minutes) minutes")
                 .accessibilityAddTraits(shown == minutes * 60 ? .isSelected : [])
                 .offset(x: box.minX * w, y: box.minY * h)
