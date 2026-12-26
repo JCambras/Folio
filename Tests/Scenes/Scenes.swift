@@ -1583,7 +1583,7 @@ enum SceneChecks {
                   let sources = episode.coverageNote, !sources.contains("%") else { throw FolioError("Missing source coverage") }
             for tab in [ReaderTab.sources, .transcript, .guide] {
                 let pane = ReaderPane(episode:episode, current:0, deck:studio.deck,
-                                      tab:.constant(tab), browsing:.constant(nil), close:{})
+                                      tab:.constant(tab), browsing:.constant(nil), textSize:.constant(20))
                 guard pane.coverageNotice == sources else {
                     throw FolioError("Missing skipped source in " + tab.rawValue)
                 }

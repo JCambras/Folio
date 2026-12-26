@@ -202,6 +202,11 @@ private struct SheetTile<Actions: View>: View {
     @FSState private var hovering = false
     @Environment(\.accessibilityReduceMotion) private var reduced
     private var draft: Bool { !episode.finished && !episode.sample }
+    private var offersActions: Bool { ObjectIdentifier(Actions.self) != ObjectIdentifier(EmptyView.self) }
+    private var summary: String {
+        let day = episode.created.formatted(date: .abbreviated, time: .omitted)
+        return "\(episode.draft.title)\n\(names), \(day)"
+    }
 
     var body: some View {
         Button(action: open) {
@@ -220,8 +225,8 @@ private struct SheetTile<Actions: View>: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Open " + episode.draft.title).accessibilityValue(info)
-        .help(episode.draft.title + "\n" + names + ", " + episode.created.formatted(date: .abbreviated, time: .omitted))
-        .overlay(alignment: .bottomTrailing) { if Actions.self != EmptyView.self { menu } }
+        .help(summary)
+        .overlay(alignment: .bottomTrailing) { if offersActions { menu } }
         .scaleEffect(hovering && !reduced ? 1.012 : 1)
         .animation(reduced ? nil : .easeOut(duration: 0.16), value: hovering)
         .onHover { hovering = $0 }

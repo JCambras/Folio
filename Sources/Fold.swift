@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 /// Folio is named after a sheet folded once. This file holds the parts of the
 /// look that are arithmetic: paper and ink, how time folds, and how a library
